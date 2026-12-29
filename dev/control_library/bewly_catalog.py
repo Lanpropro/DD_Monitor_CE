@@ -1,11 +1,12 @@
 """Isolated interactive BewlyCat studies. All changes live inside the sample."""
 from pathlib import Path
 from PySide6.QtCore import QEvent, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap, QKeySequence
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
-                               QLabel, QProgressBar, QTextEdit,
+                               QLabel, QProgressBar,
                                QVBoxLayout, QWidget)
-from .bewly_buttons import Categories, Cover, FolderOption, SelectButton, Swatches, Tool, glass
+from .bewly_buttons import (ButtonOutline, Categories, Cover, FilterButton, FolderOption, SelectButton,
+                            Swatches, Tool, glass)
 from .bewly_inputs import fill, muted
 from .bewly_motion import (Action, BLUE, Reveal, foreground, secondary, surface,
                            timing, ui_font, popover_shadow)
@@ -71,7 +72,7 @@ class Popup(QWidget):
     """Keep both trigger and surface inside the gallery, including their close animation."""
     def __init__(self, n, title, body, *, opened=True):
         super().__init__()
-        self.trigger = SelectButton(title) if n == 15 else Tool('filter', title, 'filter')
+        self.trigger = SelectButton(title) if n == 15 else FilterButton(self, title, body.findChild(Switch))
         self.panel = card(body)
         self.panel.setParent(self)
         self.trigger.setParent(self)
@@ -85,23 +86,28 @@ class Popup(QWidget):
         self.panel.adjustSize()
         w, h = self.panel.width(), self.panel.height()
         width = max(w, self.trigger.sizeHint().width()+18)
-        self.setFixedSize(width+16, h+80)
+        self.setFixedSize(width+(16 if n == 15 else 24), h+80)
         self.panel.move((self.width()-w)//2, 48 if n in (5, 52) else 52)
-        self.trigger.move((self.width()-184)//2 if n == 15 else self.width()-38, 6)
+        if n == 15:
+            self.trigger.move((self.width()-184)//2, 6)
+        else:
+            self.trigger.move(self.width()-38, 10)
         self.trigger.setChecked(opened)
         if n == 15:
             self.effect = Reveal(self.panel, 300, .96, -7.5, curve='ease', origin=(.5, 0), delay=33)
         else:
-            self.trigger.filter_switch = body.findChild(Switch)
-            self.trigger.filter_switch.color.valueChanged.connect(lambda _: self.trigger.update())
-            self.trigger.filter_switch.toggled.connect(lambda _: self.trigger.update())
+            QWidget.setTabOrder(self.trigger, self.trigger.filter_switch)
             self.effect = Reveal(self.panel, 150, .9, origin=(1, 0), delay=17)
+        self.effect.smooth = True
         self.effect.animation.valueChanged.connect(lambda _: self.update())
         self.trigger.clicked.connect(self.flip)
         self.start_open = opened
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFocusPolicy(Qt.ClickFocus)
 
     def paintEvent(self, event):
+        if isinstance(self.trigger, FilterButton):
+            with QPainter(self) as p:
+                self.trigger.paint_surface(p)
         if self.effect.animation.currentValue() > 0:
             with QPainter(self) as p:
                 p.setRenderHint(QPainter.Antialiasing)
@@ -117,7 +123,10 @@ class Popup(QWidget):
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
             self.close_panel()
-            self.trigger.setFocus(Qt.ShortcutFocusReason)
+            self.trigger.setFocus(Qt.TabFocusReason)
+            if isinstance(self.trigger, FilterButton):
+                # Clicking the trigger can leave it focused without another FocusIn.
+                self.trigger.show_focus(True)
         else:
             super().keyPressEvent(event)
 
@@ -126,7 +135,7 @@ class Popup(QWidget):
             return
         self.trigger.setChecked(opened)
         animation = self.effect.animation
-        if self.trigger.kind == 'filter' and animation.duration():
+        if isinstance(self.trigger, FilterButton) and animation.duration():
             # The panel scales from its top right after one enter or two leave frames.
             delay = 17 if opened else 33
             value = animation.currentValue()
@@ -166,11 +175,20 @@ class Popup(QWidget):
             self.open_panel()
 
 
+def compact_board(board):
+    # Leave space for a full hex value and three digits per channel at fractional DPI.
+    for spin in board.channels:
+        spin.setFixedWidth(46)
+        spin.setStyleSheet('QSpinBox {padding: 0 1px;} QLineEdit {padding: 0; border: none; background: transparent;}')
+    board.hex_edit.setStyleSheet('padding: 0 2px;')
+
+
 def palette(single):
     from ddm.ui.color_dialog import ColorBoard
 
     colors = Swatches(single)
     board = ColorBoard(QColor(BLUE), compact=True)
+    compact_board(board)
     board.setFixedWidth(320)
     effect = Reveal(board, 150, .96, -4, origin=(1, 0))
     panel = stack(colors, board)
@@ -198,35 +216,47 @@ def footer():
     share.setText('12')
     comment.setText('36')
     like.setText('128')
-    like.toggled.connect(lambda on: like.setText('129' if on else '128'))
+
+    def toggle_like(on):
+        like.setText('129' if on else '128')
+        like.setAccessibleName('取消点赞' if on else '点赞')
+
+    like.toggled.connect(toggle_like)
     bar = row(share, comment, like)
     bar.layout().setSpacing(0)
-    bar.setFixedSize(414, 42)
-    bar.setObjectName('momentFooter')
-    bar.setStyleSheet('QWidget#momentFooter{border-top:1px solid rgba(131,131,145,20);}')
+    bar.layout().setContentsMargins(4, 5, 4, 4)
+    bar.setFixedSize(422, 50)
+    line = QFrame(bar)
+    line.setGeometry(4, 4, 414, 1)
+    line.setStyleSheet('background:rgba(131,131,145,16);')
     return bar
 
 
-def shortcut():
-    key = Shortcut(QKeySequence('R'))
+def shortcut(default='R'):
+    key = Shortcut(QKeySequence(default))
     edit = Tool('mingcute:edit-line', '修改快捷键', 'shortcut')
     reset = Tool('mingcute:refresh-1-line', '恢复默认', 'shortcut')
     enabled = Switch('启用快捷键', checked=True)
     box = row(key, edit, reset, enabled)
     box.layout().setSpacing(0)
-    for index, gap in ((1, 6), (3, 3), (5, 13)):
+    for index, gap in ((1, 4), (3, 3), (5, 8)):
         box.layout().insertSpacing(index, gap)
     box.layout().setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     box.setFixedSize(316, 36)
     box.saved = key.keySequence()
 
     def record(on):
+        # Keep focus in the editor until the cancel click completes.
+        keyboard = edit.graphicsEffect().keyboard
+        edit.setFocusProxy(key if on else None)
         key.setEnabled(on)
         if on:
             box.saved = key.keySequence()
             key.clear()
             key.setFocus()
-        elif key.keySequence().isEmpty() or key.keySequence() == QKeySequence('Esc'):
+            # The focus proxy may already have moved focus before setFocus().
+            key.keyboard_focus = keyboard
+        else:
             key.setKeySequence(box.saved)
         key.sync_width()
         edit.name = 'mingcute:close-line' if on else 'mingcute:edit-line'
@@ -239,16 +269,28 @@ def shortcut():
     edit.toggled.connect(record)
     def reset_key():
         edit.setChecked(False)
-        key.setKeySequence(QKeySequence('R'))
+        key.setKeySequence(QKeySequence(default))
+        enabled.setChecked(True)
+
+    def finish():
+        if edit.isChecked() and not key.keySequence().isEmpty():
+            box.saved = key.keySequence()
+        edit.setChecked(False)
 
     reset.clicked.connect(reset_key)
-    key.editingFinished.connect(lambda: edit.setChecked(False))
+    key.editingFinished.connect(finish)
     return box
 
 
 def inputs(n):
     if n == 1:
-        return Action('确定', True)
+        confirm = Action('确定', True)
+        confirm.setFixedWidth(50)
+        ButtonOutline(confirm, 8)
+        frame = row(confirm)
+        frame.layout().setContentsMargins(4, 4, 4, 4)
+        frame.setFixedSize(58, 42)
+        return frame
     if n in (5, 52):
         body = QWidget()
         body.setFixedSize(286, 76)
@@ -261,7 +303,9 @@ def inputs(n):
         label.setGeometry(0, 34, 286, 18)
         switch = Switch('只看未读')
         switch.setParent(body)
-        switch.move(5, 46)
+        switch.setFixedWidth(body.width())
+        switch.setContentsMargins(0, 6, 0, 6)
+        switch.move(0, 46)
         return Popup(n, '筛选', body, opened=n == 52)
     if n == 6:
         return Cover()
@@ -283,8 +327,8 @@ def inputs(n):
         bar.mousePressEvent = lambda e: bar.setValue(round(100*e.position().x()/bar.width()))
         return bar
     if n == 43:
-        from .bewly_player import loading_icon
-        hint = row(loading_icon(), text('加载中...', size=15))
+        from .bewly_player import LoadingIcon
+        hint = row(LoadingIcon(), text('加载中...', size=15))
         hint.layout().setSpacing(8)
         hint.setFixedHeight(106)
         return hint
@@ -300,6 +344,8 @@ def inputs(n):
     if n in (13, 14):
         return Categories(n == 13)
     if n == 15:
+        from .bewly_parts import Item
+
         names = ('综合排序', '最多播放', '最新发布')
 
         def change(i):
@@ -309,10 +355,14 @@ def inputs(n):
         options = stack()
         options.layout().setSpacing(4)
         for i, title in enumerate(names):
-            b = Action(title, kind='option', ms=200)
+            b = Item(options, title, (0, 0, 163, 36), inset=7)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.highlight = fill(2)
+            b.text_dy = -.5+.25*i
+            b.text_font = ui_font()
+            b.text_font.setHintingPreference(QFont.PreferVerticalHinting)
             b.hover.setEasingCurve(timing('material'))
             b.clicked.connect(lambda _, index=i: change(index))
-            b.setFixedSize(162, 36)
             options.layout().addWidget(b)
         popup = Popup(n, names[0], options, opened=False)
         return popup
@@ -333,6 +383,10 @@ def inputs(n):
             number.setContentsMargins(0, 1, 0, 0)
             number.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             number.setFixedWidth(40)
+            font = ui_font(13)
+            font.setHintingPreference(QFont.PreferVerticalHinting)
+            name.setFont(font)
+            number.setFont(font)
             slider.valueChanged.connect(lambda v: number.setText(f'{v}%'))
             line = row(name, slider, number)
             line.layout().setSpacing(2)
@@ -346,7 +400,8 @@ def inputs(n):
         number.valueChanged.connect(scale.setValue)
         scale.valueChanged.connect(number.setValue)
         line = row(scale, number)
-        line.layout().setContentsMargins(2, 0, 0, 0)
+        line.layout().setSpacing(5)
+        line.layout().setContentsMargins(0, 0, 2, 0)
         return line
     if n == 26:
         return shortcut()
@@ -355,15 +410,8 @@ def inputs(n):
         panel.layout().setSpacing(8)
         return panel
     if n == 28:
-        area = QTextEdit()
-        area.setAcceptRichText(False)
-        area.setPlainText('示例文本')
-        area.setFixedSize(360, 500)
-        area.setStyleSheet(f'QTextEdit{{color:{foreground()};background:rgba(131,131,145,{fill().alpha()});'
-                           'border:1px solid rgba(131,131,145,41);border-radius:8px;padding:4px;'
-                           'font-size:15px;font-family:Consolas, "Microsoft YaHei UI";}'
-                           'QTextEdit:focus{border:1px solid rgba(0,161,214,130);}')
-        return area
+        from .bewly_editor import CodeEditor
+        return CodeEditor()
     if n in (29, 30, 72):
         from .bewly_editor import Composer
         return Composer(n != 29, attached=n == 30)

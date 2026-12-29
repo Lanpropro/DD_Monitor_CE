@@ -2,16 +2,33 @@
 import re
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QSignalBlocker
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen,
-                           QRadialGradient)
-from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QScrollArea, QWidget, QLabel
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QKeySequence, QRadialGradient, QShortcut)
+from PySide6.QtWidgets import QApplication, QFrame, QScrollArea, QWidget, QLabel
 from ddm import theme
 from .bewly_icons import draw_icon, draw_loading
 from .bewly_media import frosted, landscape
 from .bewly_parts import PreviewScrollBar
+from .bewly_surfaces import TextField
 from .bewly_inputs import fill
 from .bewly_motion import (Action, BLUE, Reveal, foreground, secondary, tertiary, tween, move,
                            ui_font, timing, blend, popover_shadow)
+
+
+def top_bar_background(painter, width):
+    light = theme.is_light()
+    fog = QLinearGradient(0, 0, 0, 64)
+    color = QColor('#ffffff' if light else '#1c1e21')
+    for stop, alpha in ((0., 204), (.5, 153), (1., 0)):
+        color.setAlpha(alpha)
+        fog.setColorAt(stop, color)
+    painter.fillRect(0, 0, width, 64, fog)
+    if not light:
+        shade = QLinearGradient(0, 48, 0, 80)
+        for i in range(9):
+            t = i/8
+            shade.setColorAt(t, QColor(0, 0, 0, round(51*(1-t*t*(3-2*t)))))
+        painter.fillRect(0, 0, width, 80, shade)
 
 
 HOT = ('剧版哈利波特首播好看吗', '绿龙官宣下放zont1x', 'TLC闪存累计下跌60%', '守护解放西现抓马三角恋',
@@ -38,9 +55,9 @@ class Result(Action):
         self.info = info
         self.setFocusPolicy(Qt.NoFocus)
         self.setCheckable(kind not in ('clear', 'submit', 'delete', 'hot', 'link'))
-        self.has_signature = True
         if kind == 'user':
             self.avatar = landscape(90, 90)
+            self.signature = ''
         if kind == 'suggestion':
             font = ui_font()
             font.setLetterSpacing(QFont.AbsoluteSpacing, .05*font.pixelSize())
@@ -128,20 +145,22 @@ class Result(Action):
             if self.kind == 'user':
                 p.save()
                 clip = QPainterPath()
-                clip.addEllipse(QRectF(8, 5.5, 32, 32))
+                avatar = QRectF(8, (self.height()-32)/2, 32, 32)
+                clip.addEllipse(avatar)
                 p.setClipPath(clip)
                 p.setRenderHint(QPainter.SmoothPixmapTransform)
-                p.drawPixmap(QRectF(8, 5.5, 32, 32), self.avatar, QRectF(self.avatar.rect()))
+                p.drawPixmap(avatar, self.avatar, QRectF(self.avatar.rect()))
                 p.restore()
                 p.setFont(ui_font(13))
                 p.setPen(QColor(foreground()))
-                p.drawText(QRectF(48, 4 if self.has_signature else 12, 140, 19), Qt.AlignVCenter, self.text())
+                top = 4 if self.signature else (self.height()-19)/2
+                p.drawText(QRectF(48, top, 140, 19), Qt.AlignVCenter, self.text())
                 x = 56+QFontMetricsF(p.font()).horizontalAdvance(self.text())
                 p.setPen(QColor(tertiary()))
                 p.setFont(ui_font(12))
-                p.drawText(QRectF(x, 5 if self.has_signature else 13, 110, 18), Qt.AlignVCenter, 'UID '+self.info)
-                if self.has_signature:
-                    p.drawText(QRectF(48, 23, 220, 16), Qt.AlignVCenter, '记录山川与日常')
+                p.drawText(QRectF(x, top+1, 110, 18), Qt.AlignVCenter, 'UID '+self.info)
+                if self.signature:
+                    p.drawText(QRectF(48, 23, 220, 16), Qt.AlignVCenter, self.signature)
             elif self.kind == 'setting':
                 p.setFont(ui_font(15, QFont.DemiBold))
                 label = QFontMetricsF(p.font())
@@ -173,18 +192,31 @@ class Result(Action):
                 p.drawText(QRectF(side, -.5 if compact else 0, 2*side, rect.height()), Qt.AlignCenter, str(i+1))
                 if i in (0, 1, 3):
                     w = 24 if i == 3 else 16
-                    badge = QRectF(rect.right()-w-side, (rect.height()-16)/2, w, 16)
+                    # The 28×16 exclusive image is contained in a 24×16 slot.
+                    source = 28 if i == 3 else 16
+                    p.save()
+                    p.translate(rect.right()-w-side, (rect.height()-16*w/source)/2)
+                    p.scale(w/source, w/source)
                     p.setPen(Qt.NoPen)
                     p.setBrush(QColor('#fb7299' if i == 3 else '#ff5656'))
-                    p.drawRoundedRect(badge, 2, 2)
+                    p.drawRoundedRect(QRectF(0, 0, source, 16), 3, 3)
                     p.setPen(Qt.white)
                     p.setFont(ui_font(11))
-                    p.drawText(badge, Qt.AlignCenter, '独家' if i == 3 else '热')
+                    text = '独家' if i == 3 else '热'
+                    p.drawText(QPointF((source-QFontMetricsF(p.font()).horizontalAdvance(text))/2, 12), text)
+                    p.restore()
                     rect.adjust(0, 0, -w-8, 0)
-                p.setFont(ui_font(13 if compact else 15))
+                font = ui_font(13 if compact else 15)
+                if compact:
+                    font.setHintingPreference(QFont.PreferVerticalHinting)
+                p.setFont(font)
                 p.setPen(QColor(foreground()))
-                area = rect.adjusted(32, 0, -7, 0) if compact else rect.adjusted(30, -.5, -7, -.5)
-                self.caption(p, area, p.fontMetrics().elidedText(self.text(), Qt.ElideRight, int(area.width())))
+                area = rect.adjusted(32, .5, -8, .5) if compact else rect.adjusted(30, -.5, -7, -.5)
+                text = p.fontMetrics().elidedText(self.text(), Qt.ElideRight, int(area.width()))
+                if compact:
+                    p.drawText(area, Qt.AlignVCenter, text)
+                else:
+                    self.caption(p, area, text)
             else:
                 p.setFont(self.font())
                 p.setPen(QColor(foreground()))
@@ -220,7 +252,7 @@ class Search(QWidget):
                         'fying 玩机器', 'fying', '浮影', '玩机器', 'fy1', 'dd 监控室',
                         '弥月 mizuki', '小博兔', 'device', '表情包', '城市漫步', '日落延时', '旅行记录', '极光摄影', '长焦镜头']
         self.setFixedSize(*{17: (340, 496), 18: (646, 508), 19: (408, 310)}[n])
-        self.bar = {17: QRectF(24, 10.5, 292, 34), 18: QRectF(23, 12, 600, 46),
+        self.bar = {17: QRectF(24, 11, 292, 34), 18: QRectF(23, 12, 600, 46),
                     19: QRectF(24, 22, 360, 40)}[n]
         self.setFocusPolicy(Qt.NoFocus)
         self.setMouseTracking(True)
@@ -233,7 +265,10 @@ class Search(QWidget):
             self.icon = tween(self, 280, lambda _: self.update(), 'ease')
             self.wall = landscape(646, 508)
             if embedded:
-                self.wall.fill(QColor('#ffffff' if theme.is_light() else '#1b1d20'))
+                self.wall.fill(QColor('#f5f6f7' if theme.is_light() else '#222427'))
+                with QPainter(self.wall) as p:
+                    p.translate(0, 3)
+                    top_bar_background(p, self.width())
             else:
                 with QPainter(self.wall) as p:
                     p.fillRect(self.rect(), QColor(0, 0, 0, 45))
@@ -241,14 +276,11 @@ class Search(QWidget):
         for effect in (self.focus, self.edge, self.hover) + ((self.glow, self.glow_alpha, self.icon) if self.home else ()):
             if not effect.duration():
                 effect.setEndValue(0.)
-        self.edit = QLineEdit(self)
+        self.edit = TextField(self, line_height=24 if n == 17 else 0, themed_hint=self.home)
         self.edit.setAccessibleName({17: '搜索设置', 18: '搜索', 19: '搜索用户'}[n])
         self.edit.setPlaceholderText({17: '搜索设置', 18: '', 19: '输入 UP 主 UID 或昵称'}[n])
-        self.edit.setFont(ui_font())
         if n == 17:
             self.edit.setTextMargins(0, 0, 0, 1)
-        self.edit.setStyleSheet(f'QLineEdit{{background:transparent;border:none;color:{foreground()};'
-                                'padding:0;font-size:15px;min-height:0;}}')
         x, y, w, h = self.bar.toRect().getRect()
         inset = {17: 37, 18: 21, 19: 35}[n]
         self.edit.setGeometry(x+inset, y+2, w-inset-(68 if self.home else 34 if n == 17 else 12), h-4)
@@ -259,11 +291,14 @@ class Search(QWidget):
         self.clear_button.clicked.connect(self.clear)
         self.clear_button.hide()
         if self.home:
+            # Line edits accept printable shortcut overrides, including the gallery filter.
+            shortcut = QShortcut(QKeySequence('/'), self)
+            shortcut.activated.connect(self.edit.setFocus)
             self.submit = Result('搜索', 'submit')
             self.submit.setParent(self)
             self.submit.setFixedSize(35, 35)
             self.submit.move(x+w-41, y+(h-35)//2)
-            self.submit.clicked.connect(lambda: self.choose(self.edit.text().strip()))
+            self.submit.clicked.connect(lambda: self.choose(self.edit.text()))
             for button in (self.clear_button, self.submit):
                 button.setFocusPolicy(Qt.StrongFocus)
                 button.installEventFilter(self)
@@ -273,6 +308,7 @@ class Search(QWidget):
         if self.n == 19:
             self.loading = tween(self, 6000, lambda _: self.update(), 'linear')
         self.original = ''
+        self.submitted = False
         self.composing = False
         self.debounce.timeout.connect(self.populate)
         self.items = []
@@ -295,7 +331,8 @@ class Search(QWidget):
             self.backdrop = ResultBackdrop(self)
         self.popup = Reveal(self.scroll, *{17: (240, .98, -4, 0, 'settings'),
                                           18: (300, .95, 15, 0, 'both'), 19: (150, 1, -4)}[self.n],
-                            origin=(1, 0) if self.n == 17 else (.5, .5), delay=17 if self.n == 19 else 33)
+                            origin=(1, 0) if self.n == 17 else (.5, .5), delay=33)
+        self.popup.smooth = self.home
         self.popup.animation.valueChanged.connect(lambda _: self.update())
 
     def release_outgoing(self):
@@ -362,6 +399,7 @@ class Search(QWidget):
         if typ == QEvent.InputMethod:
             self.composing = bool(event.preeditString())
         elif typ == QEvent.FocusIn:
+            self.submitted = False
             move(self.focus, 1)
             move(self.edge, 1)
             self.update_hover(True)
@@ -414,10 +452,10 @@ class Search(QWidget):
                     self.scroll.ensureWidgetVisible(self.items[self.index][0], 0, 6)
                 return True
             if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers() & Qt.ShiftModifier:
-                if self.items and self.popup.open and (self.index >= 0 or not self.home):
+                if self.home:
+                    self.choose(self.edit.text(), keyboard=True)
+                elif self.items and self.popup.open:
                     self.choose(self.items[max(0, self.index)][1])
-                elif self.home:
-                    self.choose(self.edit.text())
                 return True
         elif typ == QEvent.MouseButtonPress and self.n == 19 and self.edit.text().strip():
             self.popup.show_panel(True)
@@ -452,15 +490,20 @@ class Search(QWidget):
                 self.clear_button.clearFocus()
                 self.submit.clearFocus()
 
-    def choose(self, value):
-        if not value.strip():
+    def choose(self, value, *, keyboard=False):
+        normalized = value.strip()
+        if not normalized:
             return
         if self.home:
+            value = normalized
             self.history = ([value]+[s for s in self.history if s != value])[:20]
-            if self.submit.hasFocus():
+            # Enter closes the suggestions but leaves the caret in the input until blur.
+            self.submitted = keyboard
+            if keyboard or self.submit.hasFocus():
                 self.dismiss()
+                self.items.clear()
         self.selected = value
-        if self.n != 19:
+        if self.n != 19 and not keyboard:
             self.edit.clearFocus()
         self.edit.setText(value if self.home else '')
         self.popup.show_panel(False)
@@ -474,10 +517,11 @@ class Search(QWidget):
         self.original = value
         self.index = -1
         self.items.clear()
-        self.clear_button.setVisible(self.n != 19 and bool(value) and self.edit.hasFocus())
-        if not self.edit.hasFocus() or (not self.home and not value.strip()):
+        active = self.edit.hasFocus() and not self.submitted
+        self.clear_button.setVisible(self.n != 19 and bool(value) and active)
+        if not active or value.isspace() or (not value and not self.home):
             self.popup.show_panel(False)
-        elif value.strip() and self.n != 17:
+        elif value and self.n != 17:
             self.debounce.start()
             if self.n == 19:
                 self.loading.start()
@@ -498,13 +542,19 @@ class Search(QWidget):
         self.populate()
 
     def user_results(self, query):
-        uid = re.fullmatch(r'(?:uid:?|(?:https?://)?space\.bilibili\.com/)?(\d+)/?', query, re.I)
-        if uid:
-            number = uid[1].lstrip('0')
+        space = re.search(r'space\.bilibili\.com/([0-9]+)', query)
+        uid = re.fullmatch(r'(?:uid:?)?([0-9]+)', query, re.I)
+        if space or uid:
+            number = space[1] if space else uid[1].lstrip('0')
             if not number:
                 return [], '请输入有效的 UP 主 UID'
-            return [(a, b) for a, b in USERS if b == number], '未找到该 UP 主'
-        return [(a, b) for a, b in USERS if query in a], '没有找到相关 UP 主，请尝试其他昵称'
+            return [(a, b, '') for a, b in USERS if b == number], '未找到该 UP 主'
+        return [(a, b, '记录山川与日常') for a, b in USERS if query in a], '没有找到相关 UP 主，请尝试其他昵称'
+
+    def settings_results(self, query):
+        rows = [(name, place) for name, place in SETTINGS
+                if query.casefold() in (name+place+SETTINGS_KEYWORDS.get(name, '')).casefold()]
+        return rows, '没有找到相关设置'
 
     def populate(self):
         if self.n == 19 and not self.debounce.isActive():
@@ -591,20 +641,21 @@ class Search(QWidget):
                     action(title, 9, int(8.5+i*41.25), width-17, 37.5, 'suggestion')
                 height = round(13.25+min(10, len(rows))*41.25)
             elif self.n == 17:
-                rows = [(name, place) for name, place in SETTINGS
-                        if query.casefold() in (name+place+SETTINGS_KEYWORDS.get(name, '')).casefold()]
+                rows, empty = self.settings_results(query)
                 for i, (title, info) in enumerate(rows[:10]):
                     action(title, 9, 9+40*i, width-18, 40, 'setting', info)
                 height = 18+40*min(10, len(rows))
                 if not rows:
-                    label('没有找到相关设置', 9, 9, 274, 42, 13, secondary()).setAlignment(Qt.AlignCenter)
+                    label(empty, 9, 9, 274, 42, 13, secondary()).setAlignment(Qt.AlignCenter)
                     height = 60
             else:
                 rows, empty = self.user_results(query)
-                for i, (title, uid) in enumerate(rows):
-                    b = action(title, 5, 5+43*i, width-10, 43, 'user', uid)
-                    b.has_signature = not query.lower().removeprefix('uid').lstrip(':').isdigit()
-                height = 10+43*len(rows)
+                y = 5
+                for title, uid, signature in rows:
+                    b = action(title, 5, y, width-10, 43 if signature else 40, 'user', uid)
+                    b.signature = signature
+                    y += b.height()
+                height = y+5
                 if rows:
                     self.highlight(0)
                 else:
@@ -636,16 +687,37 @@ class Search(QWidget):
             if self.home:
                 if not self.embedded:
                     p.drawPixmap(0, 0, self.wall)
-                for i in range(16, 0, -1):
-                    p.setPen(QPen(QColor(0, 161, 214, round(6*edge*(1-i/18))), i*2))
-                    p.drawRoundedRect(r.translated(0, 6), radius, radius)
+                if not edge:
+                    p.setPen(Qt.NoPen)
+                    for dy, blur, inset, alpha in ((4, 6, 1, 20), (2, 4, 2, 10 if light else 15)):
+                        for spread in range(-blur, blur+1):
+                            d = spread-inset
+                            p.setBrush(QColor(0, 0, 0, round(alpha*(blur+1-abs(spread))/(blur+1)**2)))
+                            p.drawRoundedRect(r.translated(0, dy).adjusted(-d, -d, d, d),
+                                              radius+d, radius+d)
+                    p.setBrush(Qt.NoBrush)
+                else:
+                    for i in range(16, 0, -1):
+                        p.setPen(QPen(QColor(0, 161, 214, round(6*edge*(1-i/18))), i*2))
+                        p.drawRoundedRect(r.translated(0, 6), radius, radius)
                 bg = blend(QColor(255, 255, 255, 102) if light else QColor(52, 55, 60, 102), glass, t)
                 self.pane(p, r, radius, bg, border)
+                if edge:
+                    # The 6px inset glow starts inside the one-pixel input border.
+                    for d, alpha in enumerate((33, 24, 15, 9, 5, 3, 1), 1):
+                        p.setPen(QPen(QColor(0, 161, 214, alpha), 1))
+                        p.drawRoundedRect(r.adjusted(d+.5, d+.5, -d-.5, -d-.5), radius-d, radius-d)
             else:
                 bg = QColor('#ffffff' if light else '#2f3237') if self.n == 17 else fill()
                 if self.n == 17:
+                    p.fillRect(QRectF(0, 59, self.width(), 1), border)
                     border = blend(border, QColor(0, 161, 214, 102), self.hover.currentValue())
                 self.pane(p, r, radius, bg, border)
+                if self.n == 17 and not light:
+                    # The settings header adds a soft white inset inside the input border.
+                    for d, alpha in ((1.5, 9), (2.5, 4), (3.5, 2), (4.5, 1)):
+                        p.setPen(QPen(QColor(255, 255, 255, alpha), 1))
+                        p.drawRoundedRect(r.adjusted(d, d, -d, -d), radius-d, radius-d)
             if edge:
                 p.setPen(QPen(QColor(0, 161, 214, round(255*edge)), 1 if self.n == 19 else 3))
                 p.setBrush(Qt.NoBrush)

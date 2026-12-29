@@ -6,7 +6,7 @@ from shiboken6 import isValid
 # Animator clocks must follow real time even when the driver disables VSync.
 os.environ.setdefault("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1")
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt, SIGNAL, SLOT
+from PySide6.QtCore import QEvent, QMetaObject, QObject, QPoint, QRect, QTimer, QUrl, Qt, SIGNAL, SLOT
 from PySide6.QtGui import QImage, QRegion, QSurfaceFormat
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow
@@ -223,6 +223,12 @@ class _MovingDanmakuWindow(QQuickWindow):
         if self._set_period:
             self.screenChanged.connect(self._follow_screen_refresh)
             self._follow_screen_refresh(self.screen())
+
+    def hide(self):
+        # QWindow.hide() can hold the GIL while Quick waits for the render thread.
+        # Invoke the native slot synchronously so Python callbacks can finish
+        # before PiP reparents the wall or the overlay surface is recreated.
+        QMetaObject.invokeMethod(self, "hide", Qt.DirectConnection)
 
     def follow_wall(self, wall, *, keep_size):
         # The wall and its transparent top-level may be on different monitors.

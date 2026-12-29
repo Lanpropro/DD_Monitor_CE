@@ -1,5 +1,5 @@
 """Local image grid and horizontal gallery with shared viewer artwork."""
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QGraphicsDropShadowEffect, QWidget
 
@@ -191,8 +191,15 @@ class Strip(QWidget):
         if self.grid:
             return
         self.slide.stop()
-        self.slide.setStartValue(float(self.offset))
-        self.slide.setEndValue(340. if direction > 0 else 0.)
+        target = 340. if direction > 0 else 0.
+        if not self.slide.duration():
+            self.shift(target)
+            return
+        # Changing endpoints at the previous playhead can briefly hide the wrong arrow.
+        with QSignalBlocker(self.slide):
+            self.slide.setStartValue(float(self.offset))
+            self.slide.setEndValue(target)
+            self.slide.setCurrentTime(0)
         self.slide.start()
 
     def update_arrows(self, scrolled=False):

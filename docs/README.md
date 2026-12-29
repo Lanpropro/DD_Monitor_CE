@@ -13,7 +13,8 @@
 | 第一次参与开发 | [贡献指南](../CONTRIBUTING.md) → [开发指南](development/README.md) |
 | 知道代码怎么分层、该改哪里 | [架构总览](architecture/overview.md) |
 | 新增或整理文档 | [开发文档规范](standards/documentation.md) |
-| 改完代码跑哪些测试 | [验证指南](development/testing.md) |
+| 改完代码跑哪些测试 | [插件公共接口验收清单](development/plugin-api-acceptance.md) | 五款社区插件的回归与人工验收范围 |
+| [验证指南](development/testing.md) |
 | 打包、安装与更新 | [Windows 安装包](development/windows-installer.md)、[在线更新](online-updates.md) |
 | 查历史故障和处理结论 | [Bug 案例库](bug-cases.md) |
 | 看版本改了什么 | [版本记录](releases/README.md)、[下一版本](releases/UNRELEASED.md) |

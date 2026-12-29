@@ -2,10 +2,13 @@
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from weakref import ref
+from shiboken6 import isValid
 from . import bili
 from .recording_schedule import WEEKDAYS, plan_hint
 from .recording_session import BackgroundRecordingSource
 from .room_artwork import room_platform
+from .tile_menu_sources import TileMenuAction
 from .wall_replay_settings import cache_minutes, use_memory
 from .streamer_defaults import (QUALITY_LABELS, monitored_streamers, quality_tiers, room_defaults, source_quality_option,
                                 streamer_profile_group)
@@ -72,7 +75,9 @@ class CaptureControl:
     def replay_enabled(self) -> bool:
         """即时回放总开关；关掉时既不开缓存，也不提供「保存最近 N 分钟」。"""
         host = self.host
-        return bool(host.settings.get("recording_replay_enabled", True)) and host.recorder.supports_replay
+        # Memory replay taps the live player. Only disk replay needs recorder segments.
+        return bool(host.settings.get("recording_replay_enabled", True)) and (
+            use_memory(host.settings) or host.recorder.supports_replay)
 
     def _replay_minutes(self, tile):
         wall = getattr(self.host, 'wall_replay', None)
@@ -157,14 +162,14 @@ class CaptureControl:
         host = self.host
         if not host._replay_enabled():
             return
-        if not host.recorder.directory_setting:
+        if not host.recorder.directory_setting and (not use_memory(host.settings) or host.recorder.supports_replay):
             if not host.open_settings("recording") or host._closing or not host._replay_enabled():
                 return
             if not host.recorder.directory_setting:
                 return
         host.wall_replay.stopped_instant.discard(str(tile.room.get('room_id') or ''))
         session = host.recorder.sessions.get(tile)
-        if session and session.recording and not session.stopping:
+        if session and session.recording and not session.stopping and session.supports_replay:
             session.replay_disabled = False
             host._replay_suppressed.pop(tile, None)
             self.sync_tile_recording(tile)
@@ -187,8 +192,8 @@ class CaptureControl:
         if not self.replay_enabled():
             return False
         session = host.recorder.sessions.get(tile)
-        if session and not session.stopping:
-            return session.supports_replay and not session.replay_disabled
+        if session and not session.stopping and session.supports_replay:
+            return not session.replay_disabled
         return bool(getattr(host, 'wall_replay', None) and host.wall_replay.memory.has_instant(tile))
 
     def toggle_replay(self, tile):
@@ -198,14 +203,46 @@ class CaptureControl:
             self.start_replay(tile)
 
     def save_clip(self, tile):
+        from .notification_center import remember_result
+
         host = self.host
+        owner, target = ref(host), ref(tile)
+        room = dict(tile.room)
+        key = object()
+        started = False
+
+        def feedback(success, detail):
+            window = owner()
+            if window is None or not isValid(window) or window._closing:
+                return
+            if success:
+                remember_result(window, '已保存即时回放：', file_path=detail, rooms=[room], notice_key=key)
+            else:
+                remember_result(window, detail, kind='warning', rooms=[room], notice_key=key)
+            current = target()
+            if current is None or not isValid(current) or current.room.get('room_id') != room.get('room_id'):
+                return
+            button = current.save_clip_button
+            # Every export keeps its history, but only the latest accepted one owns the icon.
+            if started and button.export_key is not key:
+                return
+            if started or button.export_state != 'exporting':
+                button.set_export_state('saved' if success else 'idle')
+            if not success and current.isVisible():
+                current.volume_feedback.display_message(current.video.geometry(), detail)
+
         if not self.replay_active(tile):
+            feedback(False, '请先开启即时回放缓存')
             return
         memory = host.wall_replay.memory
         if use_memory(host.settings) and memory.has_instant(tile):
-            memory.save(tile)
+            started = memory.save(tile, feedback=feedback)
         else:
-            host.recorder.save_replay(tile)
+            started = host.recorder.save_replay(tile, feedback=feedback)
+        if started:
+            tile.volume_feedback.hide()
+            tile.save_clip_button.set_export_state('exporting', key)
+            remember_result(host, '正在导出即时回放', rooms=[room], notice_key=key, pending=True)
 
     def replay_actions(self, tile):
         host = self.host
@@ -213,9 +250,9 @@ class CaptureControl:
             return []
         if self.replay_active(tile):
             minutes = self._replay_minutes(tile)
-            return [(f'保存最近约 {minutes} 分钟', lambda: self.save_clip(tile)),
-                    ('停止即时回放缓存', lambda: host._stop_replay(tile))]
-        return [('开启即时回放缓存', lambda: host._start_replay(tile))]
+            return [TileMenuAction('save_replay', f'保存最近约 {minutes} 分钟', lambda: self.save_clip(tile)),
+                    TileMenuAction('instant_replay', '停止即时回放缓存', lambda: host._stop_replay(tile))]
+        return [TileMenuAction('instant_replay', '开启即时回放缓存', lambda: host._start_replay(tile))]
 
     def stop_replay(self, tile) -> None:
         host = self.host
@@ -229,7 +266,7 @@ class CaptureControl:
         session = host.recorder.sessions.get(tile)
         memory = host.wall_replay.memory
         ram = use_memory(host.settings) and memory.has_instant(tile)
-        if session and session.recording:
+        if session and session.recording and session.supports_replay:
             # Full recording keeps its process and output. Only switch off the replay consumer.
             if save and not ram:
                 if session.replay_parts or session.finished_parts():
@@ -241,7 +278,7 @@ class CaptureControl:
             session.replay_disabled = True
             session.manual_replay = False
             session.replay_parts.clear()
-        elif session:
+        elif session and not session.recording:
             host.recorder.stop(tile, save_cache=save)
         if ram:
             if save:
@@ -482,6 +519,9 @@ class CaptureControl:
                 return
         if (session is None or not session.recording) and tile not in host._pending_capture:
             host._restore_capture_quality(tile)
+        if session and session.recording and not session.supports_replay and use_memory(host.settings):
+            # The recorded-only scope may have no running cache timer yet.
+            host.wall_replay.sync()
         self.sync_tile_recording(tile)
         host._tick_record_clock()
 

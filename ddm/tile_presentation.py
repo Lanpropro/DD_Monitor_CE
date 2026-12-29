@@ -2,7 +2,7 @@
 import sys
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap, QRegion
-from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QSizePolicy, QWidget
 from . import layouts, theme
 from .bili_intimacy_bar import ROW_GAP
 from .corner_geometry import continuous_path
@@ -50,6 +50,13 @@ class TilePresentation:
                 host.status_label.text(),
                 theme.mode())
 
+    def _timeline_height(self, extensions):
+        tile = self.host
+        if (getattr(tile._replay_view, 'widget', None) is not None
+                and tile.width() < 680 and tile.height() >= 120 and not tile.property('pictureInPicture')):
+            return 32
+        return extensions.timeline_height() if extensions is not None else 0
+
     def layout_bottom_controls(self) -> None:
         host = self.host
         width = host.width()
@@ -57,7 +64,7 @@ class TilePresentation:
         if signature == getattr(host, "_bottom_layout_signature_value", None):
             return
         extensions = getattr(host, '_plugin_controls', None)
-        if extensions is not None and extensions.timeline_height() != host.bottom.timeline_height:
+        if self._timeline_height(extensions) != host.bottom.timeline_height:
             # A provider can enable a second row without a tile resize.
             return host._layout_areas()
         host._bottom_layout_signature_value = signature
@@ -77,6 +84,14 @@ class TilePresentation:
         host.danmaku_button.setText("弹")
         # 保留原有功能入口；小格子的音量改由向上展开的竖向滑条调整。
         replay = host._replay_view
+        progress = getattr(replay, 'widget', None)
+        if progress is not None:
+            if host.bottom.timeline_height:
+                if layout.indexOf(progress) >= 0:
+                    layout.removeWidget(progress)
+                progress.setGeometry(6, 0, max(1, host.bottom.width() - 12), host.bottom.timeline_height)
+            elif layout.indexOf(progress) < 0:
+                layout.insertWidget(layout.indexOf(host.status_label) + 1, progress, 1)
         host.volume_label.setVisible(volume_width >= 600)
         host.recording_time.setVisible(bool(host.recording_time.text()) and width >= 360
                                        and getattr(host, "_recording_available", True))
@@ -171,6 +186,10 @@ class TilePresentation:
                        host.pause_overlay, host.bottom):
             if not visible_only or widget.isVisible():
                 widget.raise_()
+        badge = getattr(host, 'activity_badge', None)
+        if badge is not None and badge.isVisible():
+            badge.place()
+            badge.raise_()
         if host.volume_feedback.isVisible():
             host.volume_feedback.raise_()
         if ad_preview is not None and not ad_preview.button.isHidden():
@@ -189,6 +208,9 @@ class TilePresentation:
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
         widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
+        badge = getattr(host, 'activity_badge', None)
+        if badge is not None and badge.isVisible():
+            widgets += (badge,)
         paths, translucent_badges = [], []
         for badge in (host.stream_badge, host.title_badge, host.time_badge):
             if badge.isVisible():
@@ -234,6 +256,13 @@ class TilePresentation:
             host._resize_raise_pending = False
             host._move_repaint_pending = False
 
+    def dismiss_lock(self):
+        host = self.host
+        if host.lock_banner.isHidden() or host._player_active:
+            return
+        host.set_status('未开播')
+        host.roomLockDismissed.emit(str(host.room.get('room_id')))
+
     def layout_cover(self, *, render_pixmap) -> None:
         rounded_pixmap = render_pixmap
         host = self.host
@@ -251,12 +280,33 @@ class TilePresentation:
                         max(0, (host.video.height() - button.height()) // 2))
             button.raise_()
         actions = host.offline_room_actions
-        actions.setVisible(replacing)
-        if replacing:
+        locked = (not host._player_active and not host._connecting and not host._status_detail
+                  and host._status_text.startswith(('直播间临时封禁', '直播间已锁定')))
+        banner = getattr(host, 'lock_banner', None)
+        if locked:
+            if banner is None:
+                from .bili_lock_banner import RoomLockBanner
+                host.lock_banner = banner = RoomLockBanner(actions)
+                banner.close_button.clicked.connect(self.dismiss_lock)
+                actions.layout().insertWidget(0, banner, 0, Qt.AlignHCenter)
+            actions.layout().setDirection(QBoxLayout.TopToBottom)
+            actions.layout().setAlignment(host.replace_room_button, Qt.AlignHCenter)
+            host.offline_room_status.hide()
+            host.replace_room_button.setVisible(replacing)
+            banner.present(host._status_text)
+        elif banner is not None and not banner.isHidden():
+            banner.hide()
+            actions.layout().setDirection(QBoxLayout.LeftToRight)
+            actions.layout().setAlignment(host.replace_room_button, Qt.Alignment())
+            host.offline_room_status.show()
+            host.replace_room_button.show()
+        actions.setVisible(replacing or locked)
+        if replacing and not locked:
             host.offline_room_status.setText(host._status_text or '未开播')
             actions.adjustSize()
             actions.move(max(0, (host.video.width() - actions.width()) // 2),
                          max(0, (host.video.height() - actions.height()) // 2))
+        if replacing or locked:
             actions.raise_()
         if host.cover.isHidden():
             return
@@ -281,7 +331,7 @@ class TilePresentation:
             host._cover_cached = QPixmap()
             host.cover.setScaledContents(False)
             host.cover.setPixmap(QPixmap())
-            if host._player_active or host._connecting or host._status_detail or replacing:
+            if host._player_active or host._connecting or host._status_detail or replacing or locked:
                 host.cover.setText("")        # 播放中 / 连接中都不显示文字，避免和动画重叠
             else:
                 fallback = host.room.get("uname", "") if host.room.get("live") else "未开播"
@@ -354,7 +404,7 @@ class TilePresentation:
             return
         width, height = host.width(), host.height()
         extensions = getattr(host, '_plugin_controls', None)
-        host.bottom.timeline_height = extensions.timeline_height() if extensions is not None else 0
+        host.bottom.timeline_height = self._timeline_height(extensions)
         bar_height = TILE_BAR_HEIGHT + host.bottom.timeline_height
         adapted = self.video_fit_active()
         if bool(host.property('videoAdapted')) != adapted:

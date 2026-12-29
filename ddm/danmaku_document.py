@@ -1,6 +1,6 @@
 """Chat document formatting, bounded history and emoticon resources; panel owns document and loaders."""
 from html import escape
-from itertools import islice
+from itertools import islice, takewhile
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import (
@@ -10,7 +10,7 @@ from PySide6.QtGui import (
     QTextOption
 )
 from . import motion, theme
-from .danmaku_alignment import InlineImageHandler, align_unicode_emoji
+from .danmaku_alignment import HISTORY_LABEL, HISTORY_LINES, InlineImageHandler, align_unicode_emoji
 from .danmaku_content import EMOJI_FONT, content_html, content_runs, scaled_emoticon_height, uses_emoji_scale
 from .danmaku_format import (_brightness, _medal_chip, _escape)
 from .image_workers import ChatImageRequests
@@ -23,6 +23,7 @@ class DanmakuDocument:
     def __init__(self, host):
         self.host = host
         self._font_selection = ""
+        self._show_divider = True
         self._emoticon_scales = (100, 100)
         self._medal_style = None
         self._inline_images = None
@@ -49,6 +50,8 @@ class DanmakuDocument:
             "uid": event.get('uid') or event.get('user_id') or event.get('author_id') or '',
             "platform": event.get('platform') or '',
             "room_id": event.get('room_id') or '',
+            "message_id": event.get('message_id') or '',
+            "timestamp": event.get('timestamp') or 0,
             "uname": event.get("uname") or "",
             "face": event.get("face") or "",
             "text": event.get("text") or "",
@@ -69,17 +72,74 @@ class DanmakuDocument:
             "bilibili_inline_emoji": event.get("bilibili_inline_emoji") is True,
             "self_sent": bool(event.get("self_sent")),
         }
+
+    def configure_history(self, settings):
+        divider = settings.get('bili_danmaku_history_divider', True) is True
+        changed = self._show_divider != divider
+        self._show_divider = divider
+        host = self.host
+        if settings.get('bili_danmaku_history_enabled', True) is not True:
+            host.filter_events(lambda entry: not entry.get('history'))
+        elif changed and host._blocks and host._blocks[0].get('history'):
+            self.render_all()
+
+    @staticmethod
+    def _overlap(event, entries):
+        # Match only across history/live, never collapse two separate live messages.
+        for index, other in enumerate(entries):
+            if other['room_id'] != event['room_id'] or other['kind'] != 'danmaku':
+                continue
+            if event['message_id'] and other.get('message_id'):
+                if event['message_id'] == other['message_id']:
+                    return index
+            elif (event['timestamp'] and event['timestamp'] == other.get('timestamp')
+                  and event['uid'] and event['uid'] == other['uid'] and event['text'] == other['text']):
+                return index
+        return None
+
+    def _prepare(self, event):
+        entry = self.host._event_entry(event)
+        urls = frozenset(url for _, url in content_runs(entry) if url)
+        entry['_emoticon_urls'] = urls
+        for url in urls:
+            self.host._ensure_emoticon(url)
+        return entry
+
+    def prepend_history(self, events, *, room_id):
+        host = self.host
+        previous = list(takewhile(lambda row: row.get('history'), host._blocks))
+        live = host._blocks[len(previous):]
+        # Reapplying the count replaces this room's snapshot, never the live tail or other rooms.
+        retained = [row for row in previous if row['room_id'] != room_id]
+        available = host.max_blocks - len(live)
+        if available <= 0:
+            return
+        unmatched = live.copy()
+        rows = []
+        for event in events:
+            entry = self._prepare(event)
+            match = self._overlap(entry, unmatched)
+            if match is not None:
+                unmatched.pop(match)
+            else:
+                entry['history'] = True
+                rows.append(entry)
+        if rows or len(retained) != len(previous):
+            history = sorted(retained + rows, key=lambda e: e['timestamp'])
+            self.render_all(history=history[-available:] + live)
+
     def add_events(self, events) -> None:
         host = self.host
         timeline = getattr(host, 'match_gui_timeline', None)
         prepared = timeline.begin() if timeline is not None else None
         entries, fragments = [], []
         for event in events:
-            entry = host._event_entry(event)
-            urls = frozenset(url for _, url in content_runs(entry) if url)
-            entry['_emoticon_urls'] = urls
-            for url in urls:
-                host._ensure_emoticon(url)
+            entry = self._prepare(event)
+            if host._blocks and host._blocks[0].get('history') and entry['kind'] == 'danmaku':
+                prefix = takewhile(lambda row: row.get('history'), host._blocks)
+                match = self._overlap(entry, prefix)
+                if match is not None:
+                    self.render_all(history=host._blocks[:match] + host._blocks[match + 1:])
             entries.append(entry)
             fragments.append(host._block_html(entry))
         if not entries:
@@ -169,11 +229,18 @@ class DanmakuDocument:
         picker = getattr(host, 'source_picker', None)
         prefix, name_color = ('', entry['color']) if picker is None else picker.mix.format_name(
             entry['room_id'], entry['color'], size)
+        if entry.get('history'):
+            color = '#5e6a7d' if theme.is_light() else '#adb5c2'
+            name_color = theme.mix(name_color, color, .32)
         name = f'<span style="color:{name_color}">{_escape(entry["uname"])}</span>'
         mark = (f'<span style="color:{theme.PINK};font-weight:700">▍</span> '
                 if entry.get("self_sent") else "")
         body = host._body_html(entry)
         line_height = self.EMOTICON_LINE_HEIGHT if '<img ' in body else 150
+        if self._show_divider and entry.get('_history_tail'):
+            self._ensure_image_handler()
+            body += (f'<br/><span style="font-size:{max(10, min(14, size - 2))}px">'
+                     f'<img src="{HISTORY_LINES[0]}"/>{HISTORY_LABEL}<img src="{HISTORY_LINES[1]}"/></span>')
         return (f'<div style="font-size:{size}px;line-height:{line_height}%;margin:0 0 4px 0">'
                 f'{mark}{prefix}{host._medal_html(entry["medal"])}{name}'
                 f'<span style="color:{color}">：{body}</span></div>')
@@ -229,11 +296,15 @@ class DanmakuDocument:
         if self._medal_style is not None and self.host._blocks:
             self.host._render_all()
 
+    def _ensure_image_handler(self):
+        if self._inline_images is None:
+            self._inline_images = InlineImageHandler(self.host.body.document().documentLayout())
+
     def register_image(self, key: str, image) -> None:
         """把图片挂到文本文档上，这样富文本里的 <img> 才画得出来。"""
         document = self.host.body.document()
-        if self._inline_images is None and not key.startswith('chat-source:'):
-            self._inline_images = InlineImageHandler(document.documentLayout())
+        if not key.startswith('chat-source:'):
+            self._ensure_image_handler()
         if self._inline_images is not None:
             self._inline_images.register_image(key, image)
         document.addResource(QTextDocument.ImageResource, QUrl(key), image)
@@ -254,6 +325,11 @@ class DanmakuDocument:
                                if id(entry) in indices), len(history) - 1)
                 old_top = document.documentLayout().blockBoundingRect(first).top()
             host._blocks = history
+        # Keep one document block per message so actions and scroll anchors stay aligned.
+        for i, entry in enumerate(host._blocks):
+            if not entry.get('history'):
+                break
+            entry['_history_tail'] = i + 1 == len(host._blocks) or not host._blocks[i + 1].get('history')
         html = "".join(host._block_html(entry) for entry in host._blocks)
         if history is None:
             host.body.setHtml(html or "")

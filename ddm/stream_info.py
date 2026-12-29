@@ -72,6 +72,7 @@ class StreamInfoDialog(SettingsWindow):
         self.setWindowTitle('直播流信息')
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.window_header.breadcrumb.setText('直播流信息')
+        self.window_header.row.setContentsMargins(20, 6, 16, 6)
         self.window_header.close_button.setAccessibleName('关闭直播流信息')
         self.window_header.close_button.setToolTip('关闭直播流信息')
         scroll = QScrollArea(self)

@@ -7,6 +7,7 @@ from collections.abc import Iterator
 import hashlib
 import inspect
 import json
+import logging
 from pathlib import Path
 import sys
 import threading
@@ -17,6 +18,7 @@ import requests
 from PySide6.QtCore import QThread, Signal
 
 from . import bili_room_cache
+from .bili_follow import BATCH_SIZE
 from .bili_request_policy import RequestPaused, policy, request_json
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -77,6 +79,8 @@ BILI_JCT = ""
 BUVID3 = ""
 _COOKIE_LOCK = threading.RLock()
 _BUVID3_LOCK = threading.Lock()
+_LOGIN_REVISION = 0
+_FOLLOW_IMPORT = threading.Lock()
 _UID_CACHE: dict = {"uid": None}
 _WBI_CACHE: dict = {"key": "", "expires": 0.0}
 _WBI_KEY_INDEX = [
@@ -86,9 +90,10 @@ _WBI_KEY_INDEX = [
 
 
 def set_sessdata(value: str) -> None:
-    global SESSION_DATA, BILI_JCT
+    global SESSION_DATA, BILI_JCT, _LOGIN_REVISION
     with _COOKIE_LOCK:
         if not value or value != SESSION_DATA:
+            _LOGIN_REVISION += 1
             policy.forget_voucher()
             BILI_JCT = ""            # CSRF 属于账号，不能跟到另一个会话。
         SESSION_DATA = value or ""
@@ -579,7 +584,7 @@ def guard_viewing_message(room_id: str, *, cancelled=None) -> str:
 def play_url(room_id: str, quality: int = 250,
              cancelled=None, source_offset: int = 0,
              codec: str = "avc", allow_codec_fallback: bool = True,
-             avoid_host: str = "") -> tuple[str, int, str, dict]:
+             avoid_host: str = "", prefer_requested_quality: bool = False) -> tuple[str, int, str, dict]:
     """取可播放的 http 流地址，附带接口实际给到的画质。
 
     优先用尊重画质的 app-room 接口（App UA、不带 Referer 拉流）。
@@ -624,6 +629,7 @@ def play_url(room_id: str, quality: int = 250,
     errors = []
     probed = False
     all_gone = True
+    fallback = None
     for source, headers in sources:
         if _cancelled():
             raise Cancelled()
@@ -632,6 +638,8 @@ def play_url(room_id: str, quality: int = 250,
             for url, current, profile in candidates(source(room_id, quality, codec)):
                 if _cancelled():
                     raise Cancelled()
+                if fallback is not None and current != quality:
+                    continue
                 available = _fetchable(url, headers)
                 probed = True
                 if available is not None:
@@ -639,6 +647,10 @@ def play_url(room_id: str, quality: int = 250,
                 if available:
                     if _cancelled():
                         raise Cancelled()
+                    # A manual switch may get the old tier on FLV but the chosen one on HLS or Web.
+                    if prefer_requested_quality and current != quality:
+                        fallback = (url, current, profile, dict(headers))
+                        continue
                     print(f"[取流] {room_id} 通道={profile} 请求画质={quality} 实际给到={current}",
                           file=sys.stderr, flush=True)
                     return url, current, profile, dict(headers)
@@ -652,12 +664,17 @@ def play_url(room_id: str, quality: int = 250,
             print(f"[取流] {room_id} 未提供 {codec.upper()}，改用 H.264",
                   file=sys.stderr, flush=True)
             return play_url(room_id, quality, cancelled=cancelled,
-                            source_offset=source_offset, codec="avc", avoid_host=avoid_host)
+                            source_offset=source_offset, codec="avc", avoid_host=avoid_host,
+                            prefer_requested_quality=prefer_requested_quality)
         except Exception as error:  # noqa: BLE001
             all_gone = False
             errors.append(f"{source.__name__}: {error}")
         else:
             errors.append(f"{source.__name__}: 地址不可用（CDN 拒绝）")
+    if fallback is not None:
+        if _cancelled():
+            raise Cancelled()
+        return fallback
     detail = "；".join(errors) or "取流失败"
     if codec in HLS_ONLY_CODECS:
         detail = f"{codec.upper()} 流取不到（{detail}）"
@@ -669,19 +686,22 @@ def play_url(room_id: str, quality: int = 250,
 from .bili_workers import (StreamResolver, InfoResolver, FollowLoader, StatusPoller, AccountLoader, StatsPoller)
 
 
+class RoomLookupError(RuntimeError):
+    """Only the room metadata stage failed. The follow list can still be used."""
+
+
 class FollowLoginRequired(RuntimeError):
     """B 站已明确返回未登录，导入页可引导重新登录。"""
 
 
 def _follow_options(verified, **params):
     cookies = _cookies()
-    options = {"cookies": cookies}
+    options = {"cookies": cookies, "allow_redirects": False}
     if verified is not None:
         if not verified.session or verified.session != cookies.get("SESSDATA"):
             raise RuntimeError("B 站账号已切换，请重新读取关注")
         cookies["x-bili-gaia-vtoken"] = verified.token
         params["gaia_vtoken"] = verified.token
-        options["allow_redirects"] = False
     if params:
         options["params"] = params
     return options
@@ -689,15 +709,26 @@ def _follow_options(verified, **params):
 
 def my_uid(force: bool = False, *, for_import=False, verified=None) -> int | None:
     """当前登录账号的 UID，未登录返回 None。"""
-    if _UID_CACHE["uid"] and not force:
-        return _UID_CACHE["uid"]
+    with _COOKIE_LOCK:
+        if _UID_CACHE["uid"] and not force:
+            return _UID_CACHE["uid"]
+        revision = _LOGIN_REVISION
+
+    def send(url, **kwargs):
+        response = requests.get(url, **kwargs)
+        if revision != _LOGIN_REVISION:
+            raise Cancelled()
+        return response
+
     try:
-        data = request_json("account", requests.get, "https://api.bilibili.com/x/web-interface/nav",
+        data = request_json("account", send, "https://api.bilibili.com/x/web-interface/nav",
                             headers=HEADERS, timeout=10, **_follow_options(verified))
     except RequestPaused:
         raise
     except Exception as error:  # noqa: BLE001
         if for_import:
+            if revision != _LOGIN_REVISION:
+                raise RuntimeError("B 站账号已切换，请重新读取关注") from error
             raise RuntimeError("无法读取 B 站账号信息，请检查网络后重试") from error
         return None
     info = data.get("data") or {}
@@ -708,88 +739,147 @@ def my_uid(force: bool = False, *, for_import=False, verified=None) -> int | Non
             raise RuntimeError("B 站账号信息读取失败，请稍后重试")
         return None
     uid = int(info["mid"])
-    _UID_CACHE["uid"] = uid
+    with _COOKIE_LOCK:
+        if revision != _LOGIN_REVISION:
+            if for_import:
+                raise RuntimeError("B 站账号已切换，请重新读取关注")
+            return None
+        _UID_CACHE["uid"] = uid
     return uid
 
 
-def _follow_json(group, request, step: str, url: str, **kwargs) -> dict:
-    """Retry a transient response once through the shared request policy."""
+def _follow_json(group, request, step: str, url: str, *, read=None, **kwargs) -> dict:
+    """Retry only the current request. Do not put credentials or response text in diagnostics."""
     status = None
 
     def send(url, **kwargs):
         nonlocal status
+        if read:
+            read.check()
         response = request(url, **kwargs)
+        if read:
+            read.check()
         status = response.status_code
+        if read and group == "live-by-uid":
+            read.last_http = status if type(status) is int else 0
+            kind = str(response.headers.get("Content-Type", "")).lower() if hasattr(response, "headers") else ""
+            read.last_type = "JSON" if "json" in kind else "HTML" if "html" in kind else "未知"
         return response
 
-    for attempt in range(2):
+    for attempt in range(3):
+        if read:
+            read.pace(group)
         try:
             payload = request_json(group, send, url, **kwargs)
         except RequestPaused as error:
+            logging.getLogger(__name__).warning("[关注导入] %s 暂停=%s", step, error.reason)
             error.args = (f"{step}：{error}",)
             raise
         except requests.HTTPError:
             reason = f"{step}请求失败（HTTP {status}）"
-            retry = status in (502, 503, 504)
+            retry = status in (502, 503, 504) and attempt == 0
         except ValueError:
             reason = f"{step}未返回有效数据（HTTP {status}）"
-            retry = True
+            retry = attempt == 0
         except requests.RequestException as error:
-            raise RuntimeError(f"{step}网络请求失败，请重新读取") from error
+            transient = isinstance(error, (requests.Timeout, requests.ConnectionError,
+                                          requests.exceptions.ChunkedEncodingError))
+            retry = (read is not None and transient and attempt < 2
+                     and not isinstance(error, (requests.exceptions.SSLError, requests.exceptions.ProxyError)))
+            logging.getLogger(__name__).warning("[关注导入] %s 异常=%s 尝试=%d",
+                                                step, type(error).__name__, attempt + 1)
+            reason = step + ("请求超时" if isinstance(error, requests.Timeout) else "网络请求失败")
+            if not retry:
+                raise RuntimeError(f"{reason}，请重新读取") from error
         else:
-            if isinstance(payload, dict):
-                if payload.get("code") == -101:
-                    raise FollowLoginRequired(payload.get("message") or "B 站登录已失效")
-                return payload
-            reason = f"{step}返回的数据格式异常（HTTP {status}）"
-            retry = False
-        if not retry or attempt:
+            if read:
+                read.check()
+            if not isinstance(payload, dict):
+                raise RuntimeError(f"{step}返回的数据格式异常（HTTP {status}）")
+            if payload.get("code") == -101:
+                raise FollowLoginRequired(payload.get("message") or "B 站登录已失效")
+            return payload
+        if not retry:
             raise RuntimeError(reason)
-        time.sleep(0.5)
+        if read:
+            read.update(f"{reason}，正在重试（第 {attempt+1} 次）")
+            read.wait(.5 if attempt == 0 else 1.5)
+        else:
+            time.sleep(.5)
 
 
-def following(uid: int, page_size: int = 50, max_pages: int | None = None, *, verified=None) -> list[dict]:
-    """拉取关注列表（分页）。"""
-    result: list[dict] = []
-    seen = set()
-    page = 1
+def following(uid: int, page_size: int = 50, max_pages: int | None = None, *,
+              verified=None, read=None) -> list[dict]:
+    """拉取关注列表，只有完整解析一页后才推进进度。"""
+    if read and read.pages_done:
+        return read.follows
+    result = read.follows if read else []
+    seen = {item["uid"] for item in result}
+    page = read.page if read else 1
     while max_pages is None or page <= max_pages:
+        if read:
+            total = read.total
+            count = f" / {total}" if total else ""
+            read.update(f"正在读取 B 站关注，第 {page} 页\n已读取 {len(result)}{count} 人",
+                        min(60, len(result) * 60 // total) if total else -1)
         data = _follow_json(
             "following", requests.get, f"B 站关注列表第 {page} 页",
             "https://api.bilibili.com/x/relation/followings",
-            headers=HEADERS, timeout=10,
+            headers=HEADERS, timeout=10, read=read,
             **_follow_options(verified, vmid=uid, pn=page, ps=page_size, order="desc"))
         if data.get("code") != 0:
             raise RuntimeError(data.get("message") or "读取 B 站关注失败")
-        items = (data.get("data") or {}).get("list") or []
-        total = (data.get("data") or {}).get("total")
-        if not items:
-            if total and len(result) < int(total):
-                raise RuntimeError("B 站关注列表未读取完整，请重新读取")
+        values = data.get("data") or {}
+        items = values.get("list") or []
+        total = int(values["total"]) if values.get("total") is not None else None
+        if read:
+            if total is not None and read.total is not None and total != read.total:
+                read.reset()
+                raise RuntimeError("B 站关注数量已变化，请重新读取")
+            if total is None:
+                total = read.total
+            read.total = total
+        if not items and (not total or len(result) >= total):
             break
-        new_items = [{"uid": int(item["mid"]), "uname": item["uname"]}
-                     for item in items if int(item["mid"]) not in seen]
-        if not new_items:
-            raise RuntimeError("B 站关注分页未前进，请重新读取")
-        result.extend(new_items)
-        seen.update(item["uid"] for item in new_items)
-        if len(items) < page_size or (total and len(result) >= int(total)):
+        new_items = {int(item["mid"]): item for item in items if int(item["mid"]) not in seen}
+        if not new_items or (total and len(items) < page_size and len(result) + len(new_items) < total):
+            if read:
+                read.reset()
+            raise RuntimeError("B 站关注列表未读取完整，请重新读取")
+        result.extend({"uid": mid, "uname": item["uname"], "face": item.get("face") or ""}
+                      for mid, item in new_items.items())
+        seen.update(new_items)
+        if len(items) < page_size or (total and len(result) >= total):
             break
         page += 1
+        if read:
+            read.page = page
+    if read:
+        read.pages_done = True
     return result
 
 
-def _live_by_uids(uids: list[int], *, verified=None) -> dict:
+def _live_by_uids(uids: list[int], *, verified=None, read=None) -> dict:
     if not uids:
         return {}
+    step = "B 站直播间信息"
+    if read:
+        total = len(read.follows)
+        step += f"第 {read.offset // BATCH_SIZE + 1} 批"
+        done = total - len(read.todo) + read.offset
+        read.update(f"正在读取 {step}\n已处理 {done} / {total} 人", 60 + done * 40 // total)
+        read.batches += 1
+        read.last_http, read.last_type = 0, "未知"
+    options = _follow_options(verified)
+    options.setdefault("params", {})["uids[]"] = uids
     data = _follow_json(
-        "live-by-uid", requests.post, "B 站直播间信息",
+        "live-by-uid", requests.get, step,
         "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids",
-        data=json.dumps({"uids": uids}),
-        headers=HEADERS, timeout=15, **_follow_options(verified))
-    if data.get("code") != 0:
-        return {}
-    return data.get("data") or {}
+        headers=HEADERS, timeout=15, read=read, **options)
+    values = data.get("data")
+    if data.get("code") != 0 or not (isinstance(values, dict) or values == []):
+        raise RoomLookupError(f"{step}查询失败，请重新读取")
+    return values or {}
 
 
 def _faces_by_room(uids: list[int]) -> dict[str, str]:
@@ -808,8 +898,11 @@ def _faces_by_room(uids: list[int]) -> dict[str, str]:
         else:
             room_id, face = cached
             result[room_id] = face
-    for start in range(0, len(missing), 100):
-        batch = missing[start:start + 100]
+    for start in range(0, len(missing), BATCH_SIZE):
+        # The next status refresh can fill missing avatars without competing with the import.
+        if _FOLLOW_IMPORT.locked():
+            break
+        batch = missing[start:start + BATCH_SIZE]
         data = _live_by_uids(batch)
         for uid in batch:
             info = data.get(str(uid))
@@ -837,29 +930,58 @@ def _fill_faces(result: dict[str, dict], uids: dict[str, int]) -> None:
             info["face"] = faces.get(room_id, "")
 
 
-def follow_rooms(*, verified=None) -> list[dict]:
+def follow_rooms(*, verified=None, read=None) -> list[dict]:
     """把关注列表转换成直播间列表（只保留有直播间的账号）。"""
+    if read:
+        with _FOLLOW_IMPORT:
+            return read.run(verified)
+    return _follow_rooms(verified, None)
+
+
+def _follow_rooms(verified, read):
     uid = my_uid(for_import=True, verified=verified)
     if uid is None:
         raise FollowLoginRequired("未登录或登录已失效")
-    follows = following(uid, verified=verified)
+    if read:
+        read.check()
+        if read.uid is not None and read.uid != uid:
+            read.reset()
+            raise RuntimeError("B 站账号已切换，请重新读取关注")
+        read.uid = uid
+    follows = following(uid, verified=verified, read=read)
     infos: dict[int, dict] = {item["uid"]: item for item in follows}
-    rooms: list[dict] = []
-    uids = list(infos.keys())
-    for start in range(0, len(uids), 100):
-        data = _live_by_uids(uids[start:start + 100], verified=verified)
-        for key, info in data.items():
-            try:
-                account_uid = int(key)
-            except ValueError:
+    rooms = read.rooms if read else []
+    if read:
+        read.prepare_rooms(infos)
+    if read and not read.offset and not read.singles and not verified and not read.resumed:
+        _resolve_saved_follows(read, infos)
+    uids = read.todo if read else list(infos)
+    for start in range(read.offset if read else 0, len(uids), BATCH_SIZE):
+        batch = uids[start:start + BATCH_SIZE]
+        try:
+            data = _live_by_uids(batch, verified=verified, read=read)
+        except (FollowLoginRequired, Cancelled):
+            raise
+        except RuntimeError as error:
+            if read:
+                read.check()
+            raise RoomLookupError("直播间信息查询失败") from error
+        batch_rooms = []
+        for account_uid in batch:
+            info = data.get(str(account_uid))
+            if info is None:
                 continue
-            room_id = info.get("room_id")
-            if not room_id:
+            if not isinstance(info, dict) or str(info.get("uid", account_uid)) != str(account_uid):
+                raise RoomLookupError("直播间账号与请求不一致")
+            room_id = str(info.get("room_id") or "")
+            if not room_id or room_id == "0":
                 continue
+            if not room_id.isascii() or not room_id.isdecimal():
+                raise RoomLookupError("直播间号无效")
             live = _room_live(info)
             if face := info.get("face"):
                 bili_room_cache.faces.put(account_uid, (str(room_id), face))
-            rooms.append({
+            batch_rooms.append({
                 "room_id": str(room_id),
                 "uid": account_uid,
                 "uname": info.get("uname") or infos.get(account_uid, {}).get("uname", ""),
@@ -868,11 +990,73 @@ def follow_rooms(*, verified=None) -> list[dict]:
                 "live_known": live is not None,
                 "last_live_ts": _parse_live_time(info.get("last_live_time")),
                 "viewers": "",
-                "face": info.get("face") or "",
+                "face": info.get("face") or infos[account_uid].get("face", ""),
                 "cover_url": (info.get("keyframe") if live else info.get("cover")) or info.get("cover") or "",
             })
+        rooms.extend(batch_rooms)
+        if read:
+            read.offset += len(batch)
+            for room in batch_rooms:
+                read.cache.rooms[room["uid"]] = [room["room_id"], int(time.time())]
+    if read:
+        _refresh_cached_follows(read)
+        return rooms
     rooms.sort(key=lambda room: (not room["live"], room["uname"]))
     return rooms
+
+
+def _resolve_saved_follows(read, infos):
+    # Only a small, explicitly saved selection, on a later import and under the same cooldown.
+    pending = [mid for mid in read.todo if mid in read.cache.pending]
+    if not 0 < len(pending) <= 3:
+        return
+    for mid in pending:
+        read.singles += 1
+        try:
+            payload = _follow_json("live-by-uid", requests.get, "B 站待识别账号",
+                                   "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld",
+                                   headers=HEADERS, params={"mid": mid}, timeout=(3, 8),
+                                   allow_redirects=False, read=read)
+        except FollowLoginRequired:
+            raise
+        except RuntimeError:
+            read.check()
+            return
+        data = payload.get("data")
+        if payload.get("code") != 0 or not isinstance(data, dict) or data.get("roomStatus") != 1:
+            continue
+        rid = str(data.get("roomid") or "")
+        if not rid.isascii() or not rid.isdecimal() or not rid.strip("0"):
+            continue
+        live = _room_live({"live_status": data.get("liveStatus")})
+        read.rooms.append(dict(infos[mid], room_id=rid, live=live is True, live_known=live is not None,
+                               title=data.get("title") or "", viewers="", cover_url="", last_live_ts=0))
+        read.cache.rooms[mid] = [rid, int(time.time())]
+        read.todo.remove(mid)
+
+
+def _refresh_cached_follows(read):
+    # Keep confirmed identities visible even when the optional status refresh is unavailable.
+    for start in range(0, read.cached, 100):
+        batch = read.rooms[start:min(start + 100, read.cached)]
+        read.pace("rooms")
+        read.status_batches += 1
+        try:
+            status, uids = _rooms_status_base([row["room_id"] for row in batch], resolve_missing=False)
+        except RequestPaused:
+            raise
+        except (RuntimeError, requests.RequestException, ValueError):
+            break
+        read.check()
+        for row in batch:
+            rid = row["room_id"]
+            if rid in uids and uids[rid] != row["uid"]:
+                read.cache.rooms.pop(row["uid"], None)
+                read.stale.add(row["uid"])
+                read.partial = "房间归属已变化"
+            elif rid in status and uids.get(rid) == row["uid"]:
+                row.update(status[rid], face=row.get("face", ""), live_known=True,
+                           uname=status[rid].get("uname") or row["uname"])
 
 
 def _rooms_status_base(room_ids: list[str], *, resolve_missing=True, timeout=15) -> tuple[dict[str, dict], dict[str, int]]:

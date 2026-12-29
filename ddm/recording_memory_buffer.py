@@ -163,17 +163,23 @@ class ReplayBuffer:
                     previous = part.source
             return result
 
-    def begin_export(self, seconds):
+    def begin_export(self, seconds, *, numbers=None):
         """Snapshot complete segments by reference and release each after it is written."""
         with self._lock:
             if self._exporting or self._closed:
                 raise RuntimeError('回放缓存不可导出，请稍后重试')
-            parts = deque(part for part in self._parts.values() if part.uploaded and part.end)
+            if numbers is not None:
+                parts = deque(self._parts.get(number) for number in numbers)
+                if any(not part or not part.uploaded or not part.end for part in parts):
+                    raise RuntimeError('所选回放分段已过期')
+            else:
+                parts = deque(part for part in self._parts.values() if part.uploaded and part.end)
             if not parts:
                 raise RuntimeError('正在缓存，暂时没有可保存的视频')
-            cutoff = parts[-1].end - seconds
-            while parts[0].end <= cutoff:
-                parts.popleft()
+            if numbers is None:
+                cutoff = parts[-1].end - seconds
+                while parts[0].end <= cutoff:
+                    parts.popleft()
             size = sum(part.size for part in parts)
             for part in parts:
                 part.exporting = True

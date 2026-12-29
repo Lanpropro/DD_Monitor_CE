@@ -110,22 +110,22 @@ def check_metadata_reuse():
     with patch.object(bili_room_cache, "faces", bili_room_cache.RoomMetadataCache(30)), \
             patch.object(bili_room_cache, "room_base", bili_room_cache.RoomMetadataCache(10)), \
             patch.object(bili_room_cache.time, "monotonic", return_value=1) as clock, \
-            patch.object(bili.requests, "get", side_effect=[base, rank, base, rank, base]) as get, \
-            patch.object(bili.requests, "post", return_value=faces) as post:
+            patch.object(bili.requests, "get", side_effect=[base, faces, rank, base, rank, base, faces]) as get, \
+            patch.object(bili.requests, "post", side_effect=AssertionError) as post:
         assert bili.rooms_status([room_id])[room_id]["face"].endswith("cached.jpg")
         assert bili.room_stats(room_id) == {"online": 18, "online_text": "18", "popularity": 240}
         assert [call.args[0].rsplit("/", 1)[-1] for call in get.call_args_list] == [
-            "getRoomBaseInfo", "getOnlineGoldRank",
+            "getRoomBaseInfo", "get_status_info_by_uids", "getOnlineGoldRank",
         ]
         clock.return_value = 12
         assert bili.room_stats(room_id)["online"] == 18
-        assert get.call_count == 4
+        assert get.call_count == 5
         clock.return_value = 20
         assert bili._faces_by_room([uid])[room_id].endswith("cached.jpg")
-        post.assert_called_once()
+        post.assert_not_called()
         clock.return_value = 35
         assert bili.rooms_status([room_id])[room_id]["face"].endswith("cached.jpg")
-        assert post.call_count == 2
+        assert get.call_count == 7
 
 
 if __name__ == "__main__":

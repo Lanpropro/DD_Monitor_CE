@@ -1,12 +1,12 @@
 """Settings appearance; owned page implementations with legacy exports in dialogs."""
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+    QFrame, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 )
 from . import app_icon, theme
 from .config import DEFAULT_SETTINGS
 from .ui import page_header as _page_head
-from .ui import SegmentedControl, ToggleSwitch
+from .ui import SegmentedControl, SelectControl, ToggleSwitch
 from .settings_layout import SettingsColumns, SettingsSection
 from .settings_performance import measure
 
@@ -43,10 +43,10 @@ class AppearanceSettingsPage(QWidget):
         self.mode_control.valueChanged.connect(self._choose)
         colors.grid.addWidget(self.mode_control, 0, 1, Qt.AlignRight)
         icon_label = QLabel('应用图标')
-        self.app_icon_control = QComboBox(colors)
+        self.app_icon_control = SelectControl(colors)
+        self.app_icon_control.setProperty('showItemIcons', True)
         self.app_icon_control.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.app_icon_control.setAccessibleName(icon_label.text())
-        self.app_icon_control.setIconSize(QSize(22, 22))
         for style, label in (('d', 'A · DD娘1'), ('b', 'B · DD娘2'), ('f', 'C · 经典DDCE')):
             self.app_icon_control.addItem(app_icon.load_icon(style), label, style)
         self.app_icon_control.setCurrentIndex(self.app_icon_control.findData(

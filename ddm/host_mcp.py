@@ -85,6 +85,8 @@ def settings_state(host):
 def dispatch(host, request):
     operation = request.get('action')
     fields = {**pane_danmaku_mcp.FIELDS, 'state': (), 'layouts': (), 'set_layout': ('layout',),
+              'wall_playback_status': ('slot',), 'wall_reconnect': ('slot',),
+              'bili_follow_state': (), 'bili_follow_open': (), 'bili_follow_retry': (), 'bili_follow_cancel': (),
               'settings_state': (), 'settings_pages': (), 'settings_open': ('page', 'entry'),
               'settings_close': (), 'pip_picker': ('visible',), 'open_pip': ('slots',),
               'danmaku_floats': (), 'danmaku_float_open': ('slot',), 'danmaku_float_return': ('slot',),
@@ -95,6 +97,9 @@ def dispatch(host, request):
         raise ValueError('invalid-request')
     if operation == 'state':
         return wall_state(host)
+    if operation == 'wall_playback_status':
+        from .wall_playback_mcp import playback_status
+        return playback_status(host, request['slot'])
     if operation == 'setting_switches':
         return pane_danmaku_mcp.switches(host, request['keys'])
     if operation == 'wall_chat':
@@ -110,6 +115,12 @@ def dispatch(host, request):
         return dict(builtin=list(layouts.BY_ID), saved=[*presets.items, *presets.free.available()])
     if host._closing or host._fullscreen_tile is not None:
         raise ValueError('host-busy')
+    if operation == 'wall_reconnect':
+        from .wall_playback_mcp import reconnect
+        return reconnect(host, request['slot'])
+    if operation.startswith('bili_follow_'):
+        from . import bili_follow_mcp
+        return bili_follow_mcp.dispatch(host, operation)
     if operation == 'settings_open':
         from PySide6.QtCore import QTimer
         page, entry = request['page'], request['entry']

@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 
-from .room_input import bili_room_id, extract_room_input, is_bili_short_url
+from .room_input import bili_profile_uid, bili_room_id, extract_room_input, is_bili_short_url
 from .sidebar_drag import ROOM_MIME
 from .widget_support import DANMAKU_MIME, TILE_MIME
 
@@ -17,12 +17,13 @@ def _room_link(mime, plugins):
             text = urls[0].toString(QUrl.FullyEncoded)
         else:
             text = extract_room_input(mime.text())
-            if text.lower().startswith('live.bilibili.com/'):
+            if text.lower().startswith(('live.bilibili.com/', 'space.bilibili.com/')):
                 text = 'https://' + text
         parts = urlsplit(text)
         if parts.scheme not in ('http', 'https') or not parts.hostname or parts.username is not None:
             return ''
-        if bili_room_id(text) or is_bili_short_url(text) or plugins.platform_for(text) is not None:
+        if (bili_room_id(text) or bili_profile_uid(text) or is_bili_short_url(text)
+                or plugins.platform_for(text) is not None):
             return text
     except ValueError:
         pass  # Malformed URL or more than one link in the selection.

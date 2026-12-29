@@ -27,6 +27,99 @@ APP = QApplication.instance() or QApplication([])
 
 
 class RecordingServiceTests(unittest.TestCase):
+    def test_manual_cache_waits_for_same_room_quality_switch_after_clean_eof(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tile = Mock(room={'room_id': '1', 'live': True}, stream_codec='avc',
+                        stream_url='https://example.invalid/old', stream_headers={})
+            recorder = RecordingManager({}, source_resolver=Mock())
+            recorder.timer.stop()
+            pending = {tile}
+            recorder.playback_pending = pending.__contains__
+            session = RecordingSession(tile, {}, False, Path(folder), 'avc')
+            recorder.sessions[tile] = session
+            session.manual_replay = True
+            session.url = tile.stream_url
+            session.chunk = 1
+            session.process = Mock(returncode=0, **{'poll.return_value': 0})
+            with patch.object(recorder, '_free_enough', return_value=True):
+                recorder._poll()
+            self.assertIs(recorder.sessions.get(tile), session)
+            self.assertTrue(session.manual_replay)
+            self.assertIsNone(session.process)
+            self.assertGreater(session.retry_at, 0)
+            session.retry_at = 1
+            recorder._poll()
+            recorder.source_resolver.assert_not_called()
+            pending.clear()
+            tile.stream_url = 'https://example.invalid/new'
+            def resume(cache, url, headers):
+                cache.process = Mock()
+                cache.retry_at = 0
+
+            with patch.object(recorder, '_launch', side_effect=resume) as launch, patch.object(recorder, '_say') as say:
+                recorder.on_resolved(tile)
+                launch.assert_called_once_with(session, tile.stream_url, {})
+                say.assert_not_called()
+            session.process = None
+            recorder.stop(tile)
+            self.assertNotIn(tile, recorder.sessions)
+
+    def test_pending_cache_retries_after_failure_but_not_after_manual_stop(self):
+        for stop in (True, False):
+            with self.subTest(stop=stop):
+                tile = Mock(room={'room_id': '1', 'live': True}, stream_url='https://example.invalid/old',
+                            stream_headers={})
+                recorder = RecordingManager({}, source_resolver=Mock())
+                recorder.timer.stop()
+                recorder.playback_pending = Mock(return_value=True)
+                session = RecordingSession(tile, {}, False, Path('unused'))
+                recorder.sessions[tile] = session
+                session.manual_replay = True
+                session.retry_at = 1
+                if stop:
+                    recorder.stop(tile)
+                recorder.playback_pending.return_value = False
+                recorder._poll()
+                if stop:
+                    recorder.on_resolved(tile)
+                    recorder.source_resolver.assert_not_called()
+                    self.assertNotIn(tile, recorder.sessions)
+                else:
+                    recorder.source_resolver.assert_called_once_with(session)
+                    self.assertTrue(session.refreshing)
+
+    def test_new_stream_with_same_url_only_restarts_a_finished_cache(self):
+        tile = Mock(room={'room_id': '1', 'live': True}, stream_url='https://example.invalid/live',
+                    stream_headers={}, stream_codec='avc')
+        recorder = RecordingManager({})
+        recorder.timer.stop()
+        session = RecordingSession(tile, {}, False, Path('unused'), 'avc')
+        recorder.sessions[tile] = session
+        session.manual_replay = True
+        session.url = tile.stream_url
+        session.process = Mock(**{'poll.return_value': None})
+        recorder.on_resolved(tile)
+        self.assertFalse(session.next_url)
+        session.process.poll.return_value = 0
+        recorder.on_resolved(tile)
+        self.assertEqual(session.next_url, tile.stream_url)
+
+    def test_clean_eof_only_waits_for_a_pending_manual_cache_on_the_same_live_room(self):
+        for manual, pending, room, live in ((True, False, '1', True), (False, True, '1', True),
+                                             (True, True, '2', True), (True, True, '1', False)):
+            with self.subTest(manual=manual, pending=pending, room=room, live=live):
+                tile = Mock(room={'room_id': '1', 'live': True})
+                recorder = RecordingManager({})
+                recorder.timer.stop()
+                recorder.playback_pending = Mock(return_value=pending)
+                session = RecordingSession(tile, {}, False, Path('unused'))
+                recorder.sessions[tile] = session
+                session.manual_replay = manual
+                session.process = Mock(returncode=0, **{'poll.return_value': 0})
+                tile.room.update(room_id=room, live=live)
+                recorder._poll()
+                self.assertNotIn(tile, recorder.sessions)
+
     def test_background_retry_only_skips_stream_lookup_when_offline_is_confirmed(self):
         for status in (0, 2, 1, None, False):
             with self.subTest(status=status):

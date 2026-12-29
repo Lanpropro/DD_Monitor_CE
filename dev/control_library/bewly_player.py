@@ -1,33 +1,44 @@
 """Local media and player chrome for the BewlyCat control studies."""
+from math import ceil
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QMovie, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QButtonGroup, QGraphicsOpacityEffect, QLabel, QWidget
 
 from ddm import motion, theme
 from ddm.playback_badges import ASSETS_DIR
-from .bewly_buttons import WatchLater
+from .bewly_buttons import ButtonOutline, GroupedAction, WatchLater
 from .bewly_media import landscape, picture
 from .bewly_motion import Action, BLUE, blend, foreground, move, secondary, timing, tween, ui_font
 from .bewly_parts import icon, label
 
 
-def loading_icon(parent=None):
-    image = QLabel(parent)
-    image.setFixedSize(46, 46)
-    movie = QMovie(str(Path(ASSETS_DIR)/'loading.gif'), parent=image)
-    movie.setScaledSize(image.size())
-    image.setMovie(movie)
-    if motion.enabled():
-        movie.start()
-    else:
-        movie.jumpToFrame(0)
-    return image
+class LoadingIcon(QLabel):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(46, 46)
+        movie = QMovie(str(Path(ASSETS_DIR)/'loading.gif'), parent=self)
+        self.setMovie(movie)
+        if motion.enabled():
+            movie.start()
+        else:
+            movie.jumpToFrame(0)
+
+    def paintEvent(self, event):
+        # Keep the original frame until the final device-pixel transform.
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.Antialiasing)
+            box = QRectF(self.rect())
+            center = p.deviceTransform().map(box.center())
+            pixel = QPointF(ceil(center.x()-.5), ceil(center.y()-.5))
+            box.translate((pixel-center)/p.device().devicePixelRatioF())
+            p.drawImage(box, self.movie().currentImage())
 
 
 class Preview(QWidget):
-    """The short local clip has one still frame. Scrubbing changes its running position."""
+    """Recreate the silent local clip and the throttled preview seek without a player."""
     def __init__(self, card):
         super().__init__()
         self.setFixedSize(360, 203)
@@ -39,14 +50,54 @@ class Preview(QWidget):
         self.duration = 8.
         self.position = 0.
         self.clock = QElapsedTimer()
+        self.playback = QTimer(self, interval=33, timerType=Qt.PreciseTimer)
+        self.playback.timeout.connect(self.advance)
+        self.last_seek = QElapsedTimer()
+        # Like timeout + requestAnimationFrame, sample the latest target on the
+        # first animation tick after the interval. The progress bar stays live.
+        self.seek = QVariantAnimation(self)
+        self.seek.setDuration(120)
+        self.seek.finished.connect(self.apply_seek)
+        self.displayed = 0.
         self.watch = None
         if card:
             self.watch = WatchLater(self, 324, 4)
+            self.setCursor(Qt.SizeHorCursor)
 
     def showEvent(self, event):
-        self.clock.start()
+        if motion.enabled() and (not self.watch or self.position < self.duration):
+            self.clock.start()
+            self.playback.start()
+
+    def frame_time(self):
+        current = self.displayed if self.dragging else self.position
+        if self.clock.isValid():
+            current += self.clock.elapsed()/1000
+        return min(current, self.duration) if self.watch else current % self.duration
+
+    def advance(self):
+        if self.watch and self.frame_time() >= self.duration:
+            self.playback.stop()
+            self.clock.invalidate()
+            if self.dragging:
+                self.displayed = self.duration
+            else:
+                self.position = self.duration
+        self.update()
+
+    def source_rect(self, seconds):
+        # The eight-second reference clip zooms in by .05% per 30 fps frame.
+        frame = min(239, int(seconds*30))
+        scale = 1+frame*.0005
+        w, h = self.image.width()/scale, self.image.height()/scale
+        # The reference video is 4:2:0, with even crop origins.
+        return QRectF(2*int((self.image.width()-w)/4), 2*int((self.image.height()-h)/4), int(w), int(h))
 
     def hideEvent(self, event):
+        self.position = self.frame_time()
+        self.seek.stop()
+        self.last_seek.invalidate()
+        self.playback.stop()
         self.origin = None
         self.dragging = False
         self.clock.invalidate()
@@ -62,10 +113,7 @@ class Preview(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.origin = event.position()
-            if self.clock.isValid():
-                self.position = (self.position+self.clock.elapsed()/1000) % self.duration
-            self.start = self.position
-            self.clock.invalidate()
+            self.start = self.frame_time()
 
     def mouseMoveEvent(self, event):
         if self.origin is None:
@@ -78,39 +126,71 @@ class Preview(QWidget):
                 self.cancel()
                 return
             self.dragging = True
-            self.setCursor(Qt.SizeHorCursor)
         seek = self.start + delta.x()/self.width()*min(self.duration, 30.)
         self.position = max(0., min(self.duration, seek))
+        elapsed = self.last_seek.elapsed() if self.last_seek.isValid() else self.seek.duration()
+        if elapsed >= self.seek.duration():
+            self.apply_seek()
+        elif self.seek.state() == self.seek.State.Stopped:
+            self.seek.start()
+            self.seek.setCurrentTime(elapsed)
+        self.update()
+
+    def apply_seek(self):
+        self.seek.stop()
+        if self.dragging:
+            self.displayed = self.position
+            self.last_seek.start()
+            if self.clock.isValid():
+                self.clock.restart()
         self.update()
 
     def cancel(self):
+        self.seek.stop()
+        self.last_seek.invalidate()
         self.origin = None
+        if self.dragging and self.clock.isValid():
+            self.clock.restart()
         self.dragging = False
-        self.clock.start()
-        self.unsetCursor()
         self.update()
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.LeftButton and self.origin is not None:
             self.cancel()
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            picture(p, QRectF(0, 0, 360, 202.5), self.image)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            dpr = self.devicePixelRatioF()
+            bottom = int(self.height()*dpr+.5)/dpr
+            area = QRectF(0, 0, self.width(), bottom)
             if self.watch:
-                p.fillRect(QRectF(12, 200.5, 336*.32, 2), QColor(BLUE))
+                p.drawPixmap(area, self.image, QRectF(self.image.rect()))
+                path = QPainterPath()
+                path.addRoundedRect(area, 12, 12)
+                p.setClipPath(path)
+            p.drawPixmap(area, self.image, self.source_rect(self.frame_time()))
+            if self.watch:
+                p.setClipping(False)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(BLUE))
+                p.drawRoundedRect(QRectF(12, bottom-2, 336*.32, 2), 1, 1)
                 self.watch.paint_overlay(p, self.width())
             if self.dragging:
                 p.setPen(Qt.NoPen)
-                bar = QRectF(8, 190.5, 344, 4)
+                bar = QRectF(8, bottom-12 if self.watch else 190.5, 344, 4)
                 path = QPainterPath()
                 path.addRoundedRect(bar, 2, 2)
                 p.fillPath(path, QColor(255, 255, 255, 89))
                 p.setClipPath(path)
-                bar.setWidth(bar.width()*self.position/self.duration)
+                scale = self.position/self.duration
+                bar.setWidth(bar.width()*scale)
                 p.setBrush(QColor(BLUE))
-                p.drawRoundedRect(bar, 2 if self.watch else 0, 2 if self.watch else 0)
+                if self.watch:
+                    p.drawRoundedRect(bar, 2*scale, 2)
+                else:
+                    p.drawRect(bar)
 
 
 class Immersive(QWidget):
@@ -130,10 +210,14 @@ class Immersive(QWidget):
         self.cover.setAttribute(Qt.WA_StyledBackground)
         self.cover.setObjectName('feedCover')
         self.cover.setStyleSheet('QWidget#feedCover{background:#0f1115;}')
-        self.icon = loading_icon(self.cover)
+        self.icon = LoadingIcon(self.cover)
         self.icon.move(197, 137)
-        label(self.cover, '正在切换视频…', (255, 141, 100, 18), 13, 'rgba(255,255,255,224)', QFont.Medium)
+        status = label(self.cover, '正在切换视频…', (255, 141, 100, 18), 13, 'rgba(255,255,255,224)', QFont.Medium)
         self.title = label(self.cover, self.titles[0], (255, 163, 100, 16), 12, 'rgba(255,255,255,153)')
+        for line in (status, self.title):
+            font = line.font()
+            font.setHintingPreference(QFont.PreferFullHinting)
+            line.setFont(font)
         self.opacity = QGraphicsOpacityEffect(self.cover)
         self.cover.setGraphicsEffect(self.opacity)
         self.fade = tween(self, 200, lambda t: self.opacity.setOpacity(1.-t), delay=33)
@@ -193,14 +277,14 @@ class Immersive(QWidget):
 
 class WindowButton(Action):
     def __init__(self, parent, title, rect, *, circle=False, shortcut=False):
-        super().__init__(title)
+        super().__init__(title, kind='circle' if circle else 'button')
         self.setParent(parent)
         self.setFixedSize(*rect[2:])
         self.move(*rect[:2])
         self.circle = circle
         self.shortcut = shortcut
         self.setAccessibleName(title)
-        self.setFocusPolicy(Qt.TabFocus)
+        ButtonOutline(self, 14 if circle else 8)
         if circle:
             self.hover.setEasingCurve(timing('ease'))
 
@@ -244,7 +328,7 @@ class WindowButton(Action):
                 icon(p, 'mingcute:external-link-line' if external else 'mingcute:close-line', 20, 17, 15.6, ink)
                 p.setFont(ui_font(13, QFont.DemiBold))
                 p.setPen(ink)
-                p.drawText(self.rect().adjusted(35, 0, -6, 0), Qt.AlignVCenter, self.text())
+                p.drawText(QRectF(self.rect()).adjusted(35.5, .5, -6, .5), Qt.AlignVCenter, self.text())
                 if self.shortcut:
                     key = QRectF(self.width()-50.5, 9, 36, 16)
                     p.setPen(Qt.NoPen)
@@ -252,11 +336,6 @@ class WindowButton(Action):
                     p.drawRoundedRect(key, 4, 4)
                     p.setPen(ink)
                     p.drawText(key, Qt.AlignCenter, 'Esc')
-            if self.hasFocus():
-                p.setPen(QPen(QColor(BLUE), 2))
-                p.setBrush(Qt.NoBrush)
-                radius = 14 if self.circle else 8
-                p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), radius, radius)
 
 
 class PictureWindow(QWidget):
@@ -265,20 +344,18 @@ class PictureWindow(QWidget):
         self.setFixedSize(480, 270)
         self.image = landscape(640, 360)
         self.external = WindowButton(self, '在新标签页打开', (230, 15, 139, 34))
-        self.exit = WindowButton(self, '关闭', (377, 15, 74, 34))
-        self.reopen = Action('画中画')
-        self.reopen.setParent(self)
-        self.reopen.adjustSize()
-        self.reopen.move((480-self.reopen.width())//2, 118)
-        self.reopen.hide()
+        self.exit = WindowButton(self, '关闭', (376, 15, 74, 34))
+        self.trigger = Action('画中画')
+        self.trigger.setParent(self)
+        self.trigger.hide()
         self.external.clicked.connect(lambda: self.toggle(False))
         self.exit.clicked.connect(lambda: self.toggle(False))
-        self.reopen.clicked.connect(lambda: self.toggle(True))
+        self.trigger.clicked.connect(lambda: self.toggle(True))
 
     def toggle(self, on):
         self.external.setVisible(on)
         self.exit.setVisible(on)
-        self.reopen.setVisible(not on)
+        self.trigger.setVisible(not on)
         self.update()
 
     def paintEvent(self, event):
@@ -295,14 +372,14 @@ class PictureWindow(QWidget):
                 p.drawPolygon(QPolygonF([QPointF(472.5, y+way*3), QPointF(468, y-way*2), QPointF(477, y-way*2)]))
 
 
-class WideTab(Action):
+class WideTab(GroupedAction):
     def __init__(self, parent, name, i):
-        super().__init__(name, ms=0)
+        super().__init__(name, kind='wide', ms=0)
         self.setParent(parent)
         self.setFixedSize(round((i+1)*359/3)-round(i*359/3), 42)
-        self.move(round(i*359/3), 49)
+        self.move(round(i*359/3), 0)
         self.setCheckable(True)
-        self.setFocusPolicy(Qt.TabFocus)
+        ButtonOutline(self)
         self.setAccessibleName(name)
 
     def paintEvent(self, event):
@@ -324,22 +401,22 @@ class Widescreen(QWidget):
         super().__init__()
         self.setFixedSize(359, 91)
         self.exit = WindowButton(self, '退出', (323, 8, 28, 28), circle=True)
+        row = QWidget(self)
+        row.setGeometry(0, 49, 359, 42)
         self.tabs = QButtonGroup(self)
         for i, name in enumerate(('评论', '弹幕', '选集')):
-            self.tabs.addButton(WideTab(self, name, i), i)
+            self.tabs.addButton(WideTab(row, name, i), i)
         self.tabs.button(0).setChecked(True)
-        self.reopen = Action('宽屏模式')
-        self.reopen.setParent(self)
-        self.reopen.adjustSize()
-        self.reopen.move((359-self.reopen.width())//2, 28)
-        self.reopen.hide()
+        self.trigger = Action('宽屏模式')
+        self.trigger.setParent(self)
+        self.trigger.hide()
         self.exit.clicked.connect(lambda: self.toggle(False))
-        self.reopen.clicked.connect(lambda: self.toggle(True))
+        self.trigger.clicked.connect(lambda: self.toggle(True))
 
     def toggle(self, visible):
         for button in self.tabs.buttons()+[self.exit]:
             button.setVisible(visible)
-        self.reopen.setVisible(not visible)
+        self.trigger.setVisible(not visible)
         self.update()
 
     def paintEvent(self, event):

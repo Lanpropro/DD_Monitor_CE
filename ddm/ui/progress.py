@@ -20,7 +20,8 @@ class SettingsProgressBar(QProgressBar):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
         rect = QRectF(self.rect())
-        painter.setBrush(theme.qcolor(theme.CONTENT_HOVER))
+        from ..settings_material_paint import glass_control_tint
+        painter.setBrush(glass_control_tint(self, hovered=True) or theme.qcolor(theme.CONTENT_HOVER))
         painter.drawPath(continuous_path(rect, 4))
         portion = max(0, min(1, self.value() / 100))
         if portion:

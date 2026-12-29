@@ -189,6 +189,18 @@ async def drag_wall_video(pid: StrictInt, slot: StrictInt, row: StrictInt, colum
 
 
 @server.tool()
+async def get_wall_playback_status(pid: StrictInt, slot: StrictInt) -> dict:
+    """Read one occupied main-wall slot's cached resolver, MPV and failure state. Slots start at one."""
+    return await request(pid, 'wall_playback_status', slot=slot)
+
+
+@server.tool()
+async def reconnect_wall_slot(pid: StrictInt, slot: StrictInt) -> dict:
+    """Request a fresh stream and reconnect one visible, non-recording main-wall slot. Slots start at one."""
+    return await request(pid, 'wall_reconnect', slot=slot)
+
+
+@server.tool()
 async def list_danmaku_floats(pid: StrictInt) -> dict:
     """List floating chat tabs by one-based wall slot and window geometry in Qt logical pixels."""
     return await request(pid, 'danmaku_floats')
@@ -310,6 +322,30 @@ async def open_settings_page(pid: int, page: str, entry: str = 'sidebar') -> dic
 async def close_settings(pid: int) -> dict:
     """Request normal settings dismissal. Poll get_settings_state for completion."""
     return await request(pid, 'settings_close')
+
+
+@server.tool()
+async def open_bili_follow_import(pid: StrictInt) -> dict:
+    """Open a read-only Bilibili follow preview with an existing login. No login prompt or import."""
+    return await request(pid, 'bili_follow_open')
+
+
+@server.tool()
+async def get_bili_follow_import_state(pid: StrictInt) -> dict:
+    """Read the MCP preview status, progress, counts and retry delay without account or room details."""
+    return await request(pid, 'bili_follow_state')
+
+
+@server.tool()
+async def retry_bili_follow_import(pid: StrictInt) -> dict:
+    """Retry the MCP preview from its checkpoint. Complete any required verification manually."""
+    return await request(pid, 'bili_follow_retry')
+
+
+@server.tool()
+async def cancel_bili_follow_import(pid: StrictInt) -> dict:
+    """Cancel and close only the Bilibili follow preview opened by MCP."""
+    return await request(pid, 'bili_follow_cancel')
 
 
 if __name__ == '__main__':

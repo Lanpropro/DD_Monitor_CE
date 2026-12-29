@@ -69,6 +69,7 @@ class DanmakuSettingsPage(QWidget):
         font = SettingsSection('弹幕字体与记录')
         font.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         grid = font.grid
+        grid.setColumnStretch(0, 1)
         theme.danmaku_font_family()  # Register the bundled font before enumerating the choices.
         self.font_box = FontSelectControl()
         self.font_box.insertItem(0, '默认')
@@ -130,10 +131,33 @@ class DanmakuSettingsPage(QWidget):
         keep_label.setToolTip(self.keep_spin.toolTip())
         grid.addWidget(keep_label, 4, 0)
         grid.addWidget(self.keep_stepper, 4, 1, Qt.AlignRight)
+        self.history_enabled = ToggleSwitch('进入直播间时加载历史弹幕')
+        self.history_enabled.setChecked(settings.get('bili_danmaku_history_enabled', True) is True)
+        self.history_count = SelectControl()
+        self.history_count.setAccessibleName('历史弹幕数量')
+        self.history_count.setFixedWidth(theme.SETTINGS_STEPPER_WIDTH)
+        for count in config.BILI_DANMAKU_HISTORY_COUNTS:
+            self.history_count.addItem(f'{count} 条' if count else '全部', count)
+        self.history_count.setCurrentIndex(self.history_count.findData(config.bili_danmaku_history_count(settings)))
+        self.history_divider = ToggleSwitch('显示历史弹幕分隔线')
+        self.history_divider.setChecked(settings.get('bili_danmaku_history_divider', True) is True)
+        history_hint = '仅在弹幕栏显示。未登录 B 站时可能没有历史弹幕，实际条数以平台返回为准。'
+        for row, control in enumerate((self.history_enabled, self.history_count, self.history_divider), 5):
+            label = QLabel(control.accessibleName())
+            label.setWordWrap(True)
+            label.setBuddy(control)
+            label.setToolTip(history_hint)
+            control.setToolTip(history_hint)
+            grid.addWidget(label, row, 0)
+            grid.addWidget(control, row, 1, Qt.AlignRight)
+            if control is not self.history_enabled:
+                control.setEnabled(self.history_enabled.isChecked())
+                self.history_enabled.toggled.connect(control.setEnabled)
+
         self.emoticon_scale_spins = {}
         scales = config.danmaku_emoticon_scale_values(settings)
         for row, key, scale, name, hint in zip(
-                (5, 7), config.DANMAKU_EMOTICON_SCALE_KEYS, scales,
+                (8, 10), config.DANMAKU_EMOTICON_SCALE_KEYS, scales,
                 ('表情大小', 'Emoji 和类 Emoji 表情大小'),
                 ('调整普通图片表情，应用于弹幕栏和画面弹幕。',
                  '调整 Unicode emoji 和 B 站默认表情，应用于弹幕栏和画面弹幕。')):
@@ -151,7 +175,7 @@ class DanmakuSettingsPage(QWidget):
             grid.addWidget(label, row, 0)
             grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
         general, emoji = self.emoticon_scale_spins.values()
-        emoji_label = grid.itemAtPosition(7, 0).widget()
+        emoji_label = grid.itemAtPosition(10, 0).widget()
         emoji_stepper = emoji.parentWidget()
         link_label = QLabel('联动调整')
         link_hint = '开启时跟随「表情大小」，关闭后恢复 Emoji 的独立设置。'
@@ -186,9 +210,9 @@ class DanmakuSettingsPage(QWidget):
         self.show_guard_badges.toggled.connect(refresh_emoticon_preview)
         for spin in (self.size_spin, general, emoji):
             spin.valueChanged.connect(refresh_emoticon_preview)
-        grid.addWidget(link_label, 6, 0)
-        grid.addWidget(self.emoticon_scales_linked, 6, 1, Qt.AlignRight)
-        grid.addWidget(self.emoticon_preview, 8, 0, 1, 2)
+        grid.addWidget(link_label, 9, 0)
+        grid.addWidget(self.emoticon_scales_linked, 9, 1, Qt.AlignRight)
+        grid.addWidget(self.emoticon_preview, 11, 0, 1, 2)
         self.sections.add_section('font_filter', font)
         self.emoticon_preview.heightChanged.connect(refresh_preview_layout, Qt.QueuedConnection)
         self.emoticon_scales_linked.toggled.connect(update_link)
@@ -669,6 +693,10 @@ class DanmakuSettingsPage(QWidget):
         self.drag_unlinked.setValue('source')
         self.drag_linked.setValue('source')
         self.keep_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_max_blocks"]))
+        self.history_enabled.setChecked(config_module.DEFAULT_SETTINGS['bili_danmaku_history_enabled'])
+        self.history_count.setCurrentIndex(
+            self.history_count.findData(config_module.DEFAULT_SETTINGS['bili_danmaku_history_count']))
+        self.history_divider.setChecked(config_module.DEFAULT_SETTINGS['bili_danmaku_history_divider'])
         self.super_chat_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_enabled'])
         self.sc_drawer_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_drawer_enabled'])
         self.sc_drawer_keep_expired_only_open.setChecked(
@@ -717,6 +745,9 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_drag_unlinked_swap": self.drag_unlinked.value() == 'swap',
             "danmaku_drag_linked_swap": self.drag_linked.value() == 'swap',
             "danmaku_max_blocks": int(self.keep_spin.value()),
+            "bili_danmaku_history_enabled": self.history_enabled.isChecked(),
+            "bili_danmaku_history_count": self.history_count.currentData(),
+            "bili_danmaku_history_divider": self.history_divider.isChecked(),
             "danmaku_block_words": [word for word in words if word],
             "danmaku_blocked_users": self.blocked_users.users(),
             BILI_LEVEL_SETTING: self.bili_levels.values(),

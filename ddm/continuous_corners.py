@@ -422,8 +422,16 @@ class SurfaceFilter(QObject):
                 if not flags & Qt.NoDropShadowWindowHint:
                     widget.setWindowFlags(flags | Qt.NoDropShadowWindowHint)
                 widget.setAttribute(Qt.WA_TranslucentBackground)
-            outline = continuous_path(widget.rect(), radius)
-            widget.setMask(QRegion(outline.toFillPolygon().toPolygon()))
+            rect = widget.rect()
+            translucent = widget.testAttribute(Qt.WA_TranslucentBackground)
+            # Leave room for antialiasing and native region rounding at fractional DPI.
+            bounds = rect.adjusted(-2, -2, 2, 2) if translucent else rect
+            outline = continuous_path(bounds, radius)
+            mask = QRegion(outline.toFillPolygon().toPolygon())
+            if translucent:
+                # Keep the four outer corners outside the hit area even for small radii.
+                mask &= QRegion(rect.adjusted(1, 0, -1, 0)) | QRegion(rect.adjusted(0, 1, 0, -1))
+            widget.setMask(mask)
         elif widget.property('continuousPopupMask'):
             widget.clearMask()
         if bool(widget.property('continuousPopupMask')) != bool(radius):

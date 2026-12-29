@@ -20,6 +20,15 @@ def ffmpeg_path(settings: dict | None = None) -> str:
     return str(adjacent) if adjacent.is_file() else (shutil.which(name) or "")
 
 
+def clip_export_error(error: Exception) -> str:
+    if isinstance(error, (FileExistsError, NotADirectoryError)):
+        return '保存路径与文件冲突，请检查录像目录'
+    if isinstance(error, PermissionError):
+        return '保存回放时访问被拒绝，请检查录像目录权限'
+    reason = getattr(error, 'strerror', None) or str(error)
+    return f'导出即时回放失败：{reason}'
+
+
 def safe_name(name: str) -> str:
     value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     return value[:80] or "直播"

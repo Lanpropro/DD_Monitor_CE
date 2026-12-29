@@ -1,8 +1,8 @@
 """Interactive toolbar, segment and colour samples for the BewlyCat catalogue."""
 from math import pi, sin
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QRegion
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QGraphicsEffect, QWidget
 
 from ddm import motion, theme
@@ -16,6 +16,26 @@ from .bewly_motion import (Action, BLUE, blend, dot_shadow, foreground, move, po
 
 def glass():
     return QColor(255, 255, 255, 173) if theme.is_light() else QColor(53, 56, 60, 173)
+
+
+def control_shadow(p, rect, radius, *, highlight=False):
+    # Both the settings group and the segmented track have translucent interiors.
+    outside = QPainterPath()
+    outside.addRect(rect.adjusted(-8, -8, 8, 12))
+    outside.addRoundedRect(rect, radius, radius)
+    color = QColor(BLUE if highlight else Qt.black)
+    layers = ((2, 6, 0, 26),) if highlight else ((4, 6, 1, 20), (2, 4, 2, 10 if theme.is_light() else 15))
+    p.save()
+    p.setClipPath(outside, Qt.IntersectClip)
+    p.setPen(Qt.NoPen)
+    for dy, blur, inset, alpha in layers:
+        for i in range(-blur, blur+1):
+            color.setAlpha(round(alpha*(blur+1-abs(i))/(blur+1)**2))
+            p.setBrush(color)
+            spread = i-inset
+            box = rect.translated(0, dy).adjusted(-spread, -spread, spread, spread)
+            p.drawRoundedRect(box, radius+spread, radius+spread)
+    p.restore()
 
 
 def glyph(p, name, center, size, color):
@@ -113,24 +133,6 @@ def glyph(p, name, center, size, color):
     elif name == 'close':
         p.drawLine(5, 5, 19, 19)
         p.drawLine(19, 5, 5, 19)
-    elif name == 'reply':
-        path = QPainterPath(QPointF(3, 19))
-        path.cubicTo(5, 11, 7, 8, 14, 8)
-        for x, y in [(14, 4), (21, 11), (14, 18), (14, 14)]:
-            path.lineTo(x, y)
-        path.quadTo(8, 14, 3, 19)
-        p.drawPath(path)
-    elif name == 'comment':
-        path = QPainterPath(QPointF(5, 16))
-        path.cubicTo(-2, 1, 22, 0, 21, 12)
-        path.cubicTo(21, 18, 15, 22, 8, 19)
-        path.lineTo(3, 20)
-        path.closeSubpath()
-        p.drawPath(path)
-    elif name == 'like':
-        p.drawRoundedRect(QRectF(3, 11, 5, 9), 1, 1)
-        line((8, 11), (11, 8), (12, 4), (15, 4), (16, 6), (15, 10),
-             (20, 10), (21, 12), (19, 19), (17, 20), (10, 20), (8, 18))
     elif name == 'trash':
         line((4, 6), (20, 6))
         line((9, 6), (10, 3), (14, 3), (15, 6))
@@ -152,36 +154,92 @@ def glyph(p, name, center, size, color):
     p.restore()
 
 
-class FloatingShadow(QGraphicsEffect):
+class ButtonOutline(QGraphicsEffect):
+    """The browser draws :focus-visible outside the hit area, including on key presses."""
+    def __init__(self, button, radius=0, *, alpha=102):
+        super().__init__(button)
+        self.radius = radius
+        self.alpha = alpha
+        self.keyboard = False
+        button.setProperty('outerFocus', True)
+        button.setFocusPolicy(Qt.StrongFocus)
+        button.installEventFilter(self)
+        button.setGraphicsEffect(self)
+
+    def eventFilter(self, button, event):
+        if event.type() == QEvent.FocusIn:
+            self.keyboard = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        elif event.type() in (QEvent.MouseButtonPress, QEvent.FocusOut):
+            self.keyboard = False
+        elif event.type() == QEvent.KeyPress:
+            self.keyboard = True
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+                button.click()
+                self.update()
+                return True
+        else:
+            return False
+        self.update()
+        return False
+
+    def boundingRectFor(self, rect):
+        return rect.adjusted(-4, -4, 4, 4)
+
+    def draw(self, painter):
+        button = self.parent()
+        if self.keyboard and button.hasFocus():
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(0, 161, 214, self.alpha), 2, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
+            area = QRectF(button.rect())
+            center = area.center()
+            if button.kind == 'float':
+                painter.translate(button.float_center())
+                area = area.adjusted(4, 4, -4, -4)
+                painter.scale(button.zoom(), button.zoom())
+            else:
+                painter.translate(center)
+            if button.kind == 'button':
+                scale = 1-.05*button.press.currentValue()
+                painter.scale(scale, scale)
+            area = area.translated(-center).adjusted(-3, -3, 3, 3)
+            r = self.radius+3 if self.radius else 0
+            painter.drawRoundedRect(area, r, r)
+            painter.restore()
+        self.drawSource(painter)
+
+
+class FloatingShadow(ButtonOutline):
     def boundingRectFor(self, rect):
         return rect.adjusted(-10, -5, 10, 16)
 
     def draw(self, painter):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.translate(24, 24)
+        painter.translate(self.parent().float_center())
         scale = self.parent().zoom()
         painter.scale(scale, scale)
         popover_shadow(painter, QRectF(-20, -20, 40, 40), 20)
         painter.restore()
-        self.drawSource(painter)
+        super().draw(painter)
 
 
 class Tool(Action):
     def __init__(self, name, title, kind='tool'):
-        ms = 300 if kind in ('float', 'dialog') else 200 if kind in ('filter', 'composer') else 150
+        ms = 300 if kind in ('float', 'dialog') else 150
         super().__init__('', kind=kind, ms=ms)
         self.name = name
         self.setAccessibleName(title)
-        self.setFixedSize(*{'float': (48, 48), 'filter': (34, 34),
-                            'footer': (138, 41)}.get(kind, (26, 26)))
+        self.setFixedSize(*{'float': (48, 48), 'footer': (138, 41)}.get(kind, (26, 26)))
         if kind == 'shortcut':
+            ButtonOutline(self, 3.75)
             self.hover.setDuration(0)
             self.hover.setEndValue(0.)
         if kind == 'dialog':
             self.hover.setEasingCurve(timing('ease'))
         if kind == 'float':
-            self.setGraphicsEffect(FloatingShadow(self))
+            FloatingShadow(self, 20)
             self.tint = tween(self, 300, lambda _: self.update(), 'ease')
             self.tint.setEndValue(0.)
             self.hover.setEasingCurve(timing('press'))
@@ -191,21 +249,57 @@ class Tool(Action):
                 self.stroke = tween(self, 400, lambda _: self.update(), 'linear')
                 self.stroke.start()
             self.clicked.connect(self.replay)
-        self.setCheckable(kind in ('filter', 'footer'))
-        self.setFocusPolicy(Qt.TabFocus)
+        self.setCheckable(kind == 'footer' and name != 'reply')
+        if kind == 'footer':
+            ButtonOutline(self)
+            self.hover.setEndValue(0.)
+            self.tint = tween(self, ms, lambda _: self.update())
+            self.tint.setEndValue(0.)
+            self.toggled.connect(self.footer_tint)
+            if name == 'comment':
+                self.setAccessibleName('查看评论')
+                self.toggled.connect(self.comment_state)
+        elif kind != 'float':
+            self.setFocusPolicy(Qt.TabFocus)
+
+    def comment_state(self, expanded):
+        self.setText('收起评论' if expanded else '36')
+        self.setAccessibleName('收起评论' if expanded else '查看评论')
+
+    def footer_tint(self):
+        # Leaving the expanded state while hovering keeps the same CSS color.
+        active = self.isChecked() or bool(self.hover.endValue())
+        if self.tint.endValue() != active:
+            move(self.tint, active)
+
+    def symbol(self):
+        if self.name == 'comment':
+            return 'tabler:chevron-up' if self.isChecked() else 'tabler:message-circle'
+        if self.name == 'like':
+            return 'tabler:thumb-up-filled' if self.isChecked() else 'tabler:thumb-up'
+        return 'tabler:share-3'
+
+    def float_center(self):
+        # The original centres are 46.48px apart inside the rounded widget bounds.
+        return QPointF(24.5, 24.52 if self.name == 'refresh' else 24)
 
     def zoom(self):
-        return 1+.1*self.hover.currentValue()-.2*self.press.currentValue()
+        hot = self.hover.currentValue()
+        return 1+.1*hot-(.1+.1*hot)*self.press.currentValue()
 
     def enterEvent(self, event):
         super().enterEvent(event)
         if self.kind == 'float':
             move(self.tint, 1)
+        elif self.kind == 'footer':
+            self.footer_tint()
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
         if self.kind == 'float':
             move(self.tint, 0)
+        elif self.kind == 'footer':
+            self.footer_tint()
 
     def replay(self):
         self.pulse.stop()
@@ -216,18 +310,19 @@ class Tool(Action):
             p.setRenderHint(QPainter.Antialiasing)
             center = QRectF(self.rect()).center()
             hot, checked = self.hover.currentValue(), self.choice.currentValue()
-            intensity = max(hot, checked)
+            intensity = self.tint.currentValue() if self.kind == 'footer' else max(hot, checked)
             ink = blend(secondary(), BLUE, intensity)
             p.setPen(Qt.NoPen)
             if self.kind == 'float':
+                center = self.float_center()
                 p.translate(center)
                 k = self.zoom()
                 p.scale(k, k)
                 p.translate(-center)
                 hover_color = '#add9d9d9' if theme.is_light() else '#ad383b3f'
                 p.setBrush(blend(glass(), hover_color, self.tint.currentValue()))
-                p.setPen(QPen(QColor(131, 131, 145, 41), 1))
-                p.drawEllipse(center, 19.5, 19.5)
+                p.setPen(QPen(QColor(131, 131, 145, 46 if theme.is_light() else 41), .89))
+                p.drawEllipse(center, 19.48, 19.48)
                 if theme.is_light():
                     edge = QRadialGradient(center, 19)
                     edge.setColorAt(.48, Qt.transparent)
@@ -247,12 +342,6 @@ class Tool(Action):
                 else:
                     p.translate(0, sample(t, ((0, 0), (.35, -4), (.65, 1), (1, 0)), 'out'))
                     draw_up(p, QPointF(), 21.25, foreground(), 400*self.stroke.currentValue())
-            elif self.kind == 'composer':
-                bg = fill()
-                bg.setAlpha(round(bg.alpha()*hot))
-                p.setBrush(blend(bg, QColor(0, 161, 214, 51), checked))
-                p.drawEllipse(QRectF(self.rect()))
-                glyph(p, self.name, center, 16, blend(blend(secondary(), foreground(), hot), BLUE, checked))
             elif self.kind == 'shortcut':
                 bg = fill(2)
                 bg.setAlpha(round(bg.alpha()*hot))
@@ -277,38 +366,31 @@ class Tool(Action):
                     p.drawLine(center-QPointF(5, dy), center+QPointF(5, dy))
             elif self.kind == 'remove':
                 p.setOpacity(self.fade.currentValue())
-                p.setBrush(QColor(15, 19, 25, round(184+36*hot)))
+                p.setBrush(QColor(15, 20, 25, round(184+40*hot)))
                 p.drawEllipse(center, 12, 12)
-                glyph(p, 'tabler:x', center, 19, 'white')
-            elif self.kind == 'filter':
-                enabled = self.filter_switch.isChecked()
-                checked = max(checked, self.filter_switch.color.currentValue())
-                p.setBrush(glass())
-                p.drawEllipse(center, 17, 17)
-                p.setBrush(blend(QColor(131, 131, 145, round(fill().alpha()*hot)),
-                                 QColor(0, 161, 214, 51), checked))
-                p.drawEllipse(center, 13, 13)
-                glyph(p, 'mingcute:filter-2-fill' if enabled else 'mingcute:filter-2-line',
-                      center, 16, blend(blend(secondary(), foreground(), hot), BLUE, checked))
+                glyph(p, 'tabler:x', center, 19.2, 'white')
             elif self.kind == 'footer':
-                p.setBrush(QColor(0, 161, 214, round(26*hot)))
+                bg = intensity if self.name == 'comment' else hot
+                p.setBrush(QColor(0, 161, 214, round(26*bg)))
                 p.drawRect(self.rect())
                 if self.name != 'reply':
                     p.setPen(QPen(QColor(131, 131, 145, 16), 1))
                     p.drawLine(0, 0, 0, self.height())
                 p.setFont(ui_font(13))
                 w = p.fontMetrics().horizontalAdvance(self.text())
-                x = (self.width()-w-21)/2
-                glyph(p, self.name, QPointF(x+8, center.y()), 16, ink)
+                x = (self.width()-w-19.6+int(self.name != 'reply'))/2
+                glyph(p, self.symbol(), QPointF(x+7.8, 20), 15.6, ink)
                 p.setPen(ink)
-                p.drawText(QRectF(x+21, 0, w+2, self.height()), Qt.AlignVCenter, self.text())
+                p.drawText(QRectF(x+19.6, -.5, w+2, self.height()), Qt.AlignVCenter, self.text())
             else:
                 bg = fill()
                 bg.setAlpha(round(bg.alpha()*hot))
                 p.setBrush(bg)
                 p.drawRoundedRect(self.rect(), 6, 6)
                 glyph(p, self.name, center, 19, foreground())
-            if self.hasFocus() and not self.underMouse() and self.focusPolicy() != Qt.NoFocus:
+            # A proxy reports the editor's focus too. Only the editor gets the ring.
+            if (self.kind != 'remove' and self.focusProxy() is None and self.hasFocus() and not self.underMouse()
+                    and self.focusPolicy() != Qt.NoFocus and not self.property('outerFocus')):
                 p.setBrush(Qt.NoBrush)
                 p.setPen(QPen(QColor(0, 161, 214, 102), 2))
                 p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 8, 8)
@@ -326,8 +408,10 @@ class WatchLater(Action):
         self.setFocusPolicy(Qt.TabFocus if signed_in else Qt.StrongFocus)
         self.focus_ring = False
         self.reveal = tween(self, 200, lambda _: self.update())
+        self.focus_reveal = tween(self, 200, lambda _: host.update())
         self.hint = tween(self, 150, lambda _: host.update(), 'ease', delay=33)
         self.reveal.setEndValue(0.)
+        self.focus_reveal.setEndValue(0.)
         self.hint.setEndValue(0.)
         self.stroke = tween(self, 400, lambda _: self.update(), 'linear')
         self.toggled.connect(self.confirm)
@@ -345,20 +429,39 @@ class WatchLater(Action):
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
-        move(self.hint, 0)
+        if not self.focus_ring:
+            move(self.hint, 0)
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
         self.focus_ring = event.reason() != Qt.MouseFocusReason
+        if self.focus_ring:
+            move(self.focus_reveal, 1)
+            move(self.hint, 1)
         self.parentWidget().update()
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
+        if self.focus_ring:
+            self.focus_ring = False
+            move(self.focus_reveal, 0)
+            if not self.underMouse():
+                move(self.hint, 0)
         self.parentWidget().update()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.click()
+            return
+        super().keyPressEvent(event)
+
+    def visibility(self):
+        return max(self.reveal.currentValue(), self.hover.currentValue(),
+                   self.focus_reveal.currentValue(), self.choice.currentValue())
 
     def paintEvent(self, event):
         hot = self.hover.currentValue()
-        t = max(self.reveal.currentValue(), hot, float(self.isChecked() or self.hasFocus()))
+        t = self.visibility()
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             p.setOpacity(t)
@@ -377,15 +480,22 @@ class WatchLater(Action):
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         if self.hasFocus() and self.focus_ring:
+            p.save()
+            t = self.visibility()
+            p.setOpacity(t)
+            p.translate(width-20, 20)
+            p.scale(.78+.22*t, .78+.22*t)
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(Qt.white, 2))
-            p.drawRoundedRect(QRectF(width-39, 1, 38, 38), 11, 11)
+            p.drawRoundedRect(QRectF(-19, -19, 38, 38), 11, 11)
+            p.restore()
         if self.hint.currentValue():
             p.setOpacity(self.hint.currentValue())
             p.setPen(Qt.NoPen)
             p.setBrush(Qt.black)
             w = 120 if self.isChecked() else 107
             tip = QRectF(width-w-4, 44, w, 26)
+            popover_shadow(p, tip, 6)
             p.drawRoundedRect(tip, 6, 6)
             p.setPen(Qt.white)
             p.setFont(ui_font(13, QFont.Medium))
@@ -408,19 +518,75 @@ class Cover(QWidget):
 
     def paintEvent(self, e):
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
-            p.drawPixmap(self.rect(), self.picture)
+            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            height = self.width()*9/16
+            area = QRectF(0, (self.height()-height)/2, self.width(), height)
+            p.drawPixmap(area, self.picture, QRectF(self.picture.rect()))
             self.watch.paint_overlay(p, 360)
 
 
-class Tab(Action):
-    def __init__(self, label, segmented):
+class GroupedAction(Action):
+    """Independent Tab stops even when a QButtonGroup owns the selection."""
+    def focusNextPrevChild(self, forward):
+        group = self.group()
+        if group is None:
+            return super().focusNextPrevChild(forward)
+        target = group.button(group.id(self)+(1 if forward else -1))
+        if target is not None:
+            target.setFocus(Qt.TabFocusReason if forward else Qt.BacktabFocusReason)
+            return True
+        return super().focusNextPrevChild(forward)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+            return
+        super().keyPressEvent(event)
+
+
+class Tab(GroupedAction):
+    def __init__(self, parent, label, segmented):
         super().__init__(label, kind='segment' if segmented else 'category', ms=200)
+        self.setParent(parent)
         self.setCheckable(True)
         self.setFixedHeight(26 if segmented else 36)
-        if not segmented:
+        if segmented:
+            self.keyboard_focus = False
+            self.focus_fill = tween(self, 200, lambda _: self.parentWidget().update())
+            self.focus_fill.setEndValue(0.)
+            self.toggled.connect(lambda _: self.show_focus(self.keyboard_focus))
+        else:
+            ButtonOutline(self, 6)
             self.hover.setEasingCurve(timing('material'))
             self.choice.setEasingCurve(timing('material'))
+
+    def show_focus(self, visible):
+        if self.kind == 'segment':
+            self.keyboard_focus = visible
+            target = float(visible and not self.isChecked())
+            if self.focus_fill.endValue() != target:
+                move(self.focus_fill, target)
+            self.update()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.show_focus(event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason))
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.show_focus(False)
+
+    def mousePressEvent(self, event):
+        self.show_focus(False)
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if self.kind == 'segment':
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+                self.show_focus(True)
+                if event.key() != Qt.Key_Space:
+                    self.click()
+                    return
+        super().keyPressEvent(event)
 
     def paintEvent(self, e):
         with QPainter(self) as p:
@@ -428,6 +594,8 @@ class Tab(Action):
             p.setPen(Qt.NoPen)
             hot, active = self.hover.currentValue(), self.choice.currentValue()
             segmented = self.kind == 'segment'
+            if segmented:
+                active = min(1., active+self.focus_fill.currentValue())
             color = fill()
             color.setAlpha(round(color.alpha()*hot*((1-active) if segmented else 1)))
             p.setBrush(color if segmented else blend(color, QColor(0, 161, 214, 51), active))
@@ -435,11 +603,92 @@ class Tab(Action):
             p.drawRoundedRect(self.rect(), r, r)
             base = blend(secondary(), foreground(), hot) if segmented else foreground()
             p.setPen(blend(base, BLUE, active))
-            p.setFont(ui_font(13, QFont.DemiBold if segmented else QFont.Medium))
+            font = ui_font(13, QFont.DemiBold if segmented else QFont.Medium)
+            if not segmented:
+                font.setHintingPreference(QFont.PreferVerticalHinting)
+            p.setFont(font)
             rect = QRectF(self.rect())
             if not segmented:
                 rect.translate(-.5, .5)
             p.drawText(rect, Qt.AlignCenter, self.text())
+            if segmented and self.keyboard_focus and self.isChecked():
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(0, 161, 214, 102), 2))
+                p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 12, 12)
+
+
+def segment_surface(p, track):
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    light = theme.is_light()
+    control_shadow(p, track, 17)
+    p.setBrush(glass())
+    p.drawRoundedRect(track, 17, 17)
+    clip = QPainterPath()
+    clip.addRoundedRect(track, 17, 17)
+    p.setClipPath(clip)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(255, 255, 255, 70 if light else 9), 1))
+    p.drawRoundedRect(track.adjusted(.5, .5, -.5, -.5), 16.5, 16.5)
+    p.setPen(Qt.NoPen)
+
+
+def segment_indicator(p, rect):
+    p.save()
+    control_shadow(p, rect, 13, highlight=True)
+    p.setBrush(QColor(0, 161, 214, 51))
+    p.drawRoundedRect(rect, 13, 13)
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, 13, 13)
+    p.setClipPath(clip, Qt.IntersectClip)
+    p.setPen(QPen(QColor(255, 255, 255, 20), 1))
+    p.setBrush(Qt.NoBrush)
+    p.drawRoundedRect(rect.translated(0, 1), 13, 13)
+    p.restore()
+
+
+class FilterButton(Tab):
+    """The 26px hit area sits inside a 34px segment surface."""
+    def __init__(self, parent, title, switch):
+        super().__init__(parent, '', True)
+        self.setAccessibleName(title)
+        self.setFixedSize(26, 26)
+        self.setMask(QRegion(self.rect(), QRegion.Ellipse))
+        self.filter_switch = switch
+        switch.toggled.connect(self.update)
+        self.choice.valueChanged.connect(lambda _: parent.update())
+
+    def active(self):
+        return min(1., self.choice.currentValue()+self.focus_fill.currentValue())
+
+    def paint_surface(self, p):
+        # Compose the faint shadow layers before blending with the dark stage.
+        scale = self.devicePixelRatioF()
+        layer = QImage(QSize(50, 54)*scale, QImage.Format_ARGB32_Premultiplied)
+        layer.setDevicePixelRatio(scale)
+        layer.fill(Qt.transparent)
+        with QPainter(layer) as brush:
+            segment_surface(brush, QRectF(8, 8, 34, 34))
+            brush.setOpacity(self.active())
+            segment_indicator(brush, QRectF(12, 12, 26, 26))
+        p.drawImage(self.pos()-QPoint(12, 12), layer)
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            scale = self.devicePixelRatioF()
+            midpoint = int(13*scale)/scale
+            center = QPointF(midpoint, midpoint)
+            hot, active = self.hover.currentValue(), self.active()
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(131, 131, 145, round(fill().alpha()*hot*(1-active))))
+            p.drawEllipse(center, 13, 13)
+            if self.keyboard_focus and self.isChecked():
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(0, 161, 214, 102), 2))
+                p.drawEllipse(center, 12, 12)
+            glyph(p, 'mingcute:filter-2-fill' if self.filter_switch.isChecked() else 'mingcute:filter-2-line',
+                  center, 16, blend(blend(secondary(), foreground(), hot), BLUE, active))
 
 
 class Categories(QWidget):
@@ -447,22 +696,28 @@ class Categories(QWidget):
         super().__init__()
         self.segmented = segmented
         self.group = QButtonGroup(self)
-        self.setFixedSize(*((288, 34) if segmented else (197, 36)))
+        # Reserve 8 px on each side for the surface shadow.
+        self.setFixedSize(*((304, 50) if segmented else (205, 44)))
         labels = ('全部', '视频投稿', '专栏') if segmented else ('综合', '直播间', '主播')
         for i, title in enumerate(labels):
-            b = Tab(title, segmented)
-            b.setParent(self)
-            x, w = (4+i*94.5, 90.5) if segmented else ((0, 56), (64, 69), (141, 56))[i]
-            b.setGeometry(round(x), 4 if segmented else 0, round(w), b.height())
+            b = Tab(self, title, segmented)
+            b.setGeometry(self.option_rect(i).toRect())
             self.group.addButton(b, i)
         self.group.button(0).setChecked(True)
         self.group.button(0).choice.setCurrentTime(self.group.button(0).choice.duration())
-        self.start = self.end = self.indicator = QRectF(self.group.button(0).geometry())
+        self.start = self.end = self.indicator = self.option_rect(0)
         self.slide = tween(self, 300, self.interpolate, 'linear', delay=16)
         self.group.idToggled.connect(lambda index, checked: self.select(index) if checked else None)
 
+    def option_rect(self, index):
+        if self.segmented:
+            width = (288-4*4)/3
+            return QRectF(12+index*(width+4), 12, width, 26)
+        x, width = ((0, 56), (64, 69), (141, 56))[index]
+        return QRectF(x+4, 4, width, 36)
+
     def select(self, index):
-        target = QRectF(self.group.button(index).geometry())
+        target = self.option_rect(index)
         if self.end == target:
             return
         self.start = self.indicator
@@ -478,19 +733,20 @@ class Categories(QWidget):
         center = self.start.center().x()+delta*t*(2-t)
         width = self.start.width()+(self.end.width()-self.start.width())*t*(2-t)
         width += sin(pi*t)*min(abs(delta)*.22, width/2)
-        self.indicator = QRectF(center-width/2, 4, width, 26)
+        self.indicator = QRectF(center-width/2, self.end.y(), width, self.end.height())
         self.update()
 
     def paintEvent(self, e):
         if self.segmented:
             with QPainter(self) as p:
-                p.setRenderHint(QPainter.Antialiasing)
-                p.setPen(Qt.NoPen)
-                p.setBrush(glass())
-                p.drawRoundedRect(self.rect(), 17, 17)
-                p.setBrush(QColor(0, 161, 214, 51))
-                rect = self.indicator if segment_motion_enabled(self) else QRectF(self.group.checkedButton().geometry())
-                p.drawRoundedRect(rect, 13, 13)
+                segment_surface(p, QRectF(self.rect()).adjusted(8, 8, -8, -8))
+                rect = self.indicator if segment_motion_enabled(self) else self.end
+                segment_indicator(p, rect)
+                for button in self.group.buttons():
+                    opacity = button.focus_fill.currentValue()
+                    if opacity:
+                        p.setOpacity(opacity)
+                        segment_indicator(p, self.option_rect(self.group.id(button)))
 
 
 class FolderOption(Action):
@@ -500,6 +756,24 @@ class FolderOption(Action):
         self.setFixedSize(248, 34)
         self.setCheckable(True)
         self.setAccessibleDescription('公开，12 条')
+        self.hover.setEndValue(0.)
+        self.background = tween(self, 150, lambda _: self.update())
+        self.background.setEndValue(0.)
+        self.toggled.connect(self.update_fill)
+
+    def update_fill(self):
+        # CSS animates a single background-color. Hover takes priority over selection.
+        target = 41 if self.hover.endValue() else 89 if self.isChecked() else 0
+        if self.background.endValue() != target:
+            move(self.background, target)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update_fill()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update_fill()
 
     def paintEvent(self, event):
         with QPainter(self) as p:
@@ -509,8 +783,7 @@ class FolderOption(Action):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor('#b1b1ba' if theme.is_light() else '#0e0f11'))
             p.drawRoundedRect(self.rect(), 8, 8)
-            # Hover replaces the selected fill. A click can change both in the same frame.
-            p.setBrush(QColor(255, 255, 255, round(41*hot+89*min(checked, 1-hot))))
+            p.setBrush(QColor(255, 255, 255, round(self.background.currentValue())))
             p.drawRoundedRect(self.rect(), 8, 8)
             ink = QColor(255, 255, 255, round(209+46*t))
             p.setPen(QPen(ink, 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -528,19 +801,31 @@ class FolderOption(Action):
 class Attachment(QAbstractButton):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setFixedSize(76, 76)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
         self.image = landscape(640, 360)
         self.remove = Tool('close', '移除图片', 'remove')
         self.remove.setParent(self)
         self.remove.setFocusPolicy(Qt.StrongFocus)
-        self.remove.setFixedSize(24, 24)
-        self.remove.move(52, 0)
+        # Reserve the three-pixel outline outside the thumbnail and remove button.
+        self.setFixedSize(79, 79)
+        self.remove.setGeometry(52, 3, 24, 24)
         self.remove.fade = tween(self.remove, 150, lambda _: self.remove.update())
         self.remove.fade.setEndValue(0.)
+        self.keyboard = False
+        self.remove.installEventFilter(self)
+        self.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.FocusIn:
+            self.keyboard = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        elif event.type() in (QEvent.MouseButtonPress, QEvent.KeyPress):
+            self.keyboard = event.type() == QEvent.KeyPress
+            self.update()
+        return False
 
     def reveal(self):
+        self.update()
         on = self.underMouse() or self.hasFocus() or self.remove.hasFocus()
         if self.remove.fade.endValue() != float(on):
             move(self.remove.fade, on)
@@ -552,18 +837,23 @@ class Attachment(QAbstractButton):
         self.reveal()
 
     def hitButton(self, point):
-        return QRectF(0, 12, 64, 64).contains(point)
+        return QRectF(0, 15, 64, 64).contains(point)
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.translate(0, 3)
             path = QPainterPath()
             path.addRoundedRect(QRectF(0, 12, 64, 64), 8, 8)
             p.setClipPath(path)
             p.drawPixmap(QRectF(0, 12, 64, 64), self.image, QRectF(140, 0, 360, 360))
-            p.setPen(QPen(QColor(BLUE), 4) if self.hasFocus() else QPen(QColor(128, 128, 147, 35), 2))
+            p.setPen(QPen(QColor(BLUE), 4) if self.hasFocus() and self.keyboard else QPen(QColor(128, 128, 147, 35), 2))
             p.drawPath(path)
+            if self.remove.hasFocus() and self.keyboard:
+                p.setClipping(False)
+                p.setPen(QPen(QColor(BLUE), 2))
+                p.drawEllipse(QPointF(64, 12), 14, 14)
 
 
 class SwatchHalo(QGraphicsEffect):
@@ -689,6 +979,7 @@ class SelectButton(Action):
     def __init__(self, title):
         super().__init__(title, kind='select', ms=200)
         self.setFixedSize(184, 40)
+        self.setFocusPolicy(Qt.NoFocus)
         self.setCheckable(True)
         self.toggled.connect(lambda on: move(self.hover, self.underMouse() and not on))
 
@@ -703,14 +994,14 @@ class SelectButton(Action):
             a, hot = self.choice.currentValue(), self.hover.currentValue()
             p.setBrush(blend(fill(), fill(2), hot))
             p.setPen(Qt.NoPen)
-            p.drawRoundedRect(QRectF(2, 2, 180, 36), 8, 8)
+            p.drawRoundedRect(QRectF(2, 2, self.width()-4, 36), 8, 8)
             p.setPen(QPen(QColor(0, 161, 214, round(255*a)), 2))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(QRectF(1, 1, 182, 38), 9, 9)
+            p.drawRoundedRect(QRectF(1, 1, self.width()-2, 38), 9, 9)
             p.setFont(ui_font())
             p.setPen(QColor(foreground()))
             p.drawText(self.rect().adjusted(17, 0, -36, 0), Qt.AlignVCenter, self.text())
-            p.translate(163, 20)
+            p.translate(self.width()-21, 20)
             p.rotate(180*a)
             p.setPen(QPen(blend(fill(4), BLUE, a), 2))
             p.drawPolyline(QPolygonF([QPointF(-5, -2), QPointF(0, 3), QPointF(5, -2)]))

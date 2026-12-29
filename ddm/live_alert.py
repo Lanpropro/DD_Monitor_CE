@@ -11,7 +11,7 @@ class LiveAlert(QWidget):
     """开播提醒：粉色水滴落到「未开播」徽标上，把它砸成粉色的「直播中」，
     涟漪随即收成一颗对话气泡，「开播了」从徽标上方弹出来、停 2 秒再淡出。
 
-    气泡要盖住上面那一行，所以这一层是画在列表容器上的（挂在条目上会被裁掉）。
+    大卡片气泡可以盖住上一行，简洁列表气泡贴着本行徽标。
     整块透明、不参与鼠标事件。
     """
 
@@ -36,6 +36,7 @@ class LiveAlert(QWidget):
         self._elapsed = 0
         self._anchor = QPointF(0, 0)
         self._badge = QRectF()
+        self._list_mode = False
         self._family = theme.FONT_DEFAULT
         self._on_impact = None
         self._impact_done = False
@@ -44,12 +45,13 @@ class LiveAlert(QWidget):
         self._timer.timeout.connect(self._tick)
         self.hide()
 
-    def play(self, badge_rect, on_impact=None, font_family: str = "") -> None:
-        """badge_rect 是徽标在本控件（也就是条目）里的位置。"""
+    def play(self, badge_rect, on_impact=None, font_family: str = "", *, list_mode=False) -> None:
+        """badge_rect 是徽标在动效层里的位置。"""
         parent = self.parentWidget()
         if parent is not None:
             self.setGeometry(parent.rect())
         self._badge = QRectF(badge_rect)
+        self._list_mode = list_mode
         self._anchor = QPointF(self._badge.center().x(), self._badge.top())
         self._family = font_family or theme.FONT_DEFAULT
         self._on_impact = on_impact
@@ -187,7 +189,7 @@ class LiveAlert(QWidget):
         tail = QPainterPath()
         tail.moveTo(tail_x - 6, body.bottom() - 1)
         tail.lineTo(tail_x + 6, body.bottom() - 1)
-        tail.lineTo(tail_x, body.bottom() + 7)
+        tail.lineTo(tail_x, body.bottom() + self.BUBBLE_GAP)
         tail.closeSubpath()
         painter.setPen(QPen(QColor(255, 255, 255, 240), 1.8))   # 白边：压住前面那一行时也分得清
         painter.setBrush(self.PINK)
@@ -205,19 +207,13 @@ class LiveAlert(QWidget):
         return font
 
     def bubble_rect(self, scale: float = 1.0) -> QRectF:
-        """气泡的位置：底边对着徽标，往上弹；上面没空间就往下压，别被裁掉。
-
-        气泡是故意可以盖住上面那一行的（所以这一层画在列表容器上）。
-        """
+        """简洁列表的尖端对准徽标上沿，大卡片沿用原来的上弹距离。"""
         metrics = QFontMetrics(self._bubble_font())
         width = metrics.horizontalAdvance(self.HINT) + 22
-        # 卡片变高后也保持原来的“气泡弹到上一张卡片”效果。
-        lift = max(self.BUBBLE_LIFT, NAV_ITEM_HEIGHT - 50)
+        # 留出尖角、描边和弹出时的缩放空间，避免盖住上一行。
+        height = 22 if self._list_mode else self.BUBBLE_HEIGHT
+        lift = 0 if self._list_mode else max(self.BUBBLE_LIFT, NAV_ITEM_HEIGHT - 50)
         bottom = self._anchor.y() - self.BUBBLE_GAP - lift * scale
         left = self._anchor.x() - width / 2
         left = max(6.0, min(left, max(6.0, self.width() - width - 6)))
-        top = bottom - self.BUBBLE_HEIGHT
-        if top < 2:                       # 第一行上面没空间：往下压一点
-            bottom = 2 + self.BUBBLE_HEIGHT
-            top = 2
-        return QRectF(left, top, width, self.BUBBLE_HEIGHT)
+        return QRectF(left, max(2, bottom - height), width, height)

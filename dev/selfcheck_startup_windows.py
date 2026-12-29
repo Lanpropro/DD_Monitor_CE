@@ -840,6 +840,51 @@ class StartupWindowsTests(unittest.TestCase):
                         window.deleteLater()
                         self.app.processEvents()
 
+    def layout_window(self, state):
+        window = MainWindow(*config.build_rooms(state), state=state)
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.close)
+        return window
+
+    def test_legacy_layout_only_fills_a_missing_direction(self):
+        for ui, expected in (({'layout': 'main3'}, 'main3'),
+                             ({'layout': 'main3', 'layout_landscape': '2x2'}, '2x2')):
+            window = self.layout_window({'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}, 'ui': ui})
+            self.assertEqual(window.wall.layout_id, expected)
+            self.assertNotIn('layout', window.state['ui'])
+            window.close()
+
+    def test_builtin_layout_autosaves_and_survives_restart(self):
+        window = self.layout_window({'plugins_enabled': [], 'settings': {'close_behavior': 'exit'},
+                                     'ui': {'layout_landscape': 'main3'}})
+        self.assertEqual(window.wall.layout_id, 'main3')
+        self.assertFalse(window._save_timer.isActive())
+        with patch.dict(os.environ, {'DDM_NO_SAVE': ''}):
+            window.sidebar.layoutChosen.emit('2x2')
+            self.assertTrue(window._save_timer.isActive())
+            QTest.qWait(window._save_timer.interval() + 200)
+            self.assertEqual(config.load()['ui']['layout_landscape'], '2x2')
+            window.close()
+        self.assertEqual(self.layout_window(config.load()).wall.layout_id, '2x2')
+
+    def test_orientation_mapping_survives_normal_close_and_restart(self):
+        portrait = QWidget()
+        portrait.resize(400, 560)
+        state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'},
+                 'geometry': bytes(portrait.saveGeometry().toBase64()).decode('ascii'),
+                 'ui': {'layout_landscape': 'main3', 'layout_portrait': 'portrait_main4'}}
+        window = self.layout_window(state)
+        self.assertEqual(window.wall.layout_id, 'portrait_main4')
+        window.resize(760, 480)
+        window._apply_orientation()
+        self.assertEqual(window.wall.layout_id, 'main4')
+        with patch.dict(os.environ, {'DDM_NO_SAVE': ''}):
+            window.close()
+        saved = config.load()
+        self.assertEqual(saved['ui']['layout_landscape'], 'main4')
+        self.assertEqual(saved['ui']['layout_portrait'], 'portrait_main4')
+        self.assertEqual(self.layout_window(saved).wall.layout_id, 'main4')
+
     def test_startup_restores_normal_geometry_saved_on_close(self):
         state = {'plugins_enabled': [], 'settings': {'auto_update': False, 'close_behavior': 'exit'}}
         source = MainWindow([], [], layout_id='1x1', state=state)

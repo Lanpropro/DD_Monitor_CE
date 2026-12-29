@@ -34,6 +34,63 @@ class WallReplayTests(unittest.TestCase):
             QTest.qWait(25)
         self.assertTrue(predicate(), detail())
 
+    def test_replay_speed_is_local_and_returns_to_live_at_the_edge(self):
+        from ddm.wall_replay_view import TileReplayView
+
+        window = self.window_with_live_rooms()
+        window.resize(1480, 780)
+        snapshot = ReplayTimeline((ReplayClip(Path('test.mp4'), 30, time.time()),))
+        views = []
+        for tile in window.wall.tiles[:2]:
+            view = TileReplayView(tile, snapshot, [], 60, ffmpeg_path(), None, parent=window.wall_replay)
+            views.append(view)
+            tile._replay_view = view
+            self.addCleanup(setattr, tile, '_replay_view', None)
+            self.addCleanup(view.stop)
+            view.start()
+        self.app.processEvents()
+        view, other = views
+        view.update_position()
+        self.assertTrue(view.speed_button.isVisible())
+        self.assertEqual(view.speed_button.text(), '1×')
+        window.resize(1080, 720)
+        self.app.processEvents()
+        view.update_position()
+        self.assertGreater(view.tile.bottom.timeline_height, 0)
+        self.assertGreater(view.slider.width(), 80)
+        self.assertTrue(view.speed_button.isVisible())
+        self.assertLess(view.widget.geometry().bottom(), view.tile.pause_button.y())
+        window.resize(1880, 850)
+        self.app.processEvents()
+        view.update_position()
+        self.assertEqual(view.tile.bottom.timeline_height, 0)
+        self.assertGreater(view.slider.width(), 80)
+        view.speed_button.click()
+        menu = view.speed_menu
+        self.assertTrue(menu.isVisible())
+        self.assertEqual([a.data() for a in menu.actions()], [1, 1.25, 1.5, 1.75, 2])
+        action = next(a for a in menu.actions() if a.data() == 1.5)
+        QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(action).center())
+        self.assertFalse(menu.isVisible())
+        self.assertEqual(view.speed_button.text(), '1.5×')
+        self.assertEqual([a for a in menu.actions() if a.isChecked()], [action])
+        self.assertEqual(other.speed_button.text(), '1×')
+        self.assertFalse(view.in_history)
+        window.settings['replay_speeds'] = '0.75，1.5 2.5'
+        view.speed_button.click()
+        self.assertEqual([a.data() for a in menu.actions()], [.75, 1, 1.5, 2.5])
+        menu.hide()
+        view._media = snapshot
+        with patch.object(view.player, 'playback_timing', return_value=(29.8, 30)), \
+                patch.object(view.player, '_prop', return_value=False):
+            view.player.paused = True
+            view.update_position()
+            self.assertTrue(view.in_history)
+            view.player.paused = False
+            view.update_position()
+            self.assertFalse(view.in_history)
+            self.assertEqual(view.speed_button.text(), '1×')
+
     def test_memory_capture_starts_between_distant_keyframes(self):
         import socket
         from urllib.parse import urlsplit
@@ -263,6 +320,87 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(wall.memory.failed)
             wall.configure({})
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows Qt plugin loading')
+    def test_qt_ffmpeg_backend_for_memory_audio(self):
+        import PySide6
+        from PySide6.QtCore import QPluginLoader
+
+        path = Path(PySide6.__file__).parent / 'plugins/multimedia/ffmpegmediaplugin.dll'
+        loader = QPluginLoader(str(path))
+        self.assertTrue(loader.load(), loader.errorString())
+
+    def test_memory_replay_with_clip_only_recorder(self):
+        from ddm.recording import RecordingSession
+        from ddm.recording_memory_capture import Capture
+
+        class ClipOnly(RecordingSession):
+            supports_replay = False
+
+        window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True, layout_id='1x1')
+        wall, recorder, control = window.wall_replay, window.recorder, window.capture_control
+        tile = window.wall.tiles[0]
+        window.settings.update(recording_replay_enabled=True, recording_replay_storage='ram',
+                               recording_replay_scope='recorded', recording_replay_save_on_stop=False,
+                               recording_dir=self.enterContext(tempfile.TemporaryDirectory()))
+        recorder.session_factory = ClipOnly
+        self.assertFalse(recorder.supports_replay)
+        self.assertTrue(window._replay_enabled())
+        self.assertFalse(recorder.start(tile, recording=False))
+        tile.stream_url = 'http://127.0.0.1/live.flv'
+        window.players[tile] = Mock(state='playing', play_session='one')
+        self.addCleanup(window.players.clear)
+        self.addCleanup(recorder.sessions.clear)
+        with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9') as start:
+            window._sync_replay_scope()
+            self.assertFalse(wall.memory.instant)
+            recorder.sessions[tile] = session = ClipOnly(tile, window.settings, True, Path(window.settings['recording_dir']))
+            recorder.changed.emit(tile)
+            self.assertTrue(control.replay_active(tile))
+            window.settings['recording_replay_scope'] = 'all'
+            window._sync_replay_scope()
+            self.assertEqual(start.call_count, 1)
+            with patch.object(wall.memory, 'save') as save:
+                control.save_clip(tile)
+                save.assert_called_once()
+                self.assertEqual(save.call_args.args, (tile,))
+            window._stop_replay(tile)
+            self.assertFalse(control.replay_active(tile))
+            self.assertFalse(session.stopping)
+            window._start_replay(tile)
+            self.assertTrue(control.replay_active(tile))
+            self.assertIs(recorder.sessions.pop(tile), session)
+            window._sync_replay_scope()
+            self.assertTrue(control.replay_active(tile))
+            window.settings['recording_replay_enabled'] = False
+            window._sync_replay_scope()
+            self.assertFalse(wall.memory.instant)
+            self.assertFalse(control.replay_actions(tile))
+            window.settings.update(recording_replay_enabled=True, recording_replay_storage='disk')
+            window._sync_replay_scope()
+            self.assertFalse(window._replay_enabled())
+            self.assertFalse(recorder.sessions)
+
+    def test_instant_source_survives_history_refresh_until_owner_removes_it(self):
+        from ddm.wall_replay import _ReplaySource
+
+        window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True)
+        wall = window.wall_replay
+        rooms = wall._wall_rooms()
+        wall.memory.instant.add('1')
+        source = _ReplaySource(dict(rooms['1'].room), 3)
+        wall.sources['1'] = source
+        with patch.object(wall, '_close_review') as close:
+            wall._apply_history(rooms)
+            self.assertIs(wall.sources['1'], source)
+            close.assert_not_called()
+            wall._manual_history['1'] = 3
+            wall._apply_history(rooms)
+            self.assertIsNot(wall.sources['1'], source)
+            wall._manual_history.clear()
+            wall._apply_history(rooms)
+            close.assert_called_once_with('1')
+            self.assertNotIn('1', wall.sources)
+
     def test_profile_cache_on_main_wall(self):
         from ddm.recording_memory_capture import Capture
         window = self.window([dict(room_id=str(i), uname=str(i), live=False) for i in (1, 2)], offscreen=True)
@@ -340,6 +478,117 @@ class WallReplayTests(unittest.TestCase):
         self.assertFalse(wall.sources)
         self.assertEqual(wall.instant_minutes('1'), 10)
 
+    def test_replay_backing_fits_inside_the_timeline_repaint(self):
+        from PySide6.QtGui import QImage, QPainter
+        from ddm.wall_replay_view import TileReplayView
+
+        window = self.window([dict(room_id='1', live=True)], offscreen=True, layout_id='1x1')
+        window.settings['windowed_transparent_controls'] = True
+        tile = window.wall.tiles[0]
+        tile.set_video_active(True)
+        tile.set_controls_visible(True)
+        tile.replay_button.show()
+        bar = tile.bottom
+        self.assertTrue(bar.property('overVideo'))
+        view = tile._replay_view = TileReplayView(tile, ReplayTimeline([]), [], 60, '', None, parent=tile)
+        view.start()
+        try:
+            for width in (1050, 1480):
+                window.resize(width, 640)
+                QTest.qWait(35)
+                rect = view.widget.geometry()
+                self.assertGreater(rect.width(), 100)
+                for scale in (1, 1.5, 2):
+                    image = QImage(round(bar.width() * scale), round(bar.height() * scale),
+                                   QImage.Format_ARGB32_Premultiplied)
+                    image.setDevicePixelRatio(scale)
+                    image.fill(Qt.transparent)
+                    with QPainter(image) as painter:
+                        bar._render_badge(painter)
+                    left, right = round(rect.x() * scale), round((rect.right() + 1) * scale) - 1
+                    for y in (round(rect.y() * scale), round((rect.bottom() + 1) * scale) - 1):
+                        # Both corners are clear even if only the replay child repaints.
+                        background = image.pixelColor(0, y).alpha()
+                        self.assertGreater(image.pixelColor((left + right) // 2, y).alpha(), background + 30)
+                        for x, step in ((left, 1), (right, -1)):
+                            for offset in (0, 3):
+                                edge = image.pixelColor(x + step * round(offset * scale), y).alpha()
+                                self.assertLessEqual(edge, background + 2)
+                            inside = image.pixelColor(x + step * round(10 * scale), y).alpha()
+                            self.assertGreater(inside, background + 30)
+        finally:
+            tile._replay_view = None
+            view.stop()
+
+    def test_manual_clip_updates_scissors_and_history_without_popup(self):
+        from ddm.recording_memory_capture import Capture
+
+        window = self.window([dict(room_id='1', live=True)], offscreen=True, layout_id='1x1')
+        tile = window.wall.tiles[0]
+        tile.stream_url = 'http://127.0.0.1/live.flv'
+        window.players[tile] = Mock(state='playing', play_session='one')
+        self.addCleanup(window.players.clear)
+        window.settings.update(notifications_enabled=True, recording_replay_scope='all', recording_dir='')
+        with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9'):
+            window._sync_replay_scope()
+            memory = window.wall_replay.memory
+            self.assertTrue(memory.has_instant(tile))
+            feedback = tile.volume_feedback
+            button = tile.save_clip_button
+            history = window.sidebar.notification_button.center.entries
+            button.click()
+            self.assertTrue(feedback.isVisible())
+            self.assertIn('录像目录', feedback.text)
+            self.assertEqual(button.export_state, 'idle')
+            self.assertIn('录像目录', history[-1].message)
+            self.assertFalse(getattr(window, '_notices', []))
+            self.assertFalse(memory.exports)
+            window.settings['recording_dir'] = self.enterContext(tempfile.TemporaryDirectory())
+            tile.save_clip_button.click()
+            self.assertIn('正在缓存', feedback.text)
+            self.assertFalse(memory.exports)
+            buffer = memory.caches['1'].capture.buffer
+            with patch.object(buffer, 'begin_export', return_value=Mock()), \
+                    patch('ddm.recording_memory.export_snapshot', side_effect=OSError('disk')):
+                button.click()
+                self.assertEqual(button.export_state, 'exporting')
+                self.assertFalse(feedback.isVisible())
+                pending = history[-1]
+                self.assertIn('正在导出', pending.message)
+                self.wait_for(lambda: feedback.isVisible() and 'disk' in feedback.text)
+                self.assertEqual(button.export_state, 'idle')
+                self.assertIs(history[-1], pending)
+                self.assertEqual(pending.kind, 'warning')
+                self.assertIn('disk', pending.message)
+            with patch.object(buffer, 'begin_export', return_value=Mock()), \
+                    patch('ddm.recording_memory.export_snapshot', side_effect=FileExistsError('conflict')):
+                button.click()
+                self.wait_for(lambda: button.export_state == 'idle')
+                self.assertIn('录像目录', feedback.text)
+                self.assertIn('录像目录', history[-1].message)
+            self.assertTrue(memory.has_instant(tile))
+            self.assertFalse(getattr(window, '_notices', []))
+            masked = []
+            feedback.visibilityChanged.connect(lambda: masked.append(feedback.geometry()))
+            feedback.display(tile.video.geometry(), 55, False)
+            self.assertEqual(masked, [feedback.geometry()])
+            self.assertEqual(feedback.text, '55%')
+            self.assertEqual(feedback.width(), feedback.WIDTH)
+            self.assertEqual(feedback.timer.interval(), 1200)
+            with patch.object(buffer, 'begin_export', return_value=Mock()), \
+                    patch('ddm.recording_memory.export_snapshot', return_value='clip.mp4'):
+                window.capture_control.replay_actions(tile)[0][1]()
+                self.assertEqual(button.export_state, 'exporting')
+                pending = history[-1]
+                self.wait_for(lambda: button.export_state == 'saved')
+                self.assertFalse(feedback.isVisible())
+                self.assertFalse(getattr(window, '_notices', []))
+                self.assertIs(history[-1], pending)
+                self.assertEqual(pending.file_path, 'clip.mp4')
+                self.assertEqual(pending.action, '打开文件位置')
+                self.assertTrue(callable(pending.callback))
+            self.assertTrue(memory.has_instant(tile))
+
     def test_memory_preferences_and_shared_lifetime(self):
         from ddm.settings_recording import RecordingSettingsPage
         from ddm.recording_memory_capture import Capture
@@ -383,12 +632,20 @@ class WallReplayTests(unittest.TestCase):
             save_recent = dict(first.plugin_actions)['保存最近约 3 分钟']
             with patch.object(memory, 'save') as save:
                 first.save_clip_button.click()
-                save.assert_called_once_with(first)
+                save.assert_called_once()
+                self.assertEqual(save.call_args.args, (first,))
+                previous = save.call_args.kwargs['feedback']
+                save_recent()
+                previous(True, 'first.mp4')
+                self.assertEqual(first.save_clip_button.export_state, 'exporting')
+                with patch.dict(first.room, room_id='2'):
+                    save.call_args.kwargs['feedback'](False, '旧房间结果')
+                    self.assertNotEqual(first.volume_feedback.text, '旧房间结果')
                 window.settings['recording_replay_save_on_stop'] = False
                 first.recording_button.click()
                 self.assertTrue(first.save_clip_button.isHidden())
                 save_recent()  # A menu opened before stopping must not export wall history.
-                self.assertEqual(save.call_count, 1)
+                self.assertEqual(save.call_count, 2)
                 self.assertIs(memory.caches['1'], original)
                 self.assertTrue(wall.is_selected(first))
                 self.assertEqual([label for label, _ in window.capture_control.replay_actions(first)],
@@ -396,7 +653,8 @@ class WallReplayTests(unittest.TestCase):
                 first.recording_button.click()
                 window.settings['recording_replay_save_on_stop'] = True
                 first.recording_button.click()
-                self.assertEqual(save.call_count, 2)
+                self.assertEqual(save.call_count, 3)
+                self.assertNotIn('feedback', save.call_args.kwargs)
                 first.recording_button.click()
             window.settings['recording_enabled'] = True
             window._sync_recording_switch()
@@ -536,7 +794,16 @@ class WallReplayTests(unittest.TestCase):
             self.wait_for(lambda: emit.called, detail=lambda: (
                 view.player.state, view.player.playback_timing(), view._pending_seek, view.comments))
             self.assertEqual(emit.call_args.args[0]['text'], '缓存弹幕')
+        original_end = view._media.end
+        previous_session = view.player.play_session
+        self.wait_for(lambda: view.slider.value() > original_end, timeout=12,
+                      detail=lambda: (view.player.playback_timing(), view._pending_seek, view.snapshot.end))
+        self.assertEqual(view.player.play_session, previous_session)
+        view._set_speed(2)
+        self.assertAlmostEqual(view.player._prop('speed'), 2)
         view.latest.click()
+        self.assertEqual(view.speed_button.text(), '1×')
+        self.assertAlmostEqual(view.player._prop('speed'), 1)
         self.assertFalse(view.in_history)
         self.assertFalse(live._replay_muted)
         window._fill_plugin_menu(tile)
@@ -564,6 +831,57 @@ class WallReplayTests(unittest.TestCase):
         window._record_notice = Mock()
         self.assertFalse(window.settings.get('recording_dir'))
         return window
+
+    def test_plugin_instant_disk_seek_and_return(self):
+        from ddm.plugins import PluginContext
+        from ddm.recording import RecordingSession
+        window = self.window_with_live_rooms()
+        tile = window.wall.tiles[0]
+        window.wall_replay.sync_storage()
+        def bind(player):
+            if player.player is None:
+                player.player = mpv.MPV(vo='null', ao='null', idle=True, keep_open=True, **EMBEDDED_OPTIONS)
+            player._bound = True
+        self.enterContext(patch.object(TilePlayer, 'bind', bind))
+        wall = PluginContext(window.plugins, 'disk_test').wall
+        recorder = window.recorder
+        recorder.timer.stop()
+        with tempfile.TemporaryDirectory(prefix='plugin-disk-') as folder:
+            path = Path(folder)
+            media = path / 'silent.mp4'
+            subprocess.run([ffmpeg_path(), '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=96x54:r=8',
+                            '-t', '12', '-c:v', 'libx264', '-threads', '1', '-preset', 'ultrafast',
+                            '-g', '8', str(media)], check=True, timeout=20)
+            recorder.settings.update(recording_dir=folder, recording_format='mp4', recording_replay_enabled=True)
+            session = RecordingSession(tile, recorder.settings, False, path)
+            session.segment_seconds = 4
+            recorder.sessions[tile] = session
+            row = wall.find('1')
+            try:
+                recorder._launch(session, str(media), {})
+                self.assertEqual(session.process.wait(timeout=15), 0)
+                session.process.stdin.close()
+                parts = session.finished_parts()
+                self.assertEqual(len(parts), 3)
+                now = time.time()
+                for index, part in enumerate(parts):
+                    os.utime(part, (now, now - (2 - index) * 4))
+                state = wall.replay(row)
+                self.assertTrue(state['available'], state)
+                self.assertTrue(wall.replay(row, 'seek', at=now - 7, cache_id=state['cache_id']))
+                view = window.wall_replay._reviews['1']
+                wall.replay(row, 'pause')
+                self.wait_for(lambda: view._pending_seek is None,
+                              detail=lambda: (view.player.playback_timing(), view.in_history,
+                                              window.wall_replay._reviews, window._record_notice.call_args))
+                self.assertAlmostEqual(view.player.playback_timing()[0], 5, delta=.4)
+                self.assertEqual(wall.replay(row)['state'], 'paused')
+                tile.replay_button.click()
+                self.assertNotIn('1', window.wall_replay._reviews)
+                self.assertFalse(recorder._part_leases)
+            finally:
+                window.wall_replay._close_review('1')
+                recorder.sessions.pop(tile, None)
 
     def test_confirmed_selection_owns_cache_by_room_instead_of_slot(self):
         window = self.window_with_live_rooms()
@@ -897,6 +1215,35 @@ class WallReplayTests(unittest.TestCase):
         self.assertEqual(before.frame_source(5), current.frame_source(5))
         self.assertEqual(current.comments([(106, 'new')]), [(10, 'new')])
 
+    def test_disk_replay_preserves_av1_timestamps_and_preview(self):
+        from ddm.wall_replay import _ReplaySession
+        from ddm.wall_replay_timeline import completed_clips
+        from ddm.wall_replay_playlist import ReplayPlaylist
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tile = Mock(minutes=5, room={'room_id': '1'})
+        session = _ReplaySession(tile, {'recording_format': 'ts'}, False, folder, 'av1')
+        pattern = folder / f'回看_1_%05d.{session.extension}'
+        exe = ffmpeg_path()
+        subprocess.run([exe, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=5',
+                        '-t', '9', '-c:v', 'libaom-av1', '-cpu-used', '8', '-g', '5',
+                        '-threads', '1', str(folder / 'av1.mkv')], check=True, timeout=20)
+        subprocess.run([exe, '-v', 'error', '-i', str(folder / 'av1.mkv'),
+                        *session.segment_options(pattern)], check=True, timeout=20)
+        parts = sorted(folder.glob('回看_1_*.mp4'))
+        timeline = ReplayTimeline(completed_clips(parts))
+        self.assertAlmostEqual(timeline.end, 9, delta=.3)
+        url, offset = timeline.frame_source(5)
+        subprocess.run([exe, '-v', 'error', '-ss', str(offset), '-i', str(url), '-frames:v', '1',
+                        '-abort_on', 'empty_output', '-f', 'null', '-'], check=True, timeout=10)
+        feed = ReplayPlaylist(timeline)
+        self.addCleanup(feed.close)
+        feed.update(timeline, False)
+        decoded = subprocess.run([exe, '-v', 'error', '-i', feed.url, '-map', '0:v:0',
+                                  '-f', 'framemd5', '-'], stdout=subprocess.PIPE, check=True, timeout=10)
+        frames = [int(row.split(b',')[2]) for row in decoded.stdout.splitlines() if row.startswith(b'0,')]
+        self.assertEqual(frames, list(range(45)))
+
     def test_local_segments_keep_a_seekable_timeline_and_clear_after_downwall(self):
         window = self.window_with_live_rooms()
         replay = window.wall_replay
@@ -1000,11 +1347,22 @@ class WallReplayTests(unittest.TestCase):
                 with patch.dict(window._danmaku_clients, {'1': client}):
                     window._on_danmaku_message(client, {'kind': 'danmaku', 'text': '此刻的直播弹幕'})
                 emit.assert_not_called()
-                self.wait_for(lambda: emit.called, timeout=4)
+                # A cold libmpv load and exact seek precede the one second of playback.
+                def history_state():
+                    return (view.player.state, view.player.playback_timing(), view._pending_seek,
+                            view.player.paused, view._comment_times, view._cursor)
+
+                self.wait_for(lambda: view._pending_seek is None and not view.player.paused,
+                              detail=history_state)
+                self.wait_for(lambda: emit.called, timeout=4, detail=history_state)
+                self.assertGreaterEqual(view._comment_through, view.comments[0][0])
                 self.assertEqual([call.args[0]['text'] for call in emit.call_args_list], ['时间轴历史弹幕'])
 
             tile.pause_button.click()
             self.assertTrue(view.player.paused)
+            view._set_speed(1.5)
+            self.assertTrue(view.player.paused)
+            self.assertAlmostEqual(view.player._prop('speed'), 1.5)
             before = view.player.playback_timing()[0]
             end = view.slider.maximum()
             loaded = view._media
@@ -1020,28 +1378,17 @@ class WallReplayTests(unittest.TestCase):
             self.assertTrue(view.player.paused)
             view.slider.setValue(math.floor(loaded.end) - 1)
             self.wait_for(lambda: view._pending_seek is None)
-            core = view.player.player
             previous_session = view.player.play_session
-            first_positions = []
-
-            @core.event_callback('playback-restart')
-            def record_restart(_event):
-                if view.player.play_session != previous_session and not first_positions:
-                    first_positions.append(core.time_pos)
-
-            try:
-                tile.pause_button.click()
-                self.wait_for(lambda: view._media is view.snapshot and view._pending_seek is None
-                              and first_positions,
-                              detail=lambda: (view.player.playback_timing(), view.player.paused,
-                                              view._pending_seek, first_positions,
-                                              loaded.end, view.snapshot.end))
-            finally:
-                core.unregister_event_callback(record_restart)
-            self.assertIsNotNone(first_positions[0])
-            self.assertAlmostEqual(first_positions[0], loaded.end - view.snapshot.start, delta=.15)
+            tile.pause_button.click()
+            self.wait_for(lambda: view.slider.value() > loaded.end,
+                          detail=lambda: (view.player.playback_timing(), view._pending_seek,
+                                          loaded.end, view.snapshot.end))
+            self.assertEqual(view.player.play_session, previous_session)
             self.assertFalse(view.player.paused)
             tile.pause_button.click()
+            self.assertAlmostEqual(view.player._prop('speed'), 1.5)
+            view._set_speed(1)
+            self.assertAlmostEqual(view.player._prop('speed'), 1)
             backward_target = math.floor(loaded.end) - 2
             renewed_session = view.player.play_session
             view.slider.setValue(backward_target)
@@ -1075,10 +1422,18 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(view.preview.card.isVisible())
             self.assertEqual(view.slider.value(), target)
             self.wait_for(lambda: view._pending_seek is None)
-            self.assertIs(view._media, view.snapshot)
             self.assertTrue(view.player.paused)
             self.assertAlmostEqual(view._media.start + view.player.playback_timing()[0], target, delta=.3)
             self.assertTrue(cache._part_leases)
+            self.assertEqual(view.player.play_session, previous_session)
+            tile.room['live'] = False
+            view.seek(view.slider.maximum() - 2)
+            self.wait_for(lambda: view._pending_seek is None)
+            tile.pause_button.click()
+            self.wait_for(lambda: view.player._prop('eof-reached', False) and view.player.paused)
+            tile.pause_button.click()
+            self.wait_for(lambda: view.slider.value() <= view.slider.minimum() + 2 and not view.player.paused)
+            tile.room['live'] = True
             self.assertTrue(view.latest.isEnabled())
             QTest.mouseClick(view.latest, Qt.LeftButton)
             self.assertFalse(view.in_history)

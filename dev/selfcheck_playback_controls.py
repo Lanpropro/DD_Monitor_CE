@@ -62,6 +62,55 @@ assert not any(name in sys.modules for name in (
                           for y in range(image.height())]
                 self.assertIn(accent, colors)
 
+    def test_save_clip_export_feedback(self):
+        from ddm.playback_controls import SaveClipButton
+
+        button = SaveClipButton()
+        self.owner.layout().addWidget(button)
+        button.setToolTip('保存最近约 3 分钟，继续缓存')
+        self.owner.show()
+        button.show()
+        QApplication.processEvents()
+        self.assertEqual(button.export_state, 'idle')
+        scissors = button.grab().toImage()
+        clicked = []
+        button.clicked.connect(lambda: clicked.append(True))
+        with patch.object(motion, 'enabled', return_value=True):
+            button.set_export_state('exporting')
+            self.assertIn('导出', button.accessibleName())
+            self.assertTrue(button._spin.state() == QAbstractAnimation.Running)
+            button.click()
+            self.assertEqual(clicked, [True])
+            self.owner.hide()
+            self.assertEqual(button._spin.state(), QAbstractAnimation.Stopped)
+            self.owner.show()
+            self.assertEqual(button._spin.state(), QAbstractAnimation.Running)
+            self.owner.setWindowOpacity(0)
+            self.assertEqual(button._spin.state(), QAbstractAnimation.Stopped)
+            self.owner.setWindowOpacity(1)
+            self.assertEqual(button._spin.state(), QAbstractAnimation.Running)
+            button.set_export_state('saved')
+            self.assertEqual(button._spin.state(), QAbstractAnimation.Stopped)
+            self.assertIn('已保存', button.accessibleName())
+            image = button.grab().toImage()
+            self.assertIn(theme.SUCCESS.lower(), {image.pixelColor(x, y).name()
+                          for x in range(image.width()) for y in range(image.height())})
+        with patch.object(motion, 'enabled', return_value=False):
+            button.set_export_state('exporting')
+            self.assertEqual(button._spin.state(), QAbstractAnimation.Stopped)
+            arc = button.grab().toImage()
+            self.assertNotEqual(arc, scissors)
+            QTest.qWait(2200)
+            self.assertEqual(button.export_state, 'exporting')
+            self.assertEqual(button.grab().toImage(), arc)
+        button.set_export_state('saved')
+        QTest.qWait(2200)
+        self.assertEqual(button.export_state, 'idle')
+        self.assertEqual(button.accessibleName(), '保存即时回放片段')
+        self.assertEqual(button.toolTip(), '保存最近约 3 分钟，继续缓存')
+        self.assertEqual((button.width(), button.height()), (26, 26))
+        self.assertEqual(button.grab().toImage(), scissors)
+
     def test_capture_actions_follow_bar_mode_not_glass(self):
         from ddm.playback_controls import RecordingButton
         from ddm.playback_material import sync_controls
@@ -123,9 +172,25 @@ assert not any(name in sys.modules for name in (
         self.assertFalse(button.property('recording'))
         self.assertTrue(tile.save_clip_button.isHidden())
 
+        def check_arrow(opened):
+            from unittest.mock import Mock
+
+            painter = Mock()
+            with patch('ddm.playback_controls.TileButton._paint_button'):
+                button._paint_button(painter, None)
+            arrow = painter.drawPath.call_args.args[0]
+            start, tip, end = (arrow.elementAt(i) for i in range(3))
+            if opened:
+                self.assertLess(tip.y, min(start.y, end.y))
+            else:
+                self.assertGreater(tip.x, max(start.x, end.x))
+            self.assertLessEqual(arrow.boundingRect().right(), button.width() - 1)
+
         def choose(index, label):
+            check_arrow(False)
             button.click()
             QApplication.processEvents()
+            check_arrow(True)
             menu = QApplication.activePopupWidget()
             self.assertIsInstance(menu, QMenu)
             center = button.mapToGlobal(button.rect().center())
@@ -178,11 +243,14 @@ assert not any(name in sys.modules for name in (
         QTest.keyClick(menu, Qt.Key_Down)
         QTest.keyClick(menu, Qt.Key_Escape)
         self.assertFalse(menu.isVisible())
+        check_arrow(False)
         button.click()
         menu = QApplication.activePopupWidget()
         QTest.keyClick(menu, Qt.Key_Down)
+        check_arrow(True)
         QTest.keyClick(menu, Qt.Key_Return)
         self.assertFalse(menu.isVisible())
+        check_arrow(False)
         tile.set_recording_state('record')
         self.assertFalse(button.property('captureMenu'))
         self.assertTrue(tile.save_clip_button.isHidden())
@@ -847,6 +915,31 @@ assert not any(name in sys.modules for name in (
             self.assertTrue(tile.volume_feedback.isHidden())
             self.assertFalse(tile.volume_feedback.timer.isActive())
 
+    def test_pip_hover_and_move_keep_windowed_bar_hidden_until_restore(self):
+        from ddm.tile_widgets import Tile
+
+        self.owner.settings = {'windowed_transparent_controls': True}
+        tile = Tile({'room_id': 'fixture'}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(720, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        self.assertTrue(tile.bottom.windowed_overlay and tile.bottom.controls_exposed())
+
+        tile.setProperty('pictureInPicture', True)
+        tile._layout_areas()
+        tile._poll_control_hover()
+        self.assertTrue(tile.bottom.isHidden())
+        self.owner.move(-12100, -12100)
+        tile.bottom.sync_owner_position()
+        self.assertTrue(tile.bottom.isHidden())
+
+        tile.setProperty('pictureInPicture', False)
+        tile._layout_areas()
+        self.assertTrue(tile.bottom.controls_exposed())
+
     def test_revealing_the_auto_hidden_windowed_bar_clears_feedback(self):
         from ddm.tile_widgets import Tile
 
@@ -874,6 +967,12 @@ assert not any(name in sys.modules for name in (
         self.assertTrue(tile.volume_feedback.isVisible())
         self.assertEqual(tile.volume_feedback.text, '50%')
 
+        tile.set_controls_visible(False)
+        tile.volume_feedback.display_message(tile.video.geometry(), '已保存即时回放')
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.volume_feedback.isVisible())
+        self.assertEqual(tile.volume_feedback.text, '已保存即时回放')
+        tile.adjust_volume(50)
         self.owner.settings['windowed_auto_hide_controls'] = False
         tile.set_controls_visible(False)
         self.assertTrue(tile.bottom.controls_exposed())

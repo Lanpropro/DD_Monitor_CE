@@ -160,6 +160,9 @@ class SystemTray(QObject):
             self.menu.addAction(action)
             if key == 'layout_preview':
                 self.menu.addAction(self.audio_action)
+        plugins = getattr(self.window, 'plugins', None)
+        if hasattr(plugins, 'populate_tray'):
+            plugins.populate_tray(self.menu)
 
     def _preview_tiles(self):
         panes = (self._layout_snapshot or {}).get('panes', ())
@@ -300,6 +303,7 @@ class SystemTray(QObject):
     def hide(self):
         if self.icon is None or not self.available() or self.window._closing:
             return
+        watchdog.WATCHDOG.note("tray-hide")
         self.remember_layout()
         self.window.hover_preview.stop()
         self.window._fullscreen_cursor.stop()
@@ -309,8 +313,11 @@ class SystemTray(QObject):
             self.playback_suspended = True
             for tile in self.window.wall.tiles:
                 if self.hold_playback(tile):
-                    self.window._stop_tile(tile)
+                    # Retire mpv off the GUI thread. An early restore waits for the
+                    # old output to release this tile's HWND before starting another.
+                    self.window._stop_tile(tile, replacing=True)
         self.window.hide()
+        watchdog.WATCHDOG.note("tray-hidden")
         if not self.window._tray_hint_shown:
             self.window._tray_hint_shown = True
             self.icon.showMessage(version.DISPLAY_NAME,
@@ -346,6 +353,7 @@ class SystemTray(QObject):
         if self.window.isMinimized():
             self.window.setWindowState(self.window.windowState() & ~Qt.WindowState.WindowMinimized)
         self.window.show()
+        watchdog.WATCHDOG.note("tray-shown")
         self.playback_suspended = False
         for tile in self._pip_resumed:
             if tile in self._saved_playback and tile in self.window.wall.tiles:

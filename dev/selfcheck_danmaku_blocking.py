@@ -32,7 +32,9 @@ class FilterTests(unittest.TestCase):
         from ddm.danmaku import _Handler
         events = []
         _Handler(events.append)._on_danmaku(SimpleNamespace(uid=0),
-            SimpleNamespace(uid=1234567890123, uname='User', msg='text', dm_type=0))
+            SimpleNamespace(uid=1234567890123, uname='User', msg='text', dm_type=0,
+                            timestamp=1700000000123, mode_info={'extra': '{"id_str":"101"}'}))
+        self.assertEqual((events[0]['message_id'], events[0]['timestamp']), ('101', 1700000000))
         self.assertEqual(events[0]['uid'], '1234567890123')
 
     def test_bilibili_level_adapter_distinguishes_zero_missing_and_legacy_fields(self):
@@ -332,6 +334,122 @@ class BlockingEditorTests(unittest.TestCase):
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
+class EntryHistoryTests(unittest.TestCase):
+    def setUp(self):
+        from ddm.danmaku_widgets import DanmakuPanel
+        self.panel = DanmakuPanel()
+        self.panel.resize(390, 300)
+        self.panel.show()
+        self.addCleanup(self.panel.close)
+        self.document = self.panel.document_control
+
+    @staticmethod
+    def message(mid, text='同一句', uid='1', stamp=100):
+        return dict(kind='danmaku', room_id='42', platform='bilibili', message_id=mid, uid=uid,
+                    uname='测试', text=text, timestamp=stamp)
+
+    def test_prepend_keeps_live_and_removes_only_cross_source_overlap(self):
+        self.panel.add_event(self.message('2'))
+        self.document.prepend_history([self.message('1'), self.message('2')], room_id='42')
+        self.assertEqual([m['message_id'] for m in self.panel._blocks], ['1', '2'])
+        self.assertEqual(self.panel._received, 1)
+        self.assertEqual(self.panel.body.toPlainText().count('以上为历史弹幕'), 1)
+        self.assertEqual(self.panel.body.document().blockCount(), 2)
+        self.panel.add_event(self.message('1'))
+        self.assertEqual(len(self.panel._blocks), 2)
+        self.assertEqual(self.panel._received, 2)
+        self.assertNotIn('以上为历史弹幕', self.panel.body.toPlainText())
+        self.panel.add_event(self.message('3'))
+        self.assertEqual(len(self.panel._blocks), 3)
+
+    def test_history_divider_fills_one_line_after_resizing(self):
+        self.document.prepend_history([self.message('1')], room_id='42')
+        self.panel.add_event(self.message('2'))
+        body = self.panel.body
+        for width, size in ((390, 13), (180, 13), (180, 32), (520, 32), (330, 16)):
+            if size != self.panel._font_size():
+                self.panel.apply_style('', size)
+            self.panel.resize(width, 380)
+            APP.processEvents()
+            block = body.document().firstBlock()
+            body.document().documentLayout().blockBoundingRect(block)
+            layout = block.layout()
+            start = block.text().index('以上为历史弹幕')
+            line = layout.lineForTextPosition(start)
+            self.assertEqual(line.lineNumber(), layout.lineCount() - 1)
+            self.assertEqual(line.textStart(), block.text().index('\u2028') + 1)
+            left = line.cursorToX(start)[0]
+            right = line.cursorToX(start + len('以上为历史弹幕'))[0]
+            self.assertAlmostEqual((left + right) / 2, line.width() / 2, delta=1.5)
+            self.assertAlmostEqual(line.naturalTextWidth(), line.width(), delta=2)
+            self.assertEqual(body.document().blockCount(), 2)
+            self.assertEqual(body.horizontalScrollBar().maximum(), 0)
+
+    def test_missing_ids_match_once_by_sender_second_text_and_room(self):
+        self.panel.add_event(self.message(''))
+        self.document.prepend_history(
+            [self.message('1'), self.message('2'), self.message('3', stamp=99)], room_id='42')
+        self.assertEqual(len(self.panel._blocks), 3)
+        self.panel.add_event(dict(self.message('3', stamp=99), room_id='43'))
+        self.assertEqual(len(self.panel._blocks), 4)
+        self.panel.filter_events(lambda entry: not entry.get('history'))
+        self.assertNotIn('以上为历史弹幕', self.panel.body.toPlainText())
+
+    def test_mixed_history_respects_each_source_and_keeps_live_at_capacity(self):
+        self.panel.max_blocks = 3
+        self.panel.add_event(self.message('live'))
+        self.document.prepend_history([self.message('1', stamp=98), self.message('2', stamp=99)], room_id='42')
+        self.document.prepend_history([dict(self.message('2'), room_id='43')], room_id='43')
+        self.assertEqual([(e['room_id'], e['message_id']) for e in self.panel._blocks],
+                         [('42', '2'), ('43', '2'), ('42', 'live')])
+        self.assertEqual(self.panel.body.toPlainText().count('以上为历史弹幕'), 1)
+        self.document.configure_history({'bili_danmaku_history_divider': False})
+        self.assertNotIn('以上为历史弹幕', self.panel.body.toPlainText())
+        self.document.prepend_history([], room_id='42')
+        self.assertEqual([e['room_id'] for e in self.panel._blocks], ['43', '42'])
+
+    def test_same_room_shares_one_fetch_filters_and_ignores_late_results(self):
+        from ddm.danmaku_history import RoomHistory
+        from ddm.danmaku_widgets import DanmakuPanel
+        from ddm import bili_danmaku_history as api
+        other = DanmakuPanel()
+        self.addCleanup(other.close)
+        host = QObject()
+        host.settings = {'bili_danmaku_history_count': 10, 'danmaku_block_words': ['屏蔽'],
+                         'bili_danmaku_levels': {'global': {'glory': 5}},
+                         'danmaku_blocked_users': [{'platform': 'bilibili', 'uid': '77'}]}
+        host._closing = False
+        host._danmaku_retired = []
+        events = [self.message(str(i), str(i), stamp=i) for i in range(12)]
+        events += [self.message('12', '屏蔽'), self.message('13', uid='77'),
+                   dict(self.message('14'), bili_glory_level=4)]
+        with patch.object(api, 'fetch_history', return_value=events) as fetch:
+            job = RoomHistory('42', host)
+            job.subscribe([self.panel, other])
+            job.start()
+            other.clear()
+            job.subscribe([self.panel, other])
+            self.assertTrue(job.wait(3000))
+            APP.processEvents()
+            self.assertEqual([e['text'] for e in self.panel._blocks], [str(i) for i in range(2, 12)])
+            self.assertFalse(other._blocks)
+            self.panel.add_event(self.message('live'))
+            host.settings['bili_danmaku_history_count'] = 0
+            job.subscribe([self.panel, other])
+            self.assertEqual(len(self.panel._blocks), 13)
+            self.assertFalse(other._blocks)
+            host.settings['bili_danmaku_history_count'] = 10
+            job.subscribe([self.panel, other])
+            self.assertEqual(len(self.panel._blocks), 11)
+            self.assertEqual(self.panel._blocks[-1]['message_id'], 'live')
+            self.assertEqual(self.panel._received, 1)
+            self.panel.clear()
+            job.subscribe([self.panel])
+            self.assertFalse(self.panel._blocks)
+            fetch.assert_called_once_with('42', cancelled=job.isInterruptionRequested)
+            job.retire()
+
+
 class BlockingTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
@@ -357,6 +475,55 @@ class BlockingTests(unittest.TestCase):
         self.window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.stack.close()
+
+    def test_entry_history_follows_visible_bili_sources_and_ignores_old_jobs(self):
+        from ddm.danmaku import DanmakuClient
+        host = self.window
+        panel = host.wall.danmaku
+        lifecycle = host.danmaku_lifecycle
+        sync = lifecycle._sync_entry_history
+        host._danmaku_clients = {rid: DanmakuClient(rid) for rid in ('42', '43')}
+        host._danmaku_clients['other:42'] = object()
+        panel._linked_room_id = 'other:42'
+        with patch('ddm.bili_danmaku_history.fetch_history') as fetch, \
+                patch.object(host.wall_replay, 'record_comment') as replay, \
+                patch.object(host.wall.tiles[0].video_danmaku, 'add_event') as overlay:
+            sync([panel])
+            panel._linked_room_id = '42'
+            sync([])
+            host.settings['bili_danmaku_history_enabled'] = False
+            sync([panel])
+            self.assertFalse(lifecycle._entry_history)
+            host.settings['bili_danmaku_history_enabled'] = True
+            fetch.side_effect = [[EntryHistoryTests.message('old')], TimeoutError()]
+            sync([panel])
+            self.assertTrue(lifecycle._entry_history['42'].wait(3000))
+            panel._linked_room_id = '43'
+            sync([panel])
+            self.assertTrue(lifecycle._entry_history['43'].wait(3000))
+            APP.processEvents()
+            self.assertFalse(panel._blocks)
+            host._danmaku_clients['43'] = DanmakuClient('43')
+            sync([panel])
+            self.assertEqual(fetch.call_count, 2)
+            sync([])
+            host.settings['bili_danmaku_history_divider'] = False
+            panel.document_control.configure_history(host.settings)
+            panel._linked_room_id = '42'
+            fetch.side_effect = [[EntryHistoryTests.message('new')]]
+            sync([panel])
+            self.assertTrue(lifecycle._entry_history['42'].wait(3000))
+            APP.processEvents()
+            self.assertEqual([row['message_id'] for row in panel._blocks], ['new'])
+            self.assertNotIn('以上为历史弹幕', panel.body.toPlainText())
+            self.assertEqual(panel._received, 0)
+            self.emitted.assert_not_called()
+            overlay.assert_not_called()
+            replay.assert_not_called()
+            host.settings['bili_danmaku_history_enabled'] = False
+            lifecycle.apply_danmaku_settings()
+            self.assertFalse(panel._blocks)
+            self.assertFalse(lifecycle._entry_history)
 
     def route(self, room_id, event):
         source = object()

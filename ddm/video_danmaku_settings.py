@@ -110,7 +110,7 @@ class VideoDanmakuSettings(QMenu):
     def _choose_color(self):
         # Keep the picker owned by the playback window, including independent fullscreen.
         self.hide()
-        dialog = ColorDialog(self._color, self.parentWidget())
+        dialog = ColorDialog(self._color, self.parentWidget(), compact=True)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.setWindowModality(Qt.WindowModal)
         dialog.colorSelected.connect(self._select_color)

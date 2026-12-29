@@ -98,6 +98,7 @@ class NotificationSettingsPage(QWidget):
         ('notifications_enabled', '显示应用内通知'),
         ('live_alert', '启用开播提醒（顶部提示与关注栏动效）'),
         ('notice_hide_fullscreen', '全屏时隐藏弹窗'),
+        ('bili_activity_alerts', 'B 站天选与红包提醒'),
         ('notice_windows_recording', '使用 Windows 通知'),
         ('notice_persist_updates', '软件和插件更新'),
         ('notice_persist_pinned_live', '置顶主播开播'),
@@ -139,6 +140,7 @@ class NotificationSettingsPage(QWidget):
             '显示更新、开播和操作结果；关闭后仍可在通知菜单查看历史。',
             '主播开播时显示通知，并突出关注卡片。',
             '全屏观看时隐藏浮动通知，仍可在通知菜单查看。',
+            '只在正在观看的画面墙和画中画内提示活动，关闭挂件可忽略本次活动。',
             '允许将选中主播的开播提醒和自动录制状态发送到 Windows 通知中心。',
             '发现新版本时保留更新入口。',
             '置顶主播开播后保留提醒。',
@@ -146,7 +148,7 @@ class NotificationSettingsPage(QWidget):
             '保留异常提示，方便稍后处理。',
             '保留录制、保存等操作结果。',
         )
-        reception_count = 4
+        reception_count = 5
         for index, (key, label) in enumerate(self.ITEMS):
             simple = index < reception_count
             card = reception if simple else persistence

@@ -62,6 +62,7 @@ class RecordingManager(QObject):
         self.replay_control = RecordingReplay(self)
         self.settings = settings
         self.source_resolver = source_resolver
+        self.playback_pending = None
         self.session_factory = RecordingSession
         self.backend_owner = None
         self.sessions: dict[Any, _Session] = {}
@@ -224,6 +225,13 @@ class RecordingManager(QObject):
         command = [ffmpeg_path(session.settings), "-y", *chzzk_recording_input_options(session.room_id, url),
                    *inputs]
         command += session.segment_options(pattern)
+        if type(session) is RecordingSession and not background and self.settings.get('recording_replay_enabled', True):
+            from .wall_replay_timeline import replay_index_path
+            index = replay_index_path(pattern)
+            session.replay_indexes.append(index)
+            count = int(session.settings.get('recording_replay_minutes', 3)) * 60 // session.segment_seconds + 2
+            command[-1:-1] = ['-segment_list', str(index), '-segment_list_type', index.suffix[1:],
+                              '-segment_list_size', str(count)]
         log_path = parts_dir / f"{safe_name(session.name)}_{nonce}.log"
         session.log_path = log_path
         with log_path.open("wb") as log:
@@ -331,6 +339,11 @@ class RecordingManager(QObject):
 
     def _finalize(self, session: _Session, *, save_replay: bool = True) -> None:
         self.sessions.pop(session.tile, None)
+        for index in getattr(session, 'replay_indexes', ()):
+            try:
+                index.unlink(missing_ok=True)
+            except OSError as error:
+                self._say(f'回放索引清理失败：{error}', session.room)
         background = isinstance(session.tile, BackgroundRecordingSource)
         if background:
             from .media_sources import discard
@@ -378,12 +391,13 @@ class RecordingManager(QObject):
                 reconnecting = session.chunk > 0
                 self._change_codec(session, codec)
                 self._launch(session, tile.stream_url, dict(tile.stream_headers or {}))
-                if reconnecting and session.process is not None:
+                if reconnecting and session.process is not None and session.recording:
                     self._say(session.recording_message("resume"), session.room)
             except OSError as error:
                 self._say(f"{session.name} 续录失败：{error}", session.room)
                 self.stop(tile)
-        elif session.next_url or tile.stream_url != session.url or codec != session.video_codec:
+        elif (session.next_url or tile.stream_url != session.url or codec != session.video_codec
+              or (session.manual_replay and not session.recording and session.process.poll() == 0)):
             session.next_url = tile.stream_url
             session.next_headers = dict(tile.stream_headers or {})
             session.next_video_codec = codec
@@ -467,13 +481,20 @@ class RecordingManager(QObject):
             self._say(f'{session.name} 尾段未通过校验，已保留原文件并跳过：{tail}', session.room)
         return True
 
+    def _awaiting_playback(self, session) -> bool:
+        tile = session.tile
+        return (not session.recording and session.manual_replay and self.playback_pending is not None
+                and str(tile.room.get('room_id') or '') == session.room_id
+                and bool(tile.room.get('live')) and self.playback_pending(tile))
+
     def _poll(self) -> None:
         for tile, session in list(self.sessions.items()):
             session.update_review()
             process = session.process
             if process is None:
                 if ((session.encoder_future is not None and session.encoder_future.done())
-                        or session.retry_at and time.monotonic() >= session.retry_at):
+                        or session.retry_at and time.monotonic() >= session.retry_at
+                        and not self._awaiting_playback(session)):
                     try:
                         reconnecting = session.chunk > 0
                         self._continue(session, tile.stream_url,
@@ -575,6 +596,10 @@ class RecordingManager(QObject):
                 except OSError as error:
                     self._say(f"{session.name} 续录失败：{error}", session.room)
                     self.stop(tile)
+            elif not exit_code and self._awaiting_playback(session):
+                # The old stream ended during a quality change. on_resolved resumes this
+                # cache; the normal retry path takes over if playback resolution fails.
+                session.retry_at = time.monotonic() + CHECK_MS / 1000
             elif exit_code or isinstance(tile, BackgroundRecordingSource) or self.retain_cache_at_eof:
                 if exit_code and self._fallback_encoder(session):
                     try:
@@ -606,6 +631,7 @@ class RecordingManager(QObject):
             task = self.export_tasks.pop(result, None)
             if task is not None:
                 task.result = success
+            feedback = task.feedback if task is not None else None
             if success:
                 if metadata is not None:
                     try:
@@ -620,13 +646,20 @@ class RecordingManager(QObject):
                             json.dumps({**metadata, 'path': str(result), 'ended_at': time.time()}, ensure_ascii=False), encoding='utf-8')
                     except OSError as error:
                         self._say(f'录像已保存，但信息文件写入失败：{error}', room)
-                self._say(f"已保存{'录制' if full else '即时回放'}：{result}", room)
+                if feedback is not None:
+                    feedback(True, str(result))
+                else:
+                    self._say(f"已保存{'录制' if full else '即时回放'}：{result}", room)
                 for suffix in (".concat.txt", ".ffmpeg.log"):
                     result.with_suffix(suffix).unlink(missing_ok=True)
                 if full:
                     self._delete_after_exports.update(parts)
             else:
-                self._say(f"导出{'录制' if full else '即时回放'}失败（原始分段保留）：{result}", room)
+                if feedback is not None:
+                    reason = 'FFmpeg 导出失败' if process.returncode else '未生成有效文件'
+                    feedback(False, f'{reason}，原始分段已保留')
+                else:
+                    self._say(f"导出{'录制' if full else '即时回放'}失败（原始分段保留）：{result}", room)
                 self._delete_after_exports.difference_update(parts)
                 self.saveFailed.emit(f"{result.name}：{parts[0].parent if parts else result.parent}")
         self._cleanup_parts()
@@ -671,11 +704,11 @@ class RecordingManager(QObject):
     def _prune_recording_replay(self, session: _Session) -> None:
         return self.replay_control.prune_recording_replay(session)
 
-    def save_replay(self, tile) -> bool:
-        return self.replay_control.save_replay(tile)
+    def save_replay(self, tile, *, feedback=None) -> bool:
+        return self.replay_control.save_replay(tile, feedback=feedback)
 
-    def _export(self, session: _Session, parts: list[Path], *, full: bool) -> bool:
-        started = self.replay_control.export(session, parts, full=full, output_name=output_path,
+    def _export(self, session: _Session, parts: list[Path], *, full: bool, feedback=None) -> bool:
+        started = self.replay_control.export(session, parts, full=full, feedback=feedback, output_name=output_path,
                                              ffmpeg_binary=ffmpeg_path, adopt_process=_adopt_process,
                                              creation_flags=_FFMPEG_FLAGS)
         if not started:

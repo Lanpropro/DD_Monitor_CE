@@ -157,6 +157,26 @@ class WindowLayoutTests(unittest.TestCase):
             self.assertEqual(host._root_layout.setEnabled.call_args.args, (enabled,))
         host.wall.relayout.assert_not_called()
 
+    def test_mapped_layout_is_saved_and_repeated_orientation_keeps_new_choice(self):
+        host = Host()
+        host.orientation = ''
+        host.state = {'ui': {'layout_landscape': 'main3', 'layout_portrait': 'portrait_main2'}}
+        host._apply_orientation('portrait')
+        host._save_timer.start.assert_not_called()
+        host.plugins = Mock()
+        host._apply_orientation('landscape')
+        self.assertEqual(host.wall.layout_id, 'main2')
+        self.assertEqual(host._saved_layout('landscape'), 'main2')
+        self.assertEqual(host._saved_layout('portrait'), 'portrait_main2')
+        host._save_timer.start.assert_called_once_with()
+        host._apply_orientation('portrait')
+        host._apply_orientation('landscape')
+        host._on_layout_changed('2x2')
+        host._apply_orientation('landscape')
+        self.assertEqual(host.wall.layout_id, '2x2')
+        self.assertEqual(host._saved_layout('landscape'), '2x2')
+        self.assertEqual(host._saved_layout('portrait'), 'portrait_main2')
+
     def test_overflow_clears_wall_assignments_and_retires_tiles_with_recordings(self):
         host = Host()
         current, hidden, empty = Tile('current', True), Tile('hidden', True), Tile('', False)

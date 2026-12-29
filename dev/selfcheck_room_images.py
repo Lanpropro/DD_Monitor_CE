@@ -369,9 +369,6 @@ class ImageThreadTests(unittest.TestCase):
                 'settings': {'auto_update': False, 'preview_on_hover': False,
                              'close_behavior': 'exit'}})
             try:
-                # Bind original methods to keep constructor startup timers isolated.
-                for name in ('load_cached_covers', 'load_cached_avatars'):
-                    setattr(window, name, ORIGINALS[name].__get__(window))
                 thumb = window.sidebar._items[0].thumb
                 seen = []
                 for kind, path, color in (
@@ -388,8 +385,9 @@ class ImageThreadTests(unittest.TestCase):
                     stack.enter_context(patch.object(thumb, 'set_' + kind, receive))
                 for _ in range(3):
                     seen.clear()
-                    window.load_cached_covers()
-                    window.load_cached_avatars()
+                    # The deferred startup scheduler must still see the mocks on the window.
+                    ORIGINALS['load_cached_covers'](window)
+                    ORIGINALS['load_cached_avatars'](window)
                     workers = [window._cover_cache_loader, window._avatar_cache_loader]
                     self.assertTrue(all(worker.parent() is window for worker in workers))
                     deadline = time.monotonic() + 4

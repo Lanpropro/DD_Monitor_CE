@@ -20,6 +20,83 @@ from ddm.player import TilePlayer
 from ddm.settings_pages import SETTINGS_PAGES
 
 
+def check_bili_preview(window, call):
+    from ddm import bili, bili_request_policy
+    from ddm.account_dialog import AccountPlatformDialog
+    from PySide6.QtWidgets import QApplication
+
+    def state():
+        return call('bili_follow_state')['result']
+
+    def wait_for(expected):
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            summary = state()
+            if summary['status'] == expected:
+                return summary
+            time.sleep(.01)
+        raise AssertionError(summary)
+
+    assert state()['status'] == 'closed'
+    assert call('bili_follow_open', uid=123)['reason'] == 'invalid-request'
+    with patch.object(bili, 'SESSION_DATA', ''):
+        assert call('bili_follow_open')['reason'] == 'bili-login-required'
+    with patch.object(bili, 'SESSION_DATA', 'fixture-private'), patch.object(bili, 'my_uid', return_value=42), \
+            patch.object(bili.requests, 'get') as get, patch.object(bili.requests, 'post') as post, \
+            patch.object(window, '_start_avatar_loader'), patch.object(window, '_import_selected_follows') as add:
+        get.return_value.status_code = 200
+        page = dict(code=0, data=dict(total=1, list=[dict(mid=5, uname='private-name')]))
+        get.return_value.json.side_effect = [page, dict(code=1), dict(code=0, data={'5': dict(room_id=17)}),
+                                             page, dict(code=-101)]
+        assert call('bili_follow_open')['result']['accepted']
+        failed = wait_for('failed')
+        assert failed['follows'] == failed['pages'] == 1
+        assert call('bili_follow_open')['reason'] == 'host-busy'
+        with patch.object(bili, '_LOGIN_REVISION', bili._LOGIN_REVISION + 1), \
+                patch.object(window._bili_follow_preview.read, 'revision', None):
+            assert call('bili_follow_retry')['reason'] == 'bili-retry-unavailable'
+        assert call('bili_follow_retry')['result']['accepted']
+        result = wait_for('ready')
+        assert result == dict(status='ready', pages=1, total=1, follows=1, queried=1, rooms=1,
+                              percent=100, retry_seconds=0), result
+        assert get.call_count == 3 and not post.called
+        assert call('bili_follow_retry')['reason'] == 'bili-retry-unavailable'
+        assert call('bili_follow_cancel')['result']['accepted']
+        wait_for('closed')
+        with patch.object(bili_request_policy, 'policy', bili_request_policy.RequestPolicy()) as policy:
+            try:
+                policy.inspect('live-by-uid', 412)
+            except bili_request_policy.RequestPaused:
+                pass
+            assert call('bili_follow_open')['result']['accepted']
+            assert 0 < wait_for('cooldown')['retry_seconds'] <= 60
+            assert call('bili_follow_cancel')['result']['accepted']
+            wait_for('closed')
+            assert get.call_count == 4 and not post.called
+        deadline = time.monotonic() + 2
+        while window._follow_loader is not None and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(.01)
+        assert window._follow_loader is None
+        assert call('bili_follow_open')['result']['accepted']
+        wait_for('login_required')
+        assert call('bili_follow_retry')['reason'] == 'bili-retry-unavailable'
+        assert call('bili_follow_cancel')['result']['accepted']
+        wait_for('closed')
+        assert not add.called
+        with patch.object(AccountPlatformDialog, '_load_bili'):
+            manual = AccountPlatformDialog(window, {}, import_follows=True)
+            manual.open()
+            try:
+                assert QApplication.activeModalWidget() is manual
+                assert call('bili_follow_open')['reason'] == 'host-busy'
+                assert not call('bili_follow_cancel')['result']['accepted']
+                assert manual.isVisible()
+            finally:
+                manual.reject()
+                manual.deleteLater()
+
+
 def check_room_lookup(window, call):
     from ddm.bili import StatusPoller
     from ddm.room_configuration import build_rooms
@@ -56,6 +133,92 @@ def check_room_lookup(window, call):
         poller.run()
         assert poller.status_summary['errors'] == 1 and poller.status_summary['returned'] == 0
         assert 'private' not in json.dumps(poller.status_summary)
+
+
+def check_wall_playback(window, call):
+    from unittest.mock import Mock
+
+    first, tile = window.wall.tiles[:2]
+    for action in ('wall_playback_status', 'wall_reconnect'):
+        for slot in (True, 0, -1, 1.0, '1', len(window.wall.tiles) + 1):
+            assert call(action, slot=slot)['reason'] == 'invalid-slot'
+        assert call(action, slot=2, url='private')['reason'] == 'invalid-request'
+        assert call(action, slot=3)['reason'] == 'slot-unavailable'
+    assert call('wall_reconnect', slot=1)['reason'] == 'slot-offline'
+
+    with patch.dict(tile.room, live=False, live_known=False):
+        with patch.object(window, 'refresh_status') as refresh:
+            assert call('wall_reconnect', slot=2)['reason'] == 'slot-status-unknown'
+            refresh.assert_not_called()
+    status = Mock(return_value=dict(mode='account', stage='verification_required', url='private-url'))
+    invalidate = Mock()
+    provider = SimpleNamespace(kind='youtube', playback_status=status, invalidate_playback_cache=invalidate)
+    room = dict(room_id='youtube:private-channel', uname='private-name', live=True, live_known=True)
+    player = SimpleNamespace(player=object(), state='error', _last_time=1.25, source_failure='HTTP_403',
+                             _media=object(), url='private-url', stream_headers={'Cookie': 'private'})
+    with patch.dict(window.plugins.platforms, youtube=provider), patch.dict(tile.room, room), \
+            patch.object(tile, 'stream_url', 'private-url'), patch.object(window, 'start_tile') as start:
+        assert 'youtube' not in call('wall_playback_status', slot=1)['result']
+        status.assert_not_called()
+        with patch.dict(window.players, {tile: player}):
+            row = call('wall_playback_status', slot=2)['result']
+            assert row['slot'] == 2 and row['has_stream'] and row['has_player'] and not row['resolving']
+            assert row['mpv']['active'] and row['mpv']['position_seconds'] == 1.25
+            assert row['failure'] == 'HTTP_403' and row['state'] == 'error'
+            assert row['youtube'] == dict(mode='account', stage='verification_required')
+            status.assert_called_once_with(room['room_id'])
+            assert 'private' not in json.dumps(row)
+            player.state = player.source_failure = 'private-message'
+            player._last_time = float('nan')
+            status.return_value = dict(mode=['private'], stage='private-cookie')
+            row = call('wall_playback_status', slot=2)['result']
+            assert row['youtube'] == dict(mode='unknown', stage='unknown')
+            assert row['mpv']['position_seconds'] is None and 'private' not in json.dumps(row)
+            status.side_effect = ValueError('private-error')
+            assert call('wall_playback_status', slot=2)['result']['youtube']['mode'] == 'unknown'
+        for mapping in (window.recorder.sessions, window._pending_capture, window._capture_quality):
+            with patch.dict(mapping, {tile: True}):
+                assert call('wall_reconnect', slot=2)['reason'] == 'slot-recording'
+        with patch.dict(first.room, room):
+            assert call('wall_reconnect', slot=2)['reason'] == 'ambiguous-slot'
+        with patch.object(window, '_match_sync_active', True, create=True):
+            assert call('wall_reconnect', slot=2)['reason'] == 'slot-unavailable'
+        with patch.object(window, '_fullscreen_tile', first):
+            assert call('wall_reconnect', slot=2)['reason'] == 'host-busy'
+        with patch.object(type(window.picture_in_picture), 'active', True):
+            assert call('wall_reconnect', slot=2)['reason'] == 'slot-unavailable'
+        tile.hide()
+        try:
+            assert call('wall_reconnect', slot=2)['reason'] == 'slot-unavailable'
+        finally:
+            tile.show()
+        with patch.object(window.wall, 'video_slots', return_value=[first]):
+            assert call('wall_reconnect', slot=2)['reason'] == 'slot-unavailable'
+        invalidate.assert_not_called()
+        invalidate.side_effect = ValueError('private')
+        assert call('wall_reconnect', slot=2)['reason'] == 'cache-unavailable'
+        invalidate.reset_mock(side_effect=True)
+        start.assert_not_called()
+        # Exercise the real reload signal and resolver scheduling without any network.
+        resolver = Mock()
+        def schedule(target):
+            invalidate.assert_called_once_with(room['room_id'])
+            window.stream_playback.start_tile(target, resolver_type=lambda *a, **kw: resolver)
+        start.side_effect = schedule
+        with patch.object(window.plugins, 'platform_for', return_value=provider):
+            try:
+                window.showMinimized()
+                tile.room.update(live_known=False, live=False)
+                answer = call('wall_reconnect', slot=2)
+                assert window.isMinimized()
+                assert answer['result'] == dict(slot=2, accepted=True), answer
+                start.assert_called_once_with(tile)
+                resolver.start.assert_called_once_with()
+                assert call('wall_playback_status', slot=2)['result']['resolving']
+                assert first not in window._resolvers
+            finally:
+                window._on_resolver_finished(tile, resolver)
+                window.showNormal()
 
 
 def check_danmaku_floats(window, call):
@@ -201,7 +364,9 @@ def main():
                     return contents
 
                 assert call('state')['result']['slots'][0]['occupied']
+                check_bili_preview(window, call)
                 check_room_lookup(window, call)
+                check_wall_playback(window, call)
                 assert response(capture('douyu', 61))['reason'] == 'invalid-request'
                 assert response(capture('notices', True))['reason'] == 'invalid-request'
                 assert not any(Path(directory).iterdir())

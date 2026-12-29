@@ -1,7 +1,7 @@
 """video danmaku raster; VideoDanmaku retains comment state, timers and Qt ownership."""
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from .danmaku_content import has_unicode_emoji, uses_emoji_scale
 from .danmaku_raster import CommentRaster, CommentRasterJob
 
@@ -16,6 +16,20 @@ def _repaint_pool():
         app.aboutToQuit.connect(pool.clear)
         app.aboutToQuit.connect(pool.waitForDone)
     return pool
+
+
+def _warn_missing_outline(renderer):
+    if not renderer.outline_unavailable:
+        return
+    app = QApplication.instance()
+    if getattr(app, '_danmaku_outline_warned', False):
+        return
+    for window in app.topLevelWidgets():
+        notify = getattr(window, '_show_notice', None)
+        if notify is not None:
+            app._danmaku_outline_warned = True
+            notify('无法加载弹幕描边组件（cv2 或 NumPy），已临时关闭描边。修复依赖并重启后将恢复原设置。', kind='warning')
+            break
 
 
 class VideoDanmakuRaster:
@@ -88,11 +102,16 @@ class VideoDanmakuRaster:
         host = self.host
         if not has_unicode_emoji(text) and not any(url in host._images for _, url in runs if url):
             return host._render_text(text, color, self_sent)
-        return QPixmap.fromImage(host._comment_renderer()._render_content(text, color, runs, self_sent, official=official))
+        renderer = host._comment_renderer()
+        image = renderer._render_content(text, color, runs, self_sent, official=official)
+        _warn_missing_outline(renderer)
+        return QPixmap.fromImage(image)
 
     def render_text(self, text, color, self_sent=False) -> QPixmap:
-        host = self.host
-        return QPixmap.fromImage(host._comment_renderer()._render_text(text, color, self_sent))
+        renderer = self.host._comment_renderer()
+        image = renderer._render_text(text, color, self_sent)
+        _warn_missing_outline(renderer)
+        return QPixmap.fromImage(image)
 
     def waiting_for_style(self):
         timer = self.host._comment_resize_timer
@@ -132,6 +151,7 @@ class VideoDanmakuRaster:
         host = self.host
         job = host._comment_raster_job
         host._comment_raster_job = None
+        _warn_missing_outline(job.renderer)
         if images is None:
             for identifier, *_ in job.rows:
                 host._pending_comments.pop(identifier, None)

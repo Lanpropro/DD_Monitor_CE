@@ -61,6 +61,7 @@ class Tile(QFrame):
     fullscreenRequested = Signal(object)
     closeRequested = Signal(dict)
     addRoomRequested = Signal()
+    roomLockDismissed = Signal(str)
     roomDropped = Signal(str)
     tileDropped = Signal(str)          # 拖过来的来源房间号
     paneEditRequested = Signal()

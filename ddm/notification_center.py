@@ -1,4 +1,4 @@
-"""本次启动的通知收件箱；仅存内存，不随账号配置落盘。"""
+"""会话通知与本机公告的侧栏面板。"""
 from dataclasses import dataclass
 from datetime import datetime
 import math
@@ -16,7 +16,8 @@ from . import motion_profile, motion, theme
 from .dock_feedback import icon_color
 from .settings_material import normalize as normalize_material
 from .settings_material_paint import glass_tint, paint_glass_border, window_background_tint
-from .ui import NavigationButton
+from .ui import DisclosureButton, NavigationButton
+from .ui.selection import ContentTabs
 from .workspace_pages import workspace_room_action
 
 
@@ -83,6 +84,8 @@ class NoticeEntry:
     file_path: str = ''
     secondary_callback: object = None
     secondary_action: str = '查看详情'
+    archived: bool = False
+    card: object = None
 
 
 class NoticeMessage(QTextEdit):
@@ -129,6 +132,7 @@ class NoticeRow(QFrame):
     def __init__(self, entry, parent):
         super().__init__(parent)
         self.entry = entry
+        self._card = entry.card
         self.setObjectName('HistoryNotice')
         self.setProperty('customControlSurface', True)
         screenshot = entry.kind == 'screenshot'
@@ -142,6 +146,8 @@ class NoticeRow(QFrame):
         header.setSpacing(8)
         self.avatars = {}
         category, symbol = self.TYPES.get(entry.kind, ('操作提示', 'i'))
+        if entry.archived:
+            category = '历史公告'
         if screenshot:
             category = screenshot_streamer(entry.rooms)
         from .room_artwork import RoomArtwork, add_platform_logos, style_room_notice
@@ -179,10 +185,14 @@ class NoticeRow(QFrame):
             icon.setProperty('appearanceLight', theme.is_light())
             icon.setFixedSize(28, 28)
             icon.setAlignment(Qt.AlignCenter)
+            if entry.card:
+                entry.card.set_icon(icon)
             header.addWidget(icon, 0, Qt.AlignTop)
         content = QVBoxLayout()
         content.setSpacing(6)
-        self.category = QLabel(category)
+        self.category = QLabel()
+        self.category.setTextFormat(Qt.PlainText)
+        self.category.setText(entry.card.title if entry.card else category)
         self.category.setObjectName('NoticeHeading')
         self.category.setWordWrap(True)
         category_row = QHBoxLayout()
@@ -191,12 +201,19 @@ class NoticeRow(QFrame):
         theme.signals().changed.connect(self._refresh_artwork_theme)
         category_row.addWidget(self.category)
         category_row.addStretch()
-        self.timestamp = QLabel(entry.time[:5])
+        self.timestamp = QLabel(entry.time[:10] if entry.kind == 'announcement' else entry.time[:5])
         self.timestamp.setObjectName('NoticeDescription')
         self.timestamp.setToolTip(entry.time)
         self.timestamp.setAccessibleName(entry.time)
         category_row.addWidget(self.timestamp)
         content.addLayout(category_row)
+        if entry.card and entry.card.subtitle:
+            subtitle = QLabel()
+            subtitle.setObjectName('NoticeDescription')
+            subtitle.setTextFormat(Qt.PlainText)
+            subtitle.setWordWrap(True)
+            subtitle.setText(entry.card.subtitle)
+            content.addWidget(subtitle)
         self.message = NoticeMessage(entry.message)
         self.message.setObjectName('NoticeText')
         if not screenshot:
@@ -208,8 +225,9 @@ class NoticeRow(QFrame):
         self.remove_button = QPushButton('×')
         self.remove_button.setObjectName('NoticeClose')
         self.remove_button.setFixedSize(24, 24)
-        self.remove_button.setToolTip('删除这条通知')
-        self.remove_button.setAccessibleName('删除这条通知')
+        remove_label = '删除这条公告' if entry.kind == 'announcement' else '删除这条通知'
+        self.remove_button.setToolTip(remove_label)
+        self.remove_button.setAccessibleName(remove_label)
         self.remove_button.clicked.connect(self.remove)
         header.addWidget(self.remove_button, 0, Qt.AlignTop)
         layout.addLayout(header)
@@ -219,6 +237,11 @@ class NoticeRow(QFrame):
             if entry.callback is not None:
                 self.action = QPushButton(entry.action)
                 self.action.setObjectName('PrimaryButton')
+                if entry.kind == 'announcement':
+                    from .announcement_style import style_announcement_button
+                    style_announcement_button(self.action, entry.key)
+                    self.setCursor(Qt.PointingHandCursor)
+                    self.message.setAttribute(Qt.WA_TransparentForMouseEvents)
                 self.action.clicked.connect(self.activate)
                 footer.addWidget(self.action)
             if entry.secondary_callback is not None:
@@ -246,11 +269,22 @@ class NoticeRow(QFrame):
         style_room_notice(self, self.artwork)
         self.setMinimumHeight(layout.totalHeightForWidth(max(80, parent.width())))
 
+    def mouseReleaseEvent(self, event):
+        if (self.entry.kind == 'announcement' and self.entry.callback and self._paper is None
+                and event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint())):
+            self.activate()
+            return
+        super().mouseReleaseEvent(event)
+
     def activate(self):
+        if self.entry.card is not self._card:
+            return
         self.window().hide()
         self.entry.callback()
 
     def activate_secondary(self):
+        if self.entry.card is not self._card:
+            return
         self.window().hide()
         self.entry.secondary_callback()
 
@@ -266,6 +300,8 @@ class NoticeRow(QFrame):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._paper is None:
+            if self._card:
+                self._card.fit_actions(self)
             self.setMinimumHeight(self.layout().totalHeightForWidth(self.width()))
             self.layout().activate()
 
@@ -335,6 +371,7 @@ class NoticeRow(QFrame):
 
 class NotificationCenter(QFrame):
     changed = Signal()
+    announcement_deleted = Signal(object)
     RADIUS = 16
     MIN_GLASS_OPACITY = 75
 
@@ -358,17 +395,21 @@ class NotificationCenter(QFrame):
         heading = QHBoxLayout(self.heading)
         heading.setContentsMargins(10, 8, 8, 8)
         heading.setSpacing(8)
-        heading.addWidget(_NotificationBell())
+        self.bell = _NotificationBell()
+        heading.addWidget(self.bell)
         labels = QVBoxLayout()
-        labels.setSpacing(1)
-        title = self.title = QLabel('通知')
-        title.setObjectName('NotificationTitle')
-        labels.addWidget(title)
+        labels.setSpacing(2)
+        self.tabs = ContentTabs([('notices', '通知'), ('announcements', '公告')], item_padding=10)
+        self.tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.tabs.setMaximumWidth(130)
+        self.tabs.valueChanged.connect(self._show_page)
+        labels.addWidget(self.tabs)
         self.summary = QLabel()
         self.summary.setObjectName('NotificationSummary')
         self.summary.setWordWrap(True)
         labels.addWidget(self.summary)
         heading.addLayout(labels, 1)
+        heading.addStretch()
         self.clear_button = NavigationButton('清空通知', 'clear', self.heading)
         self.clear_button.clicked.connect(self._clear_from_button)
         heading.addWidget(self.clear_button)
@@ -398,23 +439,32 @@ class NotificationCenter(QFrame):
         self.list_layout.addStretch()
         self.scroll.setWidget(content)
         layout.addWidget(self.scroll, 1)
+        self.history_button = DisclosureButton(self)
+        self.history_button.clicked.connect(self._show_page)
+        layout.addWidget(self.history_button)
         self._sync()
 
     def add(self, message, *, kind='info', callback=None, action='查看详情', key=None, rooms=(), replace=False,
-            file_path=None, secondary_callback=None, secondary_action='查看详情'):
-        unread = not self.isVisible() or bool(self._clear_pending)
+            file_path=None, secondary_callback=None, secondary_action='查看详情', read=False,
+            archived=False, received='', card=None):
+        visible = self.isVisible() and self._matches(kind, archived)
+        unread = not read and (not visible or (kind != 'announcement' and bool(self._clear_pending)))
+        stamp = received or datetime.now().strftime('%Y-%m-%d %H:%M' if kind == 'announcement' else '%H:%M:%S')
         if key is not None:
-            if key in self._seen_keys:
+            if card or key in self._seen_keys:
                 entry = next((entry for entry in reversed(self.entries) if entry.key == key), None)
                 if not replace:
                     return entry
                 row = self.rows.get(entry)
                 if (entry is not None and entry not in self._clear_pending
                         and (row is None or row._paper is None)):
+                    if entry.card:
+                        entry.card.revoke()
+                    entry.card = card
                     entry.message, entry.kind = str(message), kind
                     entry.callback, entry.action = callback, action
                     entry.secondary_callback, entry.secondary_action = secondary_callback, secondary_action
-                    entry.time = datetime.now().strftime('%H:%M:%S')
+                    entry.time, entry.archived = stamp, archived
                     entry.unread = unread
                     entry.rooms = tuple(dict(room) for room in rooms[:3])
                     entry.file_path = str(file_path or '')
@@ -423,17 +473,17 @@ class NotificationCenter(QFrame):
                         self.list_layout.removeWidget(row)
                         row.hide()
                         row.deleteLater()
-                    if self.isVisible():
+                    if visible:
                         self._add_row(entry)
                     self._sync()
                     return entry
-        entry = NoticeEntry(str(message), kind, datetime.now().strftime('%H:%M:%S'),
-                            callback, action, unread, tuple(dict(room) for room in rooms[:3]), key,
-                            str(file_path or ''), secondary_callback, secondary_action)
+        entry = NoticeEntry(str(message), kind, stamp, callback, action, unread,
+                            tuple(dict(room) for room in rooms[:3]), key,
+                            str(file_path or ''), secondary_callback, secondary_action, archived, card=card)
         self.entries.append(entry)
-        if key is not None:
+        if key is not None and not card:
             self._seen_keys.add(key)
-        if self.isVisible():
+        if visible:
             self._add_row(entry)
             self.scroll.verticalScrollBar().setValue(0)
         self._sync()
@@ -441,16 +491,23 @@ class NotificationCenter(QFrame):
 
     def _add_row(self, entry):
         row = NoticeRow(entry, self.scroll.widget())
-        if hasattr(row, 'action') and entry.kind in ('live', 'announcement'):
+        if not entry.card and hasattr(row, 'action') and entry.kind in ('live', 'announcement'):
             from .feature_mark_ui import mark_notice
             mark_notice(row.action, self.button.window(), entry.kind)
+        if entry.kind == 'announcement':
+            row.remove_button.clicked.connect(lambda: self.announcement_deleted.emit(entry.key))
         row.removed.connect(self._remove)
         self.rows[entry] = row
-        self.list_layout.insertWidget(0, row)
+        index = 0
+        if entry.archived:
+            current = next((r for e, r in self.rows.items() if e.kind == 'announcement' and not e.archived), None)
+            if current is not None:
+                index = self.list_layout.indexOf(current) + 1
+        self.list_layout.insertWidget(index, row)
 
     def refresh_live_room_actions(self, label):
         for entry in self.entries:
-            if entry.kind == 'live' and not entry.file_path and entry.callback is not None:
+            if entry.kind == 'live' and not entry.card and not entry.file_path and entry.callback is not None:
                 entry.action = label
                 row = self.rows.get(entry)
                 if row is not None:
@@ -458,10 +515,27 @@ class NotificationCenter(QFrame):
                     from .feature_mark_ui import mark_notice
                     mark_notice(row.action, self.button.window(), 'live')
 
+    def reset_announcements(self):
+        expanded = self.history_button.isChecked()
+        for entry in tuple(self.entries):
+            if entry.kind == 'announcement':
+                self._seen_keys.discard(entry.key)
+                self._remove(entry)
+        self.history_button.setChecked(expanded)
+
+    def remove_cards(self, owner, key, group=None):
+        for entry in tuple(self.entries):
+            card = entry.card
+            if card is not None and card.matches(owner, key, group):
+                card.revoke('dismissed')
+                self._remove(entry)
+
     def _remove(self, entry):
         if entry not in self.entries:
             return
         self.entries.remove(entry)
+        if entry.card:
+            entry.card.closed('history_removed')
         row = self.rows.pop(entry, None)
         if row is not None:
             self.list_layout.removeWidget(row)
@@ -471,27 +545,70 @@ class NotificationCenter(QFrame):
             self._clear_pending.remove(entry)
             if self._clear_pending:
                 return
-            self.hide()
-        self._sync(resize=not self.entries)
+            if self.tabs.value() == 'notices':
+                self.hide()
+        self._sync(resize=entry.kind == 'announcement' or not self._page_count())
 
     def _clear_from_button(self):
-        if not self.isVisible() or self._clear_pending or not self.entries:
+        if not self.isVisible() or self._clear_pending or self.tabs.value() != 'notices':
             return
-        self._clear_pending.update(self.entries)
+        self._clear_pending.update(entry for entry in self.entries if entry.kind != 'announcement')
         self.clear_button.setEnabled(False)
         self.clear()
 
     def clear(self):
         for entry in tuple(self.entries):
+            if entry.kind == 'announcement':
+                continue
             row = self.rows.get(entry)
             if row is not None:
                 row.remove(collapse=False)
             else:
                 self._remove(entry)
 
+    def _matches(self, kind, archived):
+        if self.tabs.value() == 'notices':
+            return kind != 'announcement'
+        return kind == 'announcement' and (not archived or self.history_button.isChecked())
+
+    def _page_count(self):
+        if self.tabs.value() == 'notices':
+            return sum(entry.kind != 'announcement' for entry in self.entries)
+        expanded = self.history_button.isChecked()
+        return sum(entry.kind == 'announcement' and (expanded or not entry.archived) for entry in self.entries)
+
+    def _show_page(self):
+        for entry in self.entries:
+            visible = self._matches(entry.kind, entry.archived)
+            if visible:
+                entry.unread = False
+                if entry not in self.rows:
+                    self._add_row(entry)
+            if entry in self.rows:
+                self.rows[entry].setVisible(visible)
+        self.list_layout.activate()
+        self.scroll.verticalScrollBar().setValue(0)
+        self._sync()
+
     def _sync(self, *, resize=True):
-        count = len(self.entries)
-        self.summary.setText(f'本次启动 · {count} 条')
+        announcements = self.tabs.value() == 'announcements'
+        history = sum(entry.archived for entry in self.entries)
+        if not history:
+            self.history_button.setChecked(False)
+        self.history_button.setVisible(announcements and bool(history))
+        verb = '收起' if self.history_button.isChecked() else '展开'
+        self.history_button.setText(f'{verb}历史公告（{history}）')
+        count = self._page_count()
+        if announcements:
+            self.summary.setText('最近收到的公告')
+            self.empty.setText('暂无当前公告' if history else '暂无公告')
+        else:
+            self.summary.setText(f'本次启动 · {count} 条')
+            self.empty.setText('暂无通知')
+        self.clear_button.setVisible(not announcements)
+        for key, button in self.tabs.buttons.items():
+            unread = any(e.unread and (e.kind == 'announcement') == (key == 'announcements') for e in self.entries)
+            button.set_unread(unread)
         # Avoid the combined minimum height of the list and the empty label.
         if not count and self.scroll.isVisible():
             self.scroll.hide()
@@ -506,15 +623,8 @@ class NotificationCenter(QFrame):
 
     def showEvent(self, event):
         self._owner = self.button.window()
-        for entry in self.entries:
-            entry.unread = False
-            if entry not in self.rows:
-                self._add_row(entry)
-                # Rows added during showEvent otherwise miss the opening snapshot.
-                self.rows[entry].show()
-        self.list_layout.activate()
+        self._show_page()
         QApplication.instance().installEventFilter(self)
-        self._sync()
         super().showEvent(event)
         values = normalize_material(getattr(self._owner, 'settings', {}))
         self.setProperty('settings_glass_enabled', values['settings_glass_enabled'])
@@ -544,6 +654,7 @@ class NotificationCenter(QFrame):
         owner = self.button.window()
         bounds = owner.screen().availableGeometry()
         width = max(180, min(420, owner.width() - 24, bounds.width() - 24))
+        self.bell.setVisible(width >= 340)
         anchor = self.button.mapToGlobal(QPoint(self.button.width(), self.button.height() + 8))
         left = max(bounds.left() + 12, owner.mapToGlobal(QPoint(12, 0)).x())
         right = min(bounds.right() - 12, owner.mapToGlobal(QPoint(owner.width() - 12, 0)).x())
@@ -562,10 +673,18 @@ class NotificationCenter(QFrame):
         layout = self.layout()
         margins = layout.contentsMargins()
         height = margins.top() + margins.bottom() + self.heading.sizeHint().height() + layout.spacing()
-        if not self.entries:
+        if not self.history_button.isHidden():
+            height += self.history_button.height() + layout.spacing()
+        count = self._page_count()
+        if not count:
             return height + self.empty.minimumHeight()
-        row_height = 54 + 2 * self.title.fontMetrics().lineSpacing()
-        return min(480, height + len(self.entries) * row_height)
+        row_height = 54 + 2 * self.fontMetrics().lineSpacing()
+        if self.tabs.value() == 'announcements':
+            row_height = max(row_height, 116)
+        # Two buttons and the subtitle must be reachable without scrolling a single card.
+        card_space = sum(max(0, row.minimumHeight() + self.list_layout.spacing() - row_height)
+                         for entry, row in self.rows.items() if entry.card)
+        return min(480, height + count * row_height + card_space)
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
@@ -612,7 +731,7 @@ class NotificationButton(QPushButton):
     def _sync(self):
         unread = sum(entry.unread for entry in self.center.entries)
         self._unread = unread
-        text = f'通知（{unread} 条未读）' if unread else '通知（本次启动）'
+        text = f'通知（{unread} 条未读）' if unread else '通知与公告'
         self.setToolTip(text)
         self.setAccessibleName(text)
         self.update()

@@ -431,6 +431,42 @@ class ContinuousCornersTests(unittest.TestCase):
                         else:
                             popup.close()
 
+    def test_popup_mask_keeps_antialiased_menu_and_capture_edges(self):
+        from PySide6.QtGui import QTransform
+        from PySide6.QtWidgets import QWidgetAction
+        from ddm.playback_controls import CaptureActionButton
+
+        for capture in (False, True):
+            menu = QMenu(self.host)
+            menu.setAttribute(Qt.WA_DontShowOnScreen)
+            menu.setAttribute(Qt.WA_TranslucentBackground)
+            if capture:
+                menu.setStyleSheet('QMenu { min-width: 0; background: transparent; border: none; '
+                                    'border-radius: 14px; padding: 0; }')
+                for code in ('REC', 'IR'):
+                    action = QWidgetAction(menu)
+                    button = CaptureActionButton(code, False, code, over_video=True)
+                    button.setFixedSize(72, 26)
+                    action.setDefaultWidget(button)
+                    menu.addAction(action)
+            else:
+                menu.addAction('Open')
+            menu.popup(QPoint(30, 30))
+            APP.processEvents()
+            with self.subTest(capture=capture):
+                image = menu.grab().toImage()
+                scale = image.devicePixelRatio()
+                mask = QTransform.fromScale(scale, scale).map(menu.mask())
+                edge = round(18 * scale)
+                self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                self.assertGreater(image.pixelColor(edge, edge).alpha(), 0)
+                # grab() alone does not include the native window's binary clipping.
+                for x in (*range(edge), *range(image.width() - edge, image.width())):
+                    for y in (*range(edge), *range(image.height() - edge, image.height())):
+                        if image.pixelColor(x, y).alpha():
+                            self.assertTrue(mask.contains(QPoint(x, y)), (x, y))
+            menu.close()
+
     def test_square_popup_releases_the_previous_rounded_mask(self):
         menu = QMenu(self.host)
         menu.addAction('Open')

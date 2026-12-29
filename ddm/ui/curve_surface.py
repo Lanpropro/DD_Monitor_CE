@@ -5,14 +5,16 @@ from PySide6.QtGui import QPen
 from .. import theme
 from ..corner_geometry import continuous_path
 from ..settings_material import base_color
+from ..settings_material_paint import glass_control_tint
 
 
 def paint_curve_surface(painter, widget, plot):
     painter.save()
     painter.setPen(Qt.NoPen)
-    painter.setBrush(theme.qcolor(base_color(widget, 'control', theme.CONTENT_HOVER)))
+    tint = glass_control_tint(widget)
+    painter.setBrush(tint or theme.qcolor(base_color(widget, 'control', theme.CONTENT_HOVER)))
     painter.drawPath(continuous_path(QRectF(widget.rect()).adjusted(.5, .5, -.5, -.5), theme.RADIUS_LG))
-    painter.fillRect(plot, theme.qcolor(base_color(widget, 'card', theme.CONTENT)))
+    painter.fillRect(plot, tint or theme.qcolor(base_color(widget, 'card', theme.CONTENT)))
     for index in range(11):
         color = theme.qcolor(theme.TEXT1)
         color.setAlpha(32 if index % 5 == 0 else 16)

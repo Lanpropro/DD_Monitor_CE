@@ -237,7 +237,7 @@ class SystemTrayTests(unittest.TestCase):
             window.add_to_wall({'room_id': '123', 'uname': 'Fixture', 'live': True})
         self.assertTrue(tile.danmaku_button.isChecked())
         self.assertIsInstance(window._danmaku_clients['123'], Client)
-        player, resolver = Mock(), Mock()
+        player, resolver = Mock(spec=['release']), Mock()
         window.players[tile] = player
         window._resolvers[tile] = resolver
         with patch.object(window.recorder, 'stop') as stop_recording:
@@ -261,6 +261,43 @@ class SystemTrayTests(unittest.TestCase):
             self.assertFalse(tile.paused)
             window._tray.restore()
             start.assert_called_once()
+
+    def test_tray_restore_waits_for_old_output_without_blocking_the_window(self):
+        from ddm.player import TilePlayer
+
+        window = self.window('tray')
+        tile = window.wall.tiles[0]
+        tile.set_room({'room_id': '123', 'live': True})
+        player = window.players[tile] = TilePlayer(tile.video, window)
+        core = player.player = Mock()
+        with (patch('ddm.player.QThreadPool') as pool,
+              patch('ddm.app.StreamResolver.start') as start):
+            window.close()
+            self.assertFalse(window.isVisible())
+            core.command.assert_not_called()
+            core.terminate.assert_not_called()
+            retire = pool.globalInstance.return_value.start.call_args.args[0]
+            window._tray.restore()
+            self.assertTrue(window.isVisible())
+            start.assert_not_called()
+            window.close()
+            retire()
+            self.app.processEvents()
+            core.terminate.assert_called_once_with()
+            start.assert_not_called()
+            window._tray.restore()
+            start.assert_called_once_with()
+
+    def test_tray_stages_are_available_without_a_system_sleep(self):
+        window = self.window('tray')
+        guard = system_tray.watchdog.UiWatchdog()
+        with patch.object(system_tray.watchdog, 'WATCHDOG', guard):
+            window.close()
+            window._tray.restore()
+            guard.tick()
+        self.assertIsNotNone(guard._resume)
+        stages = [stage for _, stage in guard._resume[1] if stage.startswith('tray-')]
+        self.assertEqual(stages, ['tray-hide', 'tray-hidden', 'tray-begin', 'tray-shown', 'tray-end'])
 
     def test_disabled_and_minimized_keep_playback(self):
         window = self.window('tray')

@@ -424,8 +424,6 @@ class BiliIntimacyService:
         rid = str(tile.room.get('room_id') or '')
         status_for = getattr(viewing, 'queue_status', None)
         status = status_for(rid) if callable(status_for) else ''
-        if progress.reach_free_intimacy_limit and self.host.settings.get('bili_viewing_stop_at_limit', True):
-            status = '免费亲密度已达上限，停止上报'
         if (entry.sent_at is not None
                 and now - entry.sent_at < ACTION_REFRESH_SECONDS
                 and not (progress.like is not None and progress.like.complete)):
@@ -435,9 +433,12 @@ class BiliIntimacyService:
                 tooltip=f'已向 B 站提交 {entry.sent_amount} 次点赞，正在等待任务状态刷新')
         elapsed = getattr(viewing, 'elapsed_seconds', None)
         viewing_seconds = elapsed(rid) if callable(elapsed) else _VIEWING_UNSET
-        full, short, tight = summarize_progress(
-            progress, viewing_seconds=viewing_seconds)
-        if status and progress.is_lighted and progress.watch and not progress.watch.complete:
+        if (progress.is_lighted and progress.reach_free_intimacy_limit
+                and self.host.settings.get('bili_viewing_stop_at_limit', True)):
+            full = short = tight = '免费亲密度已达上限'
+            if progress.like and not progress.like.complete:
+                full += f' · {_like_text(progress.like)}'
+        elif status and progress.is_lighted and progress.watch and not progress.watch.complete:
             tight = f"{status} · {_round_text('观看', progress.watch)}"
             short = tight
             if viewing_seconds is not None and viewing_seconds is not _VIEWING_UNSET:
@@ -451,6 +452,8 @@ class BiliIntimacyService:
             if progress.like and not progress.like.complete:
                 parts.append(_like_text(progress.like))
             full = ' · '.join(parts)
+        else:
+            full, short, tight = summarize_progress(progress, viewing_seconds=viewing_seconds)
         like = progress.like
         label = ''
         tip = ''

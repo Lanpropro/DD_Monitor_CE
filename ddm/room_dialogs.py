@@ -203,7 +203,10 @@ class FollowImportDialog(QDialog):
             item = FollowImportItem()
             item.setData(Qt.UserRole + 2, self.list.count())
             item.setData(Qt.UserRole + 3, (self.list.count(),))
+            checked = room.pop("bili_checked", False)
             self._set_room_item(item, room)
+            if checked and room_id not in self.existing:
+                item.setCheckState(Qt.Checked)
             if self.channels and room_id in self.existing:
                 item.setCheckState(Qt.Checked)
             item.setData(Qt.UserRole + 1, item.checkState() == Qt.Checked)
@@ -364,7 +367,9 @@ class FollowImportDialog(QDialog):
         self.header.setToolTip(f"共 {len(self.rooms)} 个关注，当前显示 {shown} 个；"
                                f"{len(self.rooms) - pending - references} 个直播间，{pending} 个待识别，"
                                f"{references} 个按账号关注")
-        if pending_chosen:
+        if pending_chosen and hasattr(self, "bili_read"):
+            action = "添加并保存" if added else "保存待识别"
+        elif pending_chosen:
             action = f"添加 {added} 位 · 保存 {pending_chosen} 位待识别" if added else f"保存 {pending_chosen} 位待识别主播"
         else:
             action = f"添加 {added} 位主播"

@@ -181,7 +181,7 @@ class HorizontalStrip(QScrollArea):
 
 def popover_link(parent, text, rect, *, author=False):
     """Top bar links change only their text colour. Preview actions stay local."""
-    link = Item(parent, text, rect, size=13, inset=0, ms=150,
+    link = Item(parent, text, rect, size=13, inset=0, ms=150, radius=0,
                 weight=QFont.DemiBold if author else QFont.Normal)
     link.ink = secondary() if author else foreground()
     link.hover_ink = BLUE
@@ -199,6 +199,7 @@ class Item(Action):
         self.move(*rect[:2])
         self.symbol, self.value = symbol, value
         self.font_size, self.weight = size, weight
+        self.text_font = None
         self.checked_weight = max(QFont.DemiBold, weight)
         self.inset, self.centered, self.radius = inset, centered, radius
         self.ink, self.active_ink = foreground(), BLUE
@@ -208,6 +209,8 @@ class Item(Action):
         self.icon_size = 20
         self.icon_ink = None
         self.normal, self.highlight = QColor(Qt.transparent), fill()
+        self.focus_ink = QColor(0, 161, 214, 150)
+        self.text_dy = 0
         self.checked_bg = QColor(0, 161, 214, 51)
         self.setFocusPolicy(Qt.TabFocus)
         self.setCheckable(checkable)
@@ -223,7 +226,7 @@ class Item(Action):
             p.drawRoundedRect(area, self.radius, self.radius)
             if (self.hasFocus() and not self.property('outerFocus')) or self.property('focusRing'):
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(QColor(0, 161, 214, 150), 2))
+                p.setPen(QPen(self.focus_ink, 2))
                 p.drawRoundedRect(area.adjusted(1, 1, -1, -1), self.radius, self.radius)
             c = blend(self.ink, self.active_ink, on)
             if self.hover_ink:
@@ -232,10 +235,10 @@ class Item(Action):
             if self.symbol:
                 icon(p, self.symbol, start+self.icon_size/2, area.height()/2, self.icon_size, self.icon_ink or c)
                 start += self.icon_gap
-            p.setFont(ui_font(self.font_size, self.checked_weight if self.isChecked() else self.weight))
+            p.setFont(self.text_font or ui_font(self.font_size, self.checked_weight if self.isChecked() else self.weight))
             p.setPen(c)
             align = Qt.AlignCenter if self.centered else Qt.AlignVCenter
-            p.drawText(area.adjusted(start, 0, -self.right_inset, 0), align, self.text())
+            p.drawText(area.adjusted(start, self.text_dy, -self.right_inset, self.text_dy), align, self.text())
             if self.value.startswith('mingcute:'):
                 icon(p, self.value, area.width()-24, area.height()/2, 18, c)
             elif self.value:

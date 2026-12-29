@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QListView, QListWidget, QListWidgetItem, QStyle, Q
 
 from . import theme
 from .settings_material import base_color
+from .settings_material_paint import glass_control_tint
 from .skin_controls import SkinAssetDropArea
 
 
@@ -43,7 +44,7 @@ class _GalleryImportButton(SkinAssetDropArea):
         rect = QRectF(self.rect()).adjusted(4, 4, -4, -4)
         active = self.underMouse() or self.hasFocus() or self.property('dragging')
         painter.setPen(QPen(theme.qcolor(theme.ACCENT if active else theme.TEXT3), 1.5, Qt.DashLine))
-        painter.setBrush(theme.qcolor(base_color(self, 'control', theme.CONTENT)))
+        painter.setBrush(glass_control_tint(self, hovered=active) or theme.qcolor(base_color(self, 'control', theme.CONTENT)))
         painter.drawRoundedRect(rect, 8, 8)
         _paint_placeholder(painter, rect, '导入')
 
@@ -62,7 +63,7 @@ class _GalleryDelegate(QStyledItemDelegate):
         rect = QRectF(option.rect).adjusted(4, 4, -4, -4)
         selected = bool(option.state & QStyle.State_Selected)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(theme.qcolor(base_color(option.widget, 'control', theme.CONTENT)))
+        painter.setBrush(glass_control_tint(option.widget) or theme.qcolor(base_color(option.widget, 'control', theme.CONTENT)))
         painter.drawRoundedRect(rect, 8, 8)
         kind = index.data(Qt.UserRole + 1)
         if kind == '默认':

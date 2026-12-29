@@ -19,16 +19,6 @@ class PipPickerTests(unittest.TestCase):
     window = fixtures.MainNoticesTests.window
     close_window = fixtures.MainNoticesTests.close_window
 
-    def test_main_window_keeps_its_native_caption_when_theme_is_applied(self):
-        from ddm import theme
-        from ddm.window_chrome import WindowTitleBar
-
-        theme.apply(theme.mode())
-        window = self.window([], offscreen=True)
-        self.assertFalse(window.windowFlags() & Qt.FramelessWindowHint)
-        self.assertIsNone(window.findChild(WindowTitleBar, options=Qt.FindDirectChildrenOnly))
-        self.assertFalse(window.property('appWindowChrome'))
-
     def test_identical_automatic_and_custom_arrangements_fill_the_same_preview(self):
         from ddm.pip_composition import FREE_LAYOUT
 
@@ -273,6 +263,11 @@ class PipPickerTests(unittest.TestCase):
         self.assertEqual(image.pixelColor(image.width() // 2, 4).alpha(), 255)
         self.assertTrue(dialog.search.isVisible())
         handle = dialog.windowHandle()
+        QTest.mouseMove(handle, QPoint(dialog.width() - 5, dialog.height() - 5))
+        self.assertEqual(dialog.cursor().shape(), Qt.SizeFDiagCursor)
+        QTest.mouseMove(handle, dialog.titlebar.geometry().center())
+        self.assertEqual(dialog.titlebar.cursor().shape(), Qt.SizeAllCursor)
+        self.assertEqual(dialog.cursor().shape(), Qt.ArrowCursor)
         with patch.object(handle, 'startSystemMove', return_value=True) as move:
             QTest.mouseClick(dialog.titlebar, Qt.LeftButton, pos=dialog.titlebar.rect().center())
             move.assert_called_once_with()
@@ -833,6 +828,9 @@ class PipPickerTests(unittest.TestCase):
             self.assertTrue(pip.start([0, 3, 4, 5], FOCUS_LAYOUT))
             QTest.qWait(60)
             self.assertFalse(wall.has_danmaku)
+            window.danmaku_lifecycle.sync_danmaku()
+            self.assertIs(window._danmaku_clients['1'], clients['1'])
+            clients['1'].message.emit(dict(kind='danmaku', text='while hidden'))
             self.assertEqual(len(wall.picture_in_picture_aspects), 4)
             self.assertTrue(all(panel.isHidden() for panel in panels.values()))
             for cell, panel in panels.items():
@@ -848,7 +846,43 @@ class PipPickerTests(unittest.TestCase):
             for cell, panel in panels.items():
                 self.assertIs(panel.body.document(), documents[cell])
             self.assertIn('before PiP', panels[1].body.toPlainText())
+            self.assertIn('while hidden', panels[1].body.toPlainText())
             self.assertTrue(wall.tiles[1].isHidden() and wall.tiles[2].isHidden())
+
+    def test_grid_pip_chat_keeps_wall_history_and_only_copies_matching_room(self):
+        from ddm.snap_grid import validate
+        from selfcheck_video_danmaku import Client, Snapshot
+
+        rooms = [dict(room_id=str(i), uname=f'Room {i}', live=False) for i in range(1, 5)]
+        window = self.window(rooms, layout_id='custom_grid16_169', offscreen=True)
+        wall, pip = window.wall, window.picture_in_picture
+        with patch('ddm.app.DanmakuClient', Client), patch('ddm.app.SuperChatSnapshot', Snapshot), \
+                patch.object(window, 'sync_danmaku', side_effect=window.danmaku_lifecycle.sync_danmaku):
+            wall.snap_grid.set_cells(validate(4, [(0, 0, 3, 3), (3, 0, 1, 1), (3, 1, 1, 1),
+                                                  (3, 2, 1, 1), (0, 3, 3, 1), (3, 3, 1, 1)] + [None] * 10))
+            window.configure_wall_panes({4: wall.tiles[0]})
+            window.sync_danmaku()
+            panel = wall.pane_danmaku.panels[4]
+            client = window._danmaku_clients['1']
+            client.message.emit(dict(kind='danmaku', text='before'))
+            panel.add_event(dict(kind='danmaku', text='other room', room_id='2'))
+            epoch = panel._message_epoch
+            selection = [0, 1, 2, 3]
+            self.assertTrue(pip.start(selection, chat_slots=pip.picker_chat_slots(selection)))
+            QTest.qWait(100)
+            small, = pip.danmaku_panels.values()
+            self.assertTrue(small.isVisible())
+            self.assertEqual([row['text'] for row in small._blocks], ['before'])
+            client.message.emit(dict(kind='danmaku', text='during'))
+            window.sync_danmaku()
+            self.assertEqual([row['text'] for row in small._blocks], ['before', 'during'])
+            pip.restore(activate=True)
+            QTest.qWait(80)
+            self.assertTrue(panel.isVisible())
+            self.assertEqual(panel._message_epoch, epoch)
+            self.assertIs(window._danmaku_clients['1'], client)
+            client.message.emit(dict(kind='danmaku', text='after'))
+            self.assertEqual([row['text'] for row in panel._blocks], ['before', 'other room', 'during', 'after'])
 
     def test_focus_chat_preserves_shared_source_merged_document(self):
         from ddm.picture_in_picture import FOCUS_LAYOUT

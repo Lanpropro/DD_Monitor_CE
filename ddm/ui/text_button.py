@@ -6,6 +6,7 @@ from PySide6.QtGui import qGray, QColor, QFont, QFontMetrics, QFontMetricsF, QIc
 from PySide6.QtWidgets import QDialogButtonBox, QPushButton
 
 from .. import motion, theme
+from ..settings_material_paint import draw_control_text, glass_active
 
 
 _ROLES = {
@@ -109,6 +110,7 @@ def _paint(button, role, hover, press):
     light = theme.is_light()
     ready = button.property('updateReady')
     enabled = button.isEnabled()
+    glass = enabled and role in ('text', 'navigation', 'plain') and glass_active(button)
     background = QColor(Qt.transparent)
     if ready:
         ink = theme.TEXT1
@@ -131,9 +133,10 @@ def _paint(button, role, hover, press):
         background = theme.qcolor(theme.ACCENT)
         background.setAlphaF(.14 + .10 * hover)
     elif plain:
-        ink = theme.mix('#666d76' if light else '#9499a2', theme.ACCENT, hover)
+        normal = theme.TEXT1 if glass else '#666d76' if light else '#9499a2'
+        ink = theme.mix(normal, theme.ACCENT, hover)
     else:
-        ink = '#ffffff' if button.property('overVideo') else '#354055' if light else '#c9ccd0'
+        ink = '#ffffff' if button.property('overVideo') else theme.TEXT1 if glass else '#354055' if light else '#c9ccd0'
         background = QColor('#838391')
         background.setAlphaF((.30 if light else .20) * hover)
 
@@ -185,7 +188,7 @@ def _paint(button, role, hover, press):
             icon.paint(painter, QRect(left, (button.height() - size) // 2, size, size),
                        Qt.AlignCenter, QIcon.Normal if enabled else QIcon.Disabled)
             rect.adjust(spacing, 0, 0, 0)
-        painter.drawText(rect, Qt.AlignCenter | Qt.TextHideMnemonic, text)
+        draw_control_text(painter, rect, Qt.AlignCenter | Qt.TextHideMnemonic, text, glass)
 
 
 class TextButton(QPushButton):
