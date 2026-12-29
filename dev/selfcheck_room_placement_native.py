@@ -1,4 +1,5 @@
 """Local libmpv swap regression: preserve cores, video HWNDs, progress and position audio."""
+from concurrent.futures import Future
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -85,6 +86,41 @@ def main():
                 positions = [player._prop('time-pos') for player in players]
                 owners = dict(window.players)
                 assert first.room.get('room_id') == '1001'
+                # Exercise both drag directions, including a second swap before reveal.
+                window.wall.set_layout('main3')
+                pump(app, .12)
+                assert first.width() > second.width()
+                from ddm.wall_swap_frame import SwapFrame
+                for small, large in ((second, first), (first, second)):
+                    destinations = {small: large.video.geometry().translated(large.pos()),
+                                    large: small.video.geometry().translated(small.pos())}
+                    original = window.wall.relayout
+                    def check_cover(**kwargs):
+                        covers = [w for w in window.wall.findChildren(SwapFrame) if w.isVisible()]
+                        assert len(covers) == 2
+                        assert {w.tile: w.geometry() for w in covers} == destinations
+                        assert all(w.testAttribute(Qt.WA_TransparentForMouseEvents) for w in covers)
+                        assert all(not w.frame.isNull() and w._alpha_uploaded for w in covers)
+                        return original(**kwargs)
+                    with patch.object(window.wall, 'relayout', side_effect=check_cover):
+                        assert window._hot_swap(second, first)
+                    assert window.wall.tiles[0] is small
+                pump(app, .4)
+                assert not window.wall.findChildren(SwapFrame)
+                assert window.players == owners
+                # A stalled or cancelled readback must not block the swap.
+                pending, cancelled, failed = Future(), Future(), Future()
+                cancelled.cancel()
+                failed.set_exception(RuntimeError('No frame'))
+                with patch.object(players[0], 'request_video_frame', side_effect=[pending, SystemError()]), \
+                        patch.object(players[1], 'request_video_frame', side_effect=[cancelled, failed]):
+                    assert window._hot_swap(second, first)
+                    assert window.wall.tiles[0] is second and not window.wall.findChildren(SwapFrame)
+                    assert window._hot_swap(first, second)
+                    assert window.wall.tiles[0] is first and not window.wall.findChildren(SwapFrame)
+                window.wall.set_layout('2x2')
+                pump(app, .1)
+                assert window.wall.presentation_control.request_swap_frames(first, second, owners) is None
                 with patch.object(window.recorder, 'stop', wraps=window.recorder.stop) as stop_recording:
                     window._on_tile_swapped('1001', second)
                     assert window.wall.tiles[0] is second and window.wall.tiles[1] is first

@@ -36,6 +36,8 @@
 - `ddm/cache_cleanup.py`：固定缓存类别、HTTP清理请求及历史日志边界。
 - `ddm/cache_cleanup_ui.py`：额外缓存的后台统计、选择与清理反馈。
 - `ddm/sidebar_portrait.py`：借用既有关注控件的竖屏工具栏与横向列表。
+- `ddm/sidebar_search.py` 提供关注搜索框与清空按钮，直接筛选原列表，匹配与排序沿用 `ddm/sidebar_filter.py`。
+- `ddm/tile_menu.py` 管理画面右键菜单顺序与可拖动预览，`ddm/menu_categories.py` 提供默认收起的分类开关、插件分组和未启用插件区。`ddm/tile_menu_sources.py` 根据首次升级时已安装的插件确定默认状态，新装插件的菜单项默认关闭，用户配置优先。公共菜单外观由 `ddm/theme.py` 提供。
 - `dev/selfcheck_settings_card_layout.py`
 - `dev/selfcheck_portrait_ui.py`
 - `dev/selfcheck_diagnostic_settings_layout.py`
@@ -71,7 +73,11 @@
 - `tools/diagnostics/README.md`
 - `tools/diagnostics/StartupProbe.cs`
 - `tools/diagnostics/StartupProbe.md`
+- `tools/diagnostics/follow_preview.py`
 - `tools/diagnostics/DDMonitorCE-check.cmd`
+- `tools/diagnostics/follow_report.py`
+- `tools/diagnostics/follow_probe.py`
+- `tools/diagnostics/follow_probe_v2.py`
 - `tools/host_mcp/README.md`
 - `tools/host_mcp/server.py`
 - `tools/host_mcp/release_startup.py`
@@ -464,6 +470,7 @@
 - `dev/control_library/bewly_search.py`
 - `dev/control_library/bewly_surfaces.py`
 - `dev/control_library/bewly_viewer.py`
+- `dev/control_library/candidates.py`
 - `dev/control_library/capture_entry.py`
 - `dev/control_library/controls.py`
 - `dev/control_library/gallery.py`
@@ -485,6 +492,8 @@
 - `dev/control_library/lucide/volume-x.svg`
 - `dev/control_library/lucide/x.svg`
 - `dev/control_library/lucide_bar.py`
+- `dev/control_library/review.py`
+- `dev/control_library/review_menus.py`
 - `dev/control_library/surfaces.py`
 - `dev/control_library/text_buttons.py`
 - `dev/selfcheck_control_library.py`
@@ -569,6 +578,7 @@
 ### 开发指南
 
 - `docs/development/README.md`
+- `docs/development/plugin-api-acceptance.md`
 - `docs/development/testing.md`
 - `docs/development/douyu-diagnostics.md`
 - `docs/development/responsiveness-capture.md`
@@ -675,6 +685,7 @@
 - `docs/releases/RELEASE-v1.1.4.md`
 - `docs/releases/RELEASE-v1.1.5.md`
 - `docs/releases/RELEASE-v1.1.6.md`
+- `docs/releases/RELEASE-v1.1.7.md`
 - `docs/releases/next-notes.md`
 - `docs/releases/next-review.md`
 

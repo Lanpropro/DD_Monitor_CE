@@ -11,6 +11,7 @@ from typing import ClassVar
 
 import PySide6
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QThreadPool, QTimer, Signal
+from shiboken6 import isValid
 
 from . import startup_timing
 from .audio_output import audio_filters, linear_volume
@@ -113,6 +114,8 @@ class TilePlayer(QObject):
         self._replay_muted = False
         self._replay_capture = False
         self.volume = 0 if self.silent else DEFAULT_VOLUME
+        self._switch_gain = 1.0
+        self._switch_fade = self._switch_peer = None
         self.audio_channel = 0
         self.volume_normalization = False
         self.normalization_curve = normalize_curve()
@@ -396,6 +399,8 @@ class TilePlayer(QObject):
             self._replay_capture = bool(destination)
 
     def _stop_media(self, next_url=None):
+        self._cancel_switch_fade()
+        self._switch_gain = 1.0
         self.set_replay_capture('')
         lease, self.caption_playback = self.caption_playback, None
         if lease is not None:
@@ -457,7 +462,9 @@ class TilePlayer(QObject):
             try:
                 core.terminate()
             finally:
-                signals.finished.emit()
+                # An immediate tray exit can destroy the signal source during termination.
+                if isValid(signals):
+                    signals.finished.emit()
 
         QThreadPool.globalInstance().start(retire)
         return signals
@@ -473,6 +480,8 @@ class TilePlayer(QObject):
     def set_muted(self, muted: bool) -> None:
         self.muted = bool(muted) or self.silent
         self._set("mute", self.muted or self._replay_muted)
+        if self._switch_peer is not None:
+            self._switch_peer.set_muted(self.muted or self._replay_muted)
 
     def set_replay_muted(self, muted: bool) -> None:
         self._replay_muted = bool(muted)
@@ -480,7 +489,55 @@ class TilePlayer(QObject):
 
     def set_volume(self, volume: int) -> None:
         self.volume = max(0, min(100, int(volume)))
-        self._set("volume", linear_volume(self.volume))
+        self._set("volume", linear_volume(self.volume) * self._switch_gain)
+
+    def _cancel_switch_fade(self):
+        self._switch_peer = None
+        timer, self._switch_fade = self._switch_fade, None
+        if timer is not None:
+            timer.stop()
+            timer.deleteLater()
+
+    def set_switch_gain(self, gain):
+        self._cancel_switch_fade()
+        self._switch_gain = gain
+        self._set("volume", linear_volume(self.volume) * gain)
+
+    def fade_switch_audio(self, target, finished=None, *, incoming=None):
+        # Keep the user's volume independent of the short transition envelope.
+        self._cancel_switch_fade()
+        start = self._switch_gain
+        if incoming is not None:
+            self._switch_peer = incoming
+            incoming.set_switch_gain(0.)
+            incoming.set_volume(self.volume)
+            incoming.set_muted(self.muted or self._replay_muted)
+        timer = self._switch_fade = QTimer(self)
+        timer.setTimerType(Qt.PreciseTimer)
+        step = 0
+
+        def tick():
+            nonlocal step
+            if timer is not self._switch_fade:
+                return
+            step += 1
+            fraction = step / 8
+            if incoming is None:
+                self._switch_gain = start + (target - start) * fraction
+            else:
+                # mpv cubes volume. Use complementary amplitudes on a single clock.
+                self._switch_gain = start * (1 - fraction) ** (1 / 3)
+                if incoming.volume != self.volume:
+                    incoming.set_volume(self.volume)
+                incoming.set_switch_gain(fraction ** (1 / 3))
+            self._set("volume", linear_volume(self.volume) * self._switch_gain)
+            if step == 8:
+                self._cancel_switch_fade()
+                if finished is not None:
+                    finished()
+
+        timer.timeout.connect(tick)
+        timer.start(6)  # Eight short steps, approximately 48 ms total.
 
     def set_audio_channel(self, channel: int) -> None:
         self.audio_channel = int(channel)
@@ -509,7 +566,8 @@ class TilePlayer(QObject):
     def sync_audio(self, volume: int, muted: bool, channel: int) -> None:
         if self._released or self.silent:
             return
-        if self.volume != volume or abs(self._prop("volume", linear_volume(volume)) - linear_volume(volume)) > 0.1:
+        expected = linear_volume(volume) * self._switch_gain
+        if self.volume != volume or abs(self._prop("volume", expected) - expected) > 0.1:
             self.set_volume(volume)
         output_muted = muted or self._replay_muted
         if self.muted != muted or self._prop("mute", output_muted) != output_muted:

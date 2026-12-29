@@ -23,6 +23,7 @@ class Verification:
 
 class RequestPaused(requests.RequestException):
     def __init__(self, reason: str, remaining: float = 0, *, verification: Verification | None = None):
+        self.reason = reason
         self.remaining = max(0.0, remaining)
         self.verification = verification
         if verification:

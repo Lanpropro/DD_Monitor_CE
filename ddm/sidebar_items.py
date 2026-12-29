@@ -232,6 +232,7 @@ class SidebarItems:
         if host.isVisible() and motion.enabled():
             host._entering_room_ids.update(str(room["room_id"]) for room in added)
             host._card_entry_timer.start(0)
+        host.membershipChanged.emit()
         return added
 
     def reveal_added_rooms(self) -> None:
@@ -275,6 +276,7 @@ class SidebarItems:
                                 host.compact_threshold)
         host.refresh_filter()
         host._refresh_wall_marks()
+        host.membershipChanged.emit()
 
     def rooms(self) -> list[dict]:
         host = self.host

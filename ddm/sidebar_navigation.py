@@ -5,7 +5,7 @@ from PySide6.QtCore import (QAbstractAnimation, QByteArray, QEvent, QObject, QPo
                            Signal, QVariantAnimation)
 from PySide6.QtGui import QCursor, QPainter
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                               QSizePolicy, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
@@ -33,6 +33,7 @@ PATHS = {
     'plus': '<path d="M12 5v14M5 12h14"/>',
     'danmaku': '<path d="M4 4h16v14h-8l-5 3v-3H4ZM8 9h8M8 13h5"/>',
     'replace': '<path d="M4 8h16m-4-4 4 4-4 4m4 4H4m4-4-4 4 4 4"/>',
+    'edit': '<path d="M12 5H4v15h15v-8M10 14l2.5-.5L21 5l-2-2-8.5 8.5Z"/>',
     'reset': '<path d="M4 5v5h5M4 10a8 8 0 1 1 1.5 7"/>',
     'more': '<circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/>',
     'collapse': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18m7-12-3 3 3 3"/>',
@@ -164,7 +165,8 @@ class CollapsedSearch(QFrame):
         box = QHBoxLayout(self)
         box.setContentsMargins(6, 6, 6, 6)
         box.setSpacing(4)
-        self.input = QLineEdit(self)
+        from .sidebar_search import SearchField
+        self.input = SearchField(self)
         self.input.setObjectName('Search')
         self.input.setPlaceholderText(sidebar.search.placeholderText())
         self.input.setToolTip(sidebar.search.toolTip())

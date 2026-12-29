@@ -11,7 +11,7 @@ from .pip_arrangements import PipArrangements
 from .pip_composition import DANMAKU_ASPECT, FOCUS_LAYOUT, FREE_LAYOUT, MAIN_LAYOUT, PipChat, insert_chat_slots
 from .pip_placement import initial_placement, placement_bounds
 from .pip_preview import CompositionPreview
-from .panel_resize import resize_edges
+from .panel_resize import WindowResize
 from .toolbar_panel import ToolbarPanel, place_near
 from .room_choice import RoomChoice
 
@@ -41,6 +41,7 @@ class PictureInPictureDialog(QDialog):
         if compact:
             self.resize(self.COMPACT_SIZE)
         else:
+            WindowResize(self)
             self.resize(min(560, available.width() - 48), min(740, available.height() - 80))
         outer = QVBoxLayout(self)
         margin = 12 if compact else 20
@@ -201,14 +202,6 @@ class PictureInPictureDialog(QDialog):
                                           preferred_size=QSize(*saved) if saved else self.COMPACT_SIZE,
                                           remember_size=controller.remember_picker_size)
         return self.toolbar_panel.attach()
-
-    def mousePressEvent(self, event):
-        if not self._compact and event.button() == Qt.LeftButton and self.windowHandle() is not None:
-            edges = resize_edges(self, event.position().toPoint())
-            if edges and self.windowHandle().startSystemResize(edges):
-                event.accept()
-                return
-        super().mousePressEvent(event)
 
     def _selected(self):
         return [key for key in self._pane_selection() if not isinstance(key, PipChat)]

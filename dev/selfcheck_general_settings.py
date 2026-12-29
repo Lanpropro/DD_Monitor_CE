@@ -311,6 +311,8 @@ def check_wall_toggle(key, section_key, *, default=True):
 
 
 def check_entry_quality(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
     from ddm.settings_autosave_apply import apply_changes
 
     defaults = {'entry_quality': 'platform', 'main_entry_quality': 0, 'secondary_entry_quality': 720}
@@ -326,6 +328,7 @@ def check_entry_quality(app):
         dialog.nav.setCurrentRow(dialog.PAGE_INDEX['playback'])
         card = page.playback.sections.section('entry_quality')
         hint = next(label for label in card.findChildren(QLabel) if label.objectName() == 'SettingsHint')
+        assert '双击加入' in hint.text()
         assert '支持自动画质的平台会按网络情况调档' in hint.text()
         assert {key: combo.currentData() for key, combo in combos.items()} == defaults
         assert combos['entry_quality'].currentText() == '使用平台默认画质'
@@ -371,6 +374,18 @@ def check_entry_quality(app):
         target = next(tile for tile in window.wall.tiles if not tile.room.get('room_id'))
         window.wall.roomDropped.emit(target, '1003')
         assert target.room['_entry_pending_height'] == 1080
+        item = next(item for item in window.sidebar.items() if item.room['room_id'] == '1003')
+        window._clear_tile_room(target)
+        QTest.mouseDClick(item, Qt.LeftButton)
+        assert window._tile_of('1003') is target
+        assert target.room.get('_entry_pending_height') == 1080
+        window._clear_tile_room(target)
+        window._on_layout_changed('main3')
+        apply_changes(window, {'settings': dict(changed, entry_quality=0, main_entry_quality=0,
+                                                secondary_entry_quality=0)})
+        QTest.mouseDClick(item, Qt.LeftButton)
+        assert window._tile_of('1003').room.get('_entry_pending_height') == 0
+        assert '_entry_pending_height' not in item.room
     finally:
         close_window(window)
     print('PASS: entry quality defaults, role toggle, settings autosave, sizing, new drop and layout preservation')

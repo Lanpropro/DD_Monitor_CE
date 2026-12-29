@@ -1,7 +1,6 @@
 """Translate FFmpeg segment times into independent replay and danmaku positions."""
 from bisect import bisect_right
 from dataclasses import dataclass
-import csv
 import math
 from pathlib import Path
 
@@ -19,24 +18,24 @@ class ReplayClip:
 
 
 def replay_index_path(part):
-    return part.with_name(part.stem.rsplit('_', 1)[0] + '.csv')
+    return part.with_name(part.stem.rsplit('_', 1)[0] + '.m3u8')
 
 
 def completed_clips(parts):
     durations = {}
     for index in dict.fromkeys(map(replay_index_path, parts)):
         try:
-            with index.open(encoding='utf-8', newline='') as handle:
-                for row in csv.reader(handle):
-                    if len(row) != 3:
-                        continue
-                    path, start, end = row
+            duration = None
+            for line in index.read_text(encoding='utf-8').splitlines():
+                if line.startswith('#EXTINF:'):
                     try:
-                        duration = float(end) - float(start)
+                        duration = float(line.partition(':')[2].partition(',')[0])
                     except ValueError:
-                        continue  # A concurrent write can leave one incomplete line.
+                        duration = None
+                elif duration and not line.startswith('#'):
                     if math.isfinite(duration) and duration > 0:
-                        durations[Path(path).name] = duration
+                        durations[Path(line).name] = duration
+                    duration = None
         except FileNotFoundError:
             continue
     return tuple(ReplayClip(part, durations[part.name], part.stat().st_mtime)
@@ -102,7 +101,10 @@ class ReplayTimeline:
             return None
         index = max(0, bisect_right(self.offsets, position) - 1)
         clip = self.clips[index]
-        return clip.path, min(max(0, position - self.offsets[index]), max(0, clip.duration - .15))
+        path = clip.path
+        if isinstance(path, Path) and path.suffix == '.mp4':
+            path = f"concat:{replay_index_path(path).with_suffix('.init.mp4')}|{path}"
+        return path, min(max(0, position - self.offsets[index]), max(0, clip.duration - .15))
 
     def comments(self, events):
         # Match each event to the wall-clock interval of its captured segment. The

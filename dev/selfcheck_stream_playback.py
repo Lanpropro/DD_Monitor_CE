@@ -55,6 +55,14 @@ class Player(QObject):
     def __init__(self, video, parent):
         super().__init__(parent)
         self.video, self.stream_codec = video, ''
+        self.state, self._bound_hwnd = 'connecting', 0
+        self.audio_channel, self.volume_normalization, self.volume = 0, False, 0
+        self.muted, self._released, self._replay_muted = False, False, False
+        self.reapply_audio_channel = Mock()
+        self.set_switch_gain = Mock()
+        self.fade_switch_audio = Mock(side_effect=lambda value, done=None, **kw: done() if done else None)
+        self._prop = lambda name, default=None: default
+        self.release_for_replacement = Mock(return_value=None)
         self.auto_quality, self._decode_key = None, None
         self.paused = False
         for name in ('set_volume_normalization', 'set_volume', 'set_audio_channel', 'set_muted',
@@ -285,6 +293,403 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.stack.close()
+
+    def live_bili_tile(self):
+        from ddm.tile_widgets import Tile as LiveTile
+        host = self.host
+        tile = self.tile = LiveTile(dict(room_id='1001', live=True, quality=250, uname='Fixture'))
+        self.addCleanup(lambda: isValid(tile) and tile.close())
+        host.wall.tiles = [tile]
+        host._sender_tile = lambda: tile
+        host._clear_freeze_recovery = Mock()
+        host._audio_devices = []
+        host._replay_suppressed = {}
+        host.recorder.sessions = {}
+        host.plugins.platforms = {}
+        tile.resize(480, 270)
+        tile.show()
+        tile.set_video_active(True)
+        tile.set_actual_quality(250)
+        player = host.players[tile] = Player(tile.video, host)
+        player.state, player.stream_codec = 'playing', 'avc'
+        player.stream_url = tile.stream_url = 'https://old.invalid/'
+        player.actual_quality, player.diagnostic_room, player.stream_profile = 250, '1001', 'web'
+        player.release_for_replacement = Mock(return_value=None)
+        tile.qualityChanged.connect(host.stream_playback.on_quality_changed)
+        return player
+
+    def test_smooth_switch_keeps_live_until_video_advances_and_publishes_once(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        host.settings['bili_live_catchup'] = True
+        tile.state_control.live_catchup_override = False
+        label = tile.quality_button.text()
+        tile.set_quality(400)
+        self.assertEqual(tile.quality_button.text(), label)
+        self.assertEqual(tile.actual_quality, 250)
+        self.assertFalse(tile._connecting)
+        host._resolvers[tile].resolved.emit('1001', 'https://new.invalid/', 400, 'web', [])
+        switch = host.stream_playback.switches[tile]
+        candidate = switch.player
+        candidate.set_muted.assert_called_with(True)
+        candidate.set_live_catchup_enabled.assert_called_once_with(False)
+        candidate.play.assert_called_once()
+        self.assertIs(host.players[tile], old)
+        self.assertEqual(tile.stream_url, 'https://old.invalid/')
+        host.recorder.on_resolved.assert_not_called()
+        host.plugins.emit.assert_not_called()
+        props = {'time-pos': 1., 'vo-configured': True, 'video-out-params': {'w': 1280, 'h': 720}}
+        candidate._prop = props.get
+        candidate.state = 'playing'
+        switch.poll()
+        switch.poll()
+        self.assertIs(host.players[tile], old)
+        props['time-pos'] = 1.1
+        props['paused-for-cache'] = True
+        switch.poll()
+        self.assertIs(host.players[tile], old)
+        tile.volume, tile.muted = 54, False
+        props['paused-for-cache'] = False
+        props['demuxer-cache-duration'] = 1.2
+        for i in range(24):
+            props['time-pos'] += .1
+            switch.poll()
+        self.assertIs(host.players[tile], candidate)
+        self.assertIs(tile.video, candidate.video)
+        for child in (tile.cover, tile.add_room_button, tile.offline_room_actions):
+            self.assertIs(child.parentWidget(), tile.video)
+        self.assertEqual((tile.actual_quality, tile.stream_url), (400, 'https://new.invalid/'))
+        candidate.play.assert_called_once()
+        candidate.set_muted.assert_called_with(False)
+        candidate.set_volume.assert_called_with(54)
+        old.set_muted.assert_called_with(True)
+        old.release_for_replacement.assert_called_once()
+        host.recorder.on_resolved.assert_called_once_with(tile)
+        self.assertEqual([call.args[0] for call in host.plugins.emit.call_args_list],
+                         [app_module.plugin_api.EVENT_STREAM_RESOLVED, app_module.plugin_api.EVENT_TILE_PLAYING])
+        candidate.set_audio_channel.assert_called_once()
+        candidate.reapply_audio_channel.assert_not_called()
+        self.assertNotIn(tile, host.stream_playback.switches)
+        self.assertTrue(tile.reload_button.isEnabled())
+
+    def test_manual_quality_rejected_by_platform_keeps_live_stream_and_audio(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        tile.set_quality(400)
+        resolver = host._resolvers[tile]
+        pending = host.stream_playback.switches[tile]
+        resolver.resolved.emit('1001', 'same-tier', 250, 'app', [])
+        self.assertIsNone(pending.player)
+        self.assertNotIn(tile, host.stream_playback.switches)
+        self.assertIs(host.players[tile], old)
+        self.assertEqual((tile.quality, tile.actual_quality, tile.room['quality']), (250, 250, 250))
+        old.fade_switch_audio.assert_not_called()
+        old.release_for_replacement.assert_not_called()
+        host._show_notice.assert_called_once()
+        self.assertTrue(resolver.prefer_requested_quality)
+        host.stream_playback.on_reload(tile.room)
+        refresh = host._resolvers[tile]
+        refresh.resolved.emit('1001', 'refreshed', 250, 'app', [])
+        self.assertIsNotNone(host.stream_playback.switches[tile].player)
+        host.stream_playback.cancel_switches()
+
+    def test_selecting_active_quality_cancels_other_request_without_restarting(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        tile.set_quality(400)
+        stale = host._resolvers[tile]
+        tile.set_quality(250)
+        self.assertNotIn(tile, host._resolvers)
+        stale.resolved.emit('1001', 'stale', 400, 'web', [])
+        self.assertNotIn(tile, host.stream_playback.switches)
+        self.assertIs(host.players[tile], old)
+        self.assertEqual((tile.actual_quality, tile.room['quality']), (250, 250))
+        old.release_for_replacement.assert_not_called()
+
+    def test_smooth_switch_failure_supersession_and_recording_keep_source(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        tile.set_quality(400)
+        host._resolvers[tile].failed.emit('1001', 'failed')
+        self.assertEqual((tile.quality, tile.room['quality'], tile.actual_quality), (250, 250, 250))
+        host._schedule_retry.assert_not_called()
+        tile.set_quality(400)
+        first = host._resolvers[tile]
+        tile.set_quality(10000)
+        self.assertTrue(first.cancelled)
+        host.settings['bili_live_catchup'] = True
+        first.resolved.emit('1001', 'stale', 400, 'web', [])
+        host._resolvers[tile].resolved.emit('1001', 'new', 10000, 'web', [])
+        pending = host.stream_playback.switches[tile]
+        failed = pending.player
+        failed.set_live_catchup_enabled.assert_called_once_with(True)
+        failed.state = 'error'
+        pending.poll()
+        self.assertEqual(tile.quality, 250)
+        failed.release_for_replacement.assert_called_once()
+        host.stream_playback.on_reload(tile.room)
+        host._resolvers[tile].resolved.emit('1001', 'refresh', 250, 'web', [])
+        pending = host.stream_playback.switches[tile]
+        host.recorder.sessions[tile] = object()
+        pending.poll()
+        self.assertNotIn(tile, host.stream_playback.switches)
+        self.assertIs(host.players[tile], old)
+        self.assertEqual(tile.stream_url, 'https://old.invalid/')
+        old.play.assert_not_called()
+        old.release_for_replacement.assert_not_called()
+        host.plugins.emit.assert_not_called()
+
+    def test_fullscreen_switch_waits_for_visible_resized_output(self):
+        from ddm.fullscreen_control import FullscreenControl
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        tile.quality_options = [{'qn': 400, 'desc': '高清'}, {'qn': 250, 'desc': '流畅'}]
+        self.assertTrue(FullscreenControl(host).upgrade_fullscreen_quality(tile))
+        host._resolvers[tile].resolved.emit('1001', 'upgraded', 400, 'web', [])
+        switch = host.stream_playback.switches[tile]
+        player = switch.player
+        player.state = 'playing'
+        props = {'time-pos': 1., 'vo-configured': True, 'video-out-params': {'w': 960}}
+        player._prop = props.get
+        old._prop = {'audio-pts': 1.}.get
+        tile.muted = False
+
+        def advance():
+            props['time-pos'] += .1
+            if 'audio-pts' in props:
+                props['audio-pts'] += .1
+            switch.poll()
+
+        advance()
+        advance()
+        self.assertTrue(switch.surface.isHidden())
+        props['audio-pts'] = 1.
+        advance()
+        advance()
+        self.assertFalse(switch.surface.isHidden())
+        tile._interactive_resize = True
+        tile.resize(640, 400)
+        advance()
+        tile._interactive_resize = False
+        advance()
+        self.assertEqual(switch.surface.geometry(), tile.video.geometry())
+        props['demuxer-cache-duration'] = 2.
+        with patch('ddm.smooth_switch.QGuiApplication') as gui:
+            gui.platformName.return_value = 'windows'
+            rect = switch.surface.rect()
+            switch.surface.exposed_player_rect = Mock(return_value=rect.adjusted(0, 0, -50, 0))
+            for _ in range(24):
+                advance()
+            switch.surface.exposed_player_rect.return_value = rect
+            self.assertIs(host.players[tile], old)
+            advance()
+        self.assertIs(host.players[tile], player)
+        old.fade_switch_audio.assert_called_once()
+        self.assertIs(old.fade_switch_audio.call_args.kwargs['incoming'], player)
+        player.fade_switch_audio.assert_not_called()
+
+    def test_switch_cancel_during_fade_restores_current_stream(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        old._prop = {'audio-pts': 2.}.get
+        old.fade_switch_audio.side_effect = None
+        tile.muted, tile.volume = False, 46
+        previous = tile.quality_button.text()
+        host.stream_playback.on_reload(tile.room)
+        self.assertEqual(tile.quality_button.text(), previous)
+        host._resolvers[tile].resolved.emit('1001', 'refresh', 250, 'web', [])
+        switch = host.stream_playback.switches[tile]
+        stream = switch.player
+        stream.audio_channel = 2
+        props = {'vo-configured': True, 'video-out-params': {'w': 1280}, 'audio-pts': 1.}
+        stream._prop = props.get
+        for pos in (1., 1.1, 1.2):
+            props['time-pos'] = pos
+            switch.poll()
+        old.fade_switch_audio.assert_not_called()
+        props['demuxer-cache-duration'] = 1.5
+        for pos in (i / 10 for i in range(13, 38)):
+            props['audio-pts'] = props['time-pos'] = pos
+            switch.poll()
+        stream.reapply_audio_channel.assert_called_once()
+        old.fade_switch_audio.assert_called_once()
+        finish = old.fade_switch_audio.call_args.args[1]
+        switch.cancel()
+        old.fade_switch_audio.assert_called_with(1.)
+        finish()
+        self.assertIs(host.players[tile], old)
+        stream.set_muted.assert_called_with(True)
+        old.release_for_replacement.assert_not_called()
+
+    def test_slow_resolver_leaves_time_for_preloading_but_each_phase_can_expire(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        tile.set_quality(400)
+        switch = host.stream_playback.switches[tile]
+        switch.started -= 16
+        switch.poll()
+        self.assertNotIn(tile, host._resolvers)
+        self.assertNotIn(tile, host.stream_playback.switches)
+        tile.set_quality(400)
+        switch = host.stream_playback.switches[tile]
+        switch.started -= 11
+        host._resolvers[tile].resolved.emit('1001', 'new', 400, 'web', [])
+        switch.started -= 5
+        switch.poll()
+        self.assertIs(host.stream_playback.switches.get(tile), switch)
+        self.assertIs(host.players[tile], old)
+        switch.started -= 11
+        switch.poll()
+        self.assertNotIn(tile, host.stream_playback.switches)
+        self.assertIs(host.players[tile], old)
+
+    def test_switch_cancellation_stops_only_candidate(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        for action in ('timeout', 'pause', 'room', 'close'):
+            with self.subTest(action=action):
+                tile.set_quality(400)
+                host._resolvers[tile].resolved.emit('1001', 'new', 400, 'web', [])
+                switch = host.stream_playback.switches[tile]
+                if action == 'pause':
+                    host.stream_playback.on_pause_toggled(tile.room)
+                    old.set_paused.assert_called_with(True)
+                    tile.set_paused(False)
+                elif action == 'close':
+                    host._closing = True
+                    host.stream_playback.cancel_switches()
+                else:
+                    if action == 'room':
+                        tile.room['room_id'] = '1002'
+                    else:
+                        switch.started -= 16
+                    switch.poll()
+                self.assertNotIn(tile, host.stream_playback.switches)
+                self.assertFalse(switch.timer.isActive())
+                switch.player.release_for_replacement.assert_called_once()
+                self.assertIs(host.players[tile], old)
+                old.release_for_replacement.assert_not_called()
+                if action == 'room':
+                    self.assertEqual(tile.quality, 400)
+                    tile.room['room_id'] = '1001'
+                    tile.quality = tile.room['quality'] = 250
+                elif action != 'close':
+                    self.assertEqual(tile.quality, 250)
+
+    def test_drop_waits_for_switch_outputs_to_retire(self):
+        from ddm.wall_widgets import WallGrid
+        self.live_bili_tile()
+        host, tile = self.host, self.tile
+        callbacks = []
+        for _ in range(2):
+            host.stream_playback.on_reload(tile.room)
+            host._resolvers[tile].resolved.emit('1001', 'refresh', 250, 'web', [])
+            switch = host.stream_playback.switches[tile]
+            switch.player.release_for_replacement.side_effect = lambda cb: callbacks.append(cb) or object()
+            switch.cancel()
+        host.wall.grid = Mock()
+        host.wall._pane_borders = {}
+        host.wall._quick_danmaku_layer = None
+        WallGrid._drop_tile(host.wall, tile)
+        callbacks[0]()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertTrue(isValid(tile))
+        callbacks[1]()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertFalse(isValid(tile))
+
+    def test_switch_rejects_a_draining_head_start_then_accepts_refill(self):
+        old = self.live_bili_tile()
+        host, tile = self.host, self.tile
+        tile.set_quality(400)
+        host._resolvers[tile].resolved.emit('1001', 'https://new.invalid/', 400, 'web', [])
+        switch = host.stream_playback.switches[tile]
+        switch.player.state = 'playing'
+        props = {'vo-configured': True, 'video-out-params': {'w': 960}}
+        switch.player._prop = props.get
+        for i in range(40):
+            props['time-pos'] = i / 10
+            props['demuxer-cache-duration'] = 8.6 - max(0, i - 12) / 10
+            switch.poll()
+            self.assertIs(host.players[tile], old)
+        props['paused-for-cache'] = True
+        switch.poll()
+        props['paused-for-cache'] = False
+        for i in range(35):
+            props['time-pos'] += .1
+            props['demuxer-cache-duration'] = 1.5
+            switch.poll()
+        self.assertIs(host.players[tile], switch.player)
+        old.release_for_replacement.assert_called_once()
+
+    def test_switch_audio_has_no_shared_silence_and_obeys_mute(self):
+        from ddm.player import TilePlayer
+        from ddm.audio_output import linear_volume
+        old, new = (TilePlayer(self.tile.video, self.host) for _ in range(2))
+        for player in (old, new):
+            player.player = Mock(mute=False)
+            player.set_volume(60)
+        new.set_muted(True)
+        done = Mock()
+        old.fade_switch_audio(0., done, incoming=new)
+        self.assertEqual(new.player.volume, 0)
+        self.assertFalse(new.player.mute)
+        for i in range(8):
+            if i == 2:
+                old.set_muted(True)
+                self.assertTrue(new.player.mute)
+                old.set_volume(25)
+            if i == 4:
+                old.set_muted(False)
+            old._switch_fade.timeout.emit()
+            self.assertEqual(new.player.mute, old.player.mute)
+            self.assertEqual(new.volume, old.volume)
+            # mpv applies the cube of its volume control.
+            total = sum((p.player.volume / linear_volume(old.volume)) ** 3 for p in (old, new))
+            self.assertAlmostEqual(total, 1.)
+        done.assert_called_once()
+        self.assertEqual(old.player.volume, 0)
+        old.set_muted(True)
+        self.assertFalse(new.player.mute)
+
+    def test_switch_gain_respects_volume_audit_and_player_stop(self):
+        from ddm.player import TilePlayer
+        from ddm.audio_output import linear_volume
+        player = TilePlayer(self.tile.video, self.host)
+        core = player.player = Mock(mute=False)
+        player.set_volume(80)
+        player.set_switch_gain(.5)
+        self.assertAlmostEqual(core.volume, linear_volume(80) * .5)
+        player.sync_audio(60, False, 0)
+        self.assertAlmostEqual(core.volume, linear_volume(60) * .5)
+        self.assertEqual(player.volume, 60)
+        complete = Mock()
+        player.fade_switch_audio(0., complete)
+        for _ in range(4):
+            player._switch_fade.timeout.emit()
+        player.set_muted(True)
+        player.sync_audio(40, True, 0)
+        self.assertAlmostEqual(core.volume, linear_volume(40) * .25)
+        for _ in range(4):
+            player._switch_fade.timeout.emit()
+        complete.assert_called_once()
+        self.assertEqual(core.volume, 0.)
+        self.assertTrue(core.mute)
+        complete.reset_mock()
+        player.fade_switch_audio(1., complete)
+        player.stop()
+        self.assertIsNone(player._switch_fade)
+        self.assertEqual(player._switch_gain, 1.)
+        complete.assert_not_called()
+
+    def test_disabled_smooth_switch_uses_regular_player(self):
+        old = self.live_bili_tile()
+        self.host.settings['bili_smooth_switch'] = False
+        self.tile.set_quality(400)
+        self.assertEqual(self.tile.quality_button.text(), '获取画质…')
+        self.host._resolvers[self.tile].resolved.emit('1001', 'direct', 400, 'web', [])
+        old.play.assert_called_once()
+        self.assertIs(self.host.players[self.tile], old)
 
     def test_replacement_waits_for_old_output_without_blocking_or_restarting_stale_rooms(self):
         from ddm.player import TilePlayer

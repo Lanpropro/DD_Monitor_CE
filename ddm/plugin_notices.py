@@ -21,6 +21,9 @@ class PluginNotices(QObject):
                 and shiboken6.isValid(self) and window is not None
                 and shiboken6.isValid(window) and not getattr(window, '_closing', False))
 
+    def post(self, context, callback):
+        return self._queue(context, 'callback', callback, {})
+
     def notify(self, context, message, *, rooms=(), kind='info', on_click=None):
         if kind not in ('info', 'warning', 'live'):
             raise ValueError('notice kind must be info, warning or live')
@@ -43,14 +46,14 @@ class PluginNotices(QObject):
         return self._queue(context, 'card', str(message), {
             'rooms': deepcopy(tuple(rooms)), 'kind': kind, 'card': card})
 
-    def dismiss(self, context, key, *, history):
+    def dismiss(self, context, key, *, history, group):
         from .notice_card import checked_key
         if not self.available(context) or not callable(
                 getattr(getattr(self._window(), 'notice_control', None), 'dismiss_cards', None)):
             return False
         if type(history) is not bool:
             raise ValueError('notice history must be a bool')
-        return self._queue(context, 'dismiss', checked_key(key), {'history': history})
+        return self._queue(context, 'dismiss', checked_key(key), {'history': history, 'group': checked_key(group)})
 
     def discard(self, context):
         window = self._window()
@@ -75,11 +78,11 @@ class PluginNotices(QObject):
         return True
 
     def _guard_action(self, context_ref, callback):
-        def guarded():
+        def guarded(*args):
             context = context_ref()
             if context is not None and self.available(context):
                 try:
-                    callback()
+                    callback(*args)
                 except Exception:
                     traceback.print_exc()
         return guarded
@@ -91,7 +94,9 @@ class PluginNotices(QObject):
         if context is None or not self.available(context):
             return
         try:
-            if operation == 'card':
+            if operation == 'callback':
+                value()
+            elif operation == 'card':
                 self._window().notice_control.show_notice(value, auto_room_link=False, **options)
             elif operation == 'dismiss':
                 self._window().notice_control.dismiss_cards(context._notice_owner, value, **options)

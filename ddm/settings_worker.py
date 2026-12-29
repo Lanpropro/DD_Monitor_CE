@@ -81,6 +81,7 @@ def run_worker():
             self.set_material(settings)
 
         def bind_request(self, snapshot):
+            self._tile_menu_plugins = snapshot.get('tile_menu_plugins', {})
             self.guide_progress = snapshot.get('guide_progress', {})
             self.set_host_layout(bool(snapshot.get('portrait', False)), snapshot.get('work_area'))
             self._auto_save_enabled = True

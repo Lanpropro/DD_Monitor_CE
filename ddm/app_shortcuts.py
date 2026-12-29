@@ -67,6 +67,9 @@ class AppShortcuts(QObject):
         presets = getattr(host, 'layout_presets', None)
         layout_sequences = presets.shortcuts() if presets is not None else {}
         sequences.extend(layout_sequences)
+        plugins = getattr(host, 'plugins', None)
+        plugin_keys = plugins.plugin_shortcuts() if hasattr(plugins, 'plugin_shortcuts') else {}
+        sequences.extend(plugin_keys)
         tile = host._fullscreen_tile
         if tile is not self._shortcut_fullscreen_tile:
             self._shortcut_fullscreen_tile = tile
@@ -86,6 +89,7 @@ class AppShortcuts(QObject):
                 shortcut.setProperty('videoScreenshot', sequence == host.shortcuts.get('screenshot'))
                 shortcut.setProperty('fullscreenVolume', sequence in fullscreen_volume)
                 shortcut.setProperty('layoutPreset', sequence in layout_sequences)
+                shortcut.setProperty('pluginShortcut', sequence in plugin_keys)
                 shortcut.setProperty("danmakuInput", sequence in (
                     host.shortcuts.get("danmaku_input"),
                     "Enter" if host.shortcuts.get("danmaku_input") == "Return" else ""))
@@ -323,7 +327,7 @@ class AppShortcuts(QObject):
             sequence = shortcut.key().toString()
             if shortcut.property('layoutPreset'):
                 shortcut.setEnabled(not editing and host._fullscreen_tile is None)
-            elif (sequence in ("Up", "Down") or shortcut.property("fullscreenVolume")
+            elif (shortcut.property('pluginShortcut') or sequence in ("Up", "Down") or shortcut.property("fullscreenVolume")
                     or shortcut.property("danmakuInput") or shortcut.property('folderToggle')
                     or shortcut.property('videoScreenshot')):
                 shortcut.setEnabled(not editing)
@@ -429,6 +433,12 @@ class AppShortcuts(QObject):
                 if isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
                     return False
                 return presets.apply(key)
+            plugins = getattr(host, 'plugins', None)
+            if pressed and hasattr(plugins, 'plugin_shortcuts'):
+                callback = plugins.plugin_shortcuts().get(pressed)
+                if callback and not isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
+                    callback()
+                    return True
             return False
         return True
 

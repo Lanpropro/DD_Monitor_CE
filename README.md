@@ -12,6 +12,8 @@
 [![版本](https://img.shields.io/badge/版本-1.1.6-5cd6ff)](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)
 [![许可](https://img.shields.io/badge/License-LGPL--2.1-blue.svg)](LICENSE)
 
+本地候选版本 **1.1.7** 正在验收，详见[候选更新说明](docs/releases/RELEASE-v1.1.7.md)。
+
 **[下载安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.6/DDMonitorSetup.exe) · [下载便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.6/DDMonitorCE-v1.1.6-exe.zip) · [更新说明](docs/releases/RELEASE-v1.1.6.md)**
 
 [快速开始](#快速开始) · [功能特性](#功能特性) · [插件扩展](#插件扩展) · [移动端项目](https://github.com/Lanpropro/DD_Monitor_Mobile) · [文档](#文档) · [反馈问题](https://github.com/Lanpropro/DD_Monitor_CE/issues)

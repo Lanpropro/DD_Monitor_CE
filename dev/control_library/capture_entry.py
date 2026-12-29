@@ -147,8 +147,7 @@ class CaptureEntry(QWidget):
         self.menu = AnimatedMenu(self.tile)
         self.menu.setWindowFlags(self.menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.menu.setAttribute(Qt.WA_TranslucentBackground)
-        self.menu.setStyleSheet('QMenu { background: transparent; border: none; padding: 0; }'
-                               'QMenu::item:selected { background: transparent; }')
+        self.menu.setStyleSheet(RecordingButton.ACTIONS_STYLE)
         self.menu.hovered.connect(self.highlight_action)
         self.opacity.valueChanged.connect(self.sync_opacity)
         self.sync_opacity(self.opacity.value())

@@ -1,8 +1,8 @@
-"""Transient volume feedback composited over a tile's native video."""
+"""Transient volume and action feedback composited over a tile's native video."""
 from ctypes.wintypes import MSG
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 
 from . import theme
 from .badge_surface import BadgeSurface
@@ -21,6 +21,7 @@ class VolumeFeedback(BadgeSurface):
         self.setFocusPolicy(Qt.NoFocus)
         self._mask_path = QPainterPath()
         self.text = ''
+        self._message_width = 0
         self.silent = False
         self.level = 0
         self.over_video = False
@@ -35,22 +36,32 @@ class VolumeFeedback(BadgeSurface):
         return self._mask_path
 
     def center_in(self, area):
-        scale = min(1, area.width() / self.WIDTH, area.height() / self.HEIGHT)
-        width, height = max(1, int(self.WIDTH * scale)), max(1, int(self.HEIGHT * scale))
+        preferred = self._message_width or self.WIDTH
+        scale = min(1, area.width() / preferred, area.height() / self.HEIGHT)
+        width, height = max(1, int(preferred * scale)), max(1, int(self.HEIGHT * scale))
         geometry = QRect(area.x() + (area.width() - width) // 2,
                          area.y() + (area.height() - height) // 2, width, height)
         if geometry != self.geometry() or self._mask_path.isEmpty():
             self._mask_path = continuous_path(QRectF(.5, .5, width - 1, height - 1),
                                               theme.VIDEO_CONTROL_RADIUS * scale)
             self.setGeometry(geometry)
+            if self.isVisible():
+                self.visibilityChanged.emit()  # Refresh the hole in the Quick danmaku layer.
 
     def set_over_video(self, enabled):
         if enabled != self.over_video:
             self.over_video = enabled
             self.update()
 
+    def hide_volume(self):
+        if not self._message_width:
+            self.hide()
+
     def display(self, area, volume, muted):
-        if self.isHidden():
+        if self.isHidden() or self._message_width:
+            if self._message_width:
+                self.timer.setInterval(1200)
+                self._message_width = 0
             self.center_in(area)
         self.text = '静音' if muted and volume else f'{volume}%'
         self.silent = muted or not volume
@@ -58,6 +69,17 @@ class VolumeFeedback(BadgeSurface):
         self.setAccessibleName('音量 ' + self.text)
         self.show()
         self.timer.start()
+        self.update()
+
+    def display_message(self, area, text):
+        self.text = text
+        self._message_font = QFont(theme.FONT_DEFAULT)
+        self._message_font.setPixelSize(15)
+        self._message_width = QFontMetrics(self._message_font).horizontalAdvance(text) + 32
+        self.center_in(area)
+        self.setAccessibleName(text)
+        self.show()
+        self.timer.start(2400)
         self.update()
 
     def showEvent(self, event):
@@ -79,12 +101,12 @@ class VolumeFeedback(BadgeSurface):
         return super().nativeEvent(event_type, message)
 
     def _layered_render_key(self):
-        return self.text, self.level, self.silent, self.over_video, theme.is_light(), theme.ACCENT
+        return self.text, self._message_width, self.level, self.silent, self.over_video, theme.is_light(), theme.ACCENT
 
     def _render_badge(self, painter):
         painter.setRenderHint(QPainter.Antialiasing)
         if self.over_video:
-            background = QColor(*theme.VIDEO_CONTROL_BACKING)
+            background = QColor(*(theme.VIDEO_TITLE_BACKING if self._message_width else theme.VIDEO_CONTROL_BACKING))
             border = QColor(255, 255, 255, 52)
             ink = QColor(255, 255, 255)
         else:
@@ -96,6 +118,13 @@ class VolumeFeedback(BadgeSurface):
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(self.badge_path)
         painter.save()
+        if self._message_width:
+            painter.setFont(self._message_font)
+            painter.setPen(ink)
+            painter.scale(self.width() / self._message_width, self.height() / self.HEIGHT)
+            painter.drawText(QRect(0, 0, self._message_width, self.HEIGHT), Qt.AlignCenter, self.text)
+            painter.restore()
+            return
         painter.scale(self.width() / self.WIDTH, self.height() / self.HEIGHT)
         painter.setPen(QPen(ink, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         speaker = QPainterPath(QPointF(20, 17))

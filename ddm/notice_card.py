@@ -25,13 +25,28 @@ class NoticeCard:
     background_opacity: float
     icon: bytes
     actions: tuple
+    progress: int | None
+    group: str | None
+    merge: bool
+    on_close: object
+    count: int = 1
+
+    def closed(self, reason):
+        callback, self.on_close = self.on_close, None
+        if callback is not None:
+            callback(reason)
+
+    def matches(self, owner, key, group):
+        return (self.owner is owner and (key is None or self.key == key)
+                and (group is None or self.group == group))
 
     @property
     def notice_key(self):
         return (self.owner, self.key) if self.key is not None else None
 
-    def revoke(self):
+    def revoke(self, reason='replaced'):
         self.actions = ()
+        self.closed(reason)
 
     def primary(self):
         if self.actions:
@@ -66,7 +81,13 @@ class NoticeCard:
 
 
 def make_card(context, guard, *, title, subtitle, key, position, duration_ms, banner, history,
-              max_visible, background_opacity, icon, actions):
+              max_visible, background_opacity, icon, actions, progress, group, merge, on_close):
+    if progress is not None and (type(progress) is not int or not 0 <= progress <= 100):
+        raise ValueError('Expected progress in 0..100')
+    if type(merge) is not bool or (merge and key is None):
+        raise ValueError('Merging requires a notice key')
+    if on_close is not None and not callable(on_close):
+        raise TypeError('Expected a close callback')
     if position not in ('top_left', 'top_right', 'bottom_left', 'bottom_right'):
         raise ValueError('invalid notice position')
     if duration_ms is not None and (type(duration_ms) is not int or
@@ -90,4 +111,5 @@ def make_card(context, guard, *, title, subtitle, key, position, duration_ms, ba
     if icon:
         data = decode_catalog_icon(package_icon(Path(context._manager.plugins_dir) / context.name, icon))
     return NoticeCard(context._notice_owner, checked_key(key), str(title or context._notice_name), str(subtitle),
-                      position, duration_ms, banner, history, max_visible, background_opacity, data, tuple(buttons))
+                      position, duration_ms, banner, history, max_visible, background_opacity, data, tuple(buttons),
+                      progress, checked_key(group), merge, guard(on_close) if on_close else None)

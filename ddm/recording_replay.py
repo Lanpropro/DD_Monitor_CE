@@ -5,6 +5,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from .recording_output import clip_export_error
 from .recording_session import SaveTask, _Session
 
 
@@ -87,30 +88,34 @@ class RecordingReplay:
         session.replay_parts = session.replay_parts[-keep:]
         host._cleanup_parts()
 
-    def save_replay(self, tile) -> bool:
+    def save_replay(self, tile, *, feedback=None) -> bool:
         host = self.host
+
+        def reject(message, room=None):
+            if feedback is not None:
+                feedback(False, message)
+            else:
+                host._say(message, room)
+            return False
+
         if not host.supports_replay:
-            host._say("当前为切片素材模式；请在录像页选择时间范围生成切片")
-            return False
+            return reject("当前为切片素材模式；请在录像页选择时间范围生成切片")
         if not bool(host.settings.get("recording_replay_enabled", True)):
-            host._say("即时回放已在「设置 → 录制」里关闭")
-            return False
+            return reject("即时回放已在「设置 → 录制」里关闭")
         session = host.sessions.get(tile)
         if session is None:
-            host._say("请先开启录制或即时回放缓存")
-            return False
+            return reject("请先开启录制或即时回放缓存")
         if not session.supports_replay:
-            host._say("这路录制为切片素材；请在录像页生成切片", session.room)
-            return False
+            return reject("这路录制为切片素材；请在录像页生成切片", session.room)
         count = math.ceil(max(1, int(session.settings.get("recording_replay_minutes", 3)))
                           * 60 / session.segment_seconds)
         parts = (session.replay_parts + session.finished_parts())[-count:]
         if not parts:
-            host._say("缓存还没有完成一个分段，请稍后再保存")
-            return False
-        return host._export(session, parts, full=False)
+            return reject("缓存还没有完成一个分段，请稍后再保存")
+        return host._export(session, parts, full=False, feedback=feedback)
 
-    def export(self, session: _Session, parts: list[Path], *, full: bool, output_name, ffmpeg_binary, adopt_process, creation_flags) -> bool:
+    def export(self, session: _Session, parts: list[Path], *, full: bool, output_name, ffmpeg_binary,
+               adopt_process, creation_flags, feedback=None) -> bool:
         host = self.host
         output_path = output_name
         ffmpeg_path = ffmpeg_binary
@@ -138,7 +143,10 @@ class RecordingReplay:
             folder = primary if full else primary / "replays"
             folder.mkdir(parents=True, exist_ok=True)
             if shutil.disk_usage(folder).free < needed + reserve * 1024 * 1024:
-                host._say("导出空间不足；原始分段保留，清理磁盘后可手动恢复")
+                if feedback is not None:
+                    feedback(False, '录像目录可用空间不足')
+                else:
+                    host._say("导出空间不足；原始分段保留，清理磁盘后可手动恢复")
                 return False
             name = session.name
             if getattr(session, 'catalog_metadata', False):
@@ -161,14 +169,18 @@ class RecordingReplay:
             host.exports.append((process, result, parts, full))
             host._export_rooms[result] = dict(session.room)
             task = (session.save_task if host._exiting and full == session.recording
-                    else SaveTask(host._export_rooms[result], full))
+                    else SaveTask(host._export_rooms[result], full, feedback=feedback))
             task.start(result, needed)
             host.export_tasks[result] = task
             if getattr(session, 'catalog_metadata', False):
                 host._export_info[result] = {'room': dict(session.room), 'title': session.room.get('title') or session.name,
                     'created_at': session.created_at, 'kind': 'recording' if full else 'replay'}
-            host._say(f"正在导出{'录制' if full else '即时回放'}：{result}", session.room)
+            if feedback is None:
+                host._say(f"正在导出{'录制' if full else '即时回放'}：{result}", session.room)
             return True
         except OSError as error:
-            host._say(f"导出失败：{error}；原始分段保留", session.room)
+            if feedback is not None:
+                feedback(False, clip_export_error(error))
+            else:
+                host._say(f"导出失败：{error}；原始分段保留", session.room)
             return False

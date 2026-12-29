@@ -5,7 +5,7 @@ from math import cos, pi, sin
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PySide6.QtSvg import QSvgRenderer
 
 from ddm import theme
@@ -32,7 +32,22 @@ def draw_icon(painter, name, center, size, color):
     rect.moveCenter(center)
     painter.save()
     painter.setOpacity(painter.opacity()*ink.alphaF())
-    renderer(name, ink.name()).render(painter, rect)
+    svg = renderer(name, ink.name())
+    scale = painter.device().devicePixelRatioF()
+    collection, key = name.split(':')
+    if scale > 1 and 0 < painter.opacity() < 1 and symbols(collection)[key].startswith('<g'):
+        # Qt flattens translucent groups at logical resolution. Composite once at
+        # device resolution, retaining the fractional origin and overlapping strokes.
+        target = QTransform.fromScale(scale, scale).mapRect(rect)
+        bounds = target.toAlignedRect()
+        layer = QImage(bounds.size(), QImage.Format_ARGB32_Premultiplied)
+        layer.fill(Qt.transparent)
+        with QPainter(layer) as brush:
+            svg.render(brush, target.translated(-bounds.x(), -bounds.y()))
+        layer.setDevicePixelRatio(scale)
+        painter.drawImage(QPointF(bounds.topLeft())/scale, layer)
+    else:
+        svg.render(painter, rect)
     painter.restore()
 
 

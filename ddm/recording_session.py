@@ -4,6 +4,7 @@ import math
 import subprocess
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -21,6 +22,7 @@ class SaveTask:
     result: bool | None = None
     _written: int = 0
     _changed: float = 0
+    feedback: Callable[[bool, str], None] | None = None
 
     def start(self, path, size):
         self.path = path
@@ -86,6 +88,7 @@ class _Session:
         self.extension = api.segment_extension_for(settings, self.video_codec)
         self.parts: list[Path] = []
         self.replay_parts: list[Path] = []
+        self.replay_indexes: list[Path] = []
         self.process: subprocess.Popen | None = None
         self.active_pattern: Path | None = None
         self.url = ""

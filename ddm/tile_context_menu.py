@@ -75,6 +75,7 @@ class TileContextMenu:
             quality.setEnabled(False)
         elif host.room.get('room_id'):
             quality_menu = menu.addMenu("画质")
+            quality_menu.setStyleSheet('QMenu { min-width: 0; }')
             quality_menu.setToolTipsVisible(True)
             quality_menu.menuAction().setData('quality')
             for name, value in host._quality_choices():
@@ -126,10 +127,14 @@ class TileContextMenu:
         if not independent:
             menu.addAction("全屏查看", lambda: host.fullscreenRequested.emit(host)).setData('fullscreen')
         if host.plugin_actions:
-            # 插件加的一项占一行；组与组之间用分隔线断开，免得和本体的项混在一起
             menu.addSeparator()
-            for label, callback in host.plugin_actions:
-                menu.addAction(label, callback).setData('plugins')
+            for item in host.plugin_actions:
+                label, callback = item
+                action = menu.addAction(label, callback)
+                action.setData(getattr(item, 'key', 'plugins'))
+                if getattr(item, 'action_id', None):
+                    action.setProperty('pluginActionId', item.action_id)
+                    action.setProperty('defaultOff', getattr(item, 'default_off', False))
         if not independent:
             menu.addSeparator()
             if not (host.property("pictureInPicture") or host.property("fullscreen")):

@@ -407,6 +407,13 @@ class PluginSettingsPage(QWidget):
                     button.clicked.connect(lambda checked=False, ctx=context, k=kind:
                                            self.accountSettingsRequested.emit(lambda: ctx.open_platform_account(k)))
                     body.addWidget(button, 0, Qt.AlignRight)
+        for context, ui in getattr(self.manager, '_plugin_ui', {}).items():
+            if context.name == entry['id'] and not entry.get('pending_removal'):
+                for page_id, (title, _) in ui.pages.items():
+                    button = PluginActionButton(title)
+                    button.clicked.connect(lambda checked=False, owner=ui, key=page_id:
+                                           self.manager.run_action(lambda: owner.open_page(key, parent=self)))
+                    body.addWidget(button, 0, Qt.AlignRight)
         actions.addWidget(details)
         actions.addWidget(remove)
         body.addLayout(actions)

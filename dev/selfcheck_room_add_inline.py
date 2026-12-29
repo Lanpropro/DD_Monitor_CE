@@ -910,6 +910,26 @@ class InlineRoomAddTests(unittest.TestCase):
         self.host._save_timer.start.assert_called()
         self.assertIsNone(self.catalog._add_panel)
 
+    def test_link_drop_resolves_profile_after_release_in_the_selected_tile(self):
+        tile = self.link_wall().tiles[2]
+        profile = 'https://space.bilibili.com/12345/video?from=web'
+        self.send_link(tile, [profile], leave=True)
+        self.assertFalse(Resolver.created)
+        self.send_link(tile, [profile])
+        self.assertEqual(Resolver.created[0].room_id, profile)
+        Resolver.created[0].complete('6789')
+        self.assertIs(self.host._tile_of('6789'), tile)
+        self.assertIsNone(self.host._tile_of('12345'))
+
+        self.send_link(tile, 'space.bilibili.com/9876')
+        resolver = Resolver.created[1]
+        self.assertEqual(resolver.room_id, 'https://space.bilibili.com/9876')
+        resolver.error_message = '该主播尚未开通直播间'
+        resolver.complete(fail=True)
+        self.host._show_notice.assert_called_once_with(resolver.error_message)
+        self.assertIs(self.host._tile_of('6789'), tile)
+        self.host.start_tile.assert_called_once_with(tile)
+
     def test_occupied_tile_reads_external_link_only_on_enter(self):
         tile = self.link_wall().tiles[1]
         tile.set_room(dict(room_id='old', uname='原主播', live=True))
@@ -934,6 +954,8 @@ class InlineRoomAddTests(unittest.TestCase):
         tile = self.link_wall().tiles[1]
         url = 'https://live.bilibili.com/123'
         for data in (['file:///C:/123'], [url, url], '123', '直播间 123', url + ' ' + url,
+                     'https://space.bilibili.com/0', 'https://space.bilibili.com.evil.test/123',
+                     'https://user@space.bilibili.com/123', 'https://space.bilibili.com/abc',
                      'https://example.org/123', 'https://live.bilibili.com.evil.test/123', 'https://[bad'):
             with self.subTest(data=data):
                 self.send_link(tile, data, accept=False)

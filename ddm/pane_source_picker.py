@@ -410,6 +410,11 @@ class SourcePicker(QWidget):
     def set_expanded(self, expanded, *, animate=True):
         progress = self.progress
         self.animation.stop()
+        if not expanded and self.tray.isVisible():
+            # Hiding a focused avatar lets Qt tab into the newly bound composer.
+            focus = QApplication.focusWidget()
+            if focus is not None and self.tray.isAncestorOf(focus):
+                self.panel.body.setFocus(Qt.OtherFocusReason)
         self.expanded = expanded
         self.mix_button.setChecked(expanded and (self.mix_button.isChecked() or bool(self.mix.active)))
         if expanded:

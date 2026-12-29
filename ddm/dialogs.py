@@ -124,6 +124,8 @@ class SettingsDialog(SettingsWindow):
         # Keep the public page properties so callers and settings validation
         # still use the same controls and value normalization.
         from .data_settings import DataSettingsPage
+        from .tile_menu_sources import menu_plugins
+        self._tile_menu_plugins = None
         from .settings_diagnostics import DiagnosticsPage
         from .settings_streamer_defaults import StreamerDefaultsPage
         self.guide_progress = {}
@@ -140,7 +142,8 @@ class SettingsDialog(SettingsWindow):
             PAGE_INDEX['recording']: lambda: self._recording_settings_page(settings),
             PAGE_INDEX['notifications']: lambda: NotificationSettingsPage(settings),
             PAGE_INDEX['shortcuts']: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
-            PAGE_INDEX['tray']: lambda: TraySettingsPage(settings),
+            PAGE_INDEX['tray']: lambda: TraySettingsPage(settings, menu_plugins=(
+                self._tile_menu_plugins if self._tile_menu_plugins is not None else menu_plugins(plugin_manager))),
             PAGE_INDEX['plugins']: lambda: PluginSettingsPage(
                 plugin_manager, include_preview=bool(settings.get('plugin_preview_updates', False))),
             PAGE_INDEX['updates']: lambda: update_page_factory(settings) if update_page_factory else AppUpdatePage(settings),

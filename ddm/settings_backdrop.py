@@ -44,6 +44,28 @@ def apply_blur(widget, enabled):
     return bool(enabled)
 
 
+def handoff_glass(dialog, sheet):
+    """Swap the two glass HWNDs in one update before Qt delivers Hide."""
+    user = ctypes.windll.user32
+    user.BeginDeferWindowPos.argtypes = (ctypes.c_int,)
+    user.BeginDeferWindowPos.restype = wintypes.HDWP
+    user.DeferWindowPos.argtypes = (wintypes.HDWP, wintypes.HWND, wintypes.HWND,
+                                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
+    user.DeferWindowPos.restype = wintypes.HDWP
+    user.EndDeferWindowPos.argtypes = (wintypes.HDWP,)
+    user.EndDeferWindowPos.restype = wintypes.BOOL
+    batch = user.BeginDeferWindowPos(2)
+    # Preserve size, position, stacking and activation. If batching fails,
+    # the normal Qt hide/show sequence still completes the transition.
+    flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0200
+    for widget, visibility in ((sheet, 0x0040), (dialog, 0x0080)):  # SWP_SHOWWINDOW, SWP_HIDEWINDOW
+        if not batch:
+            return
+        batch = user.DeferWindowPos(batch, int(widget.winId()), None, 0, 0, 0, 0, flags | visibility)
+    if batch:
+        user.EndDeferWindowPos(batch)
+
+
 def set_window_corners(widget, enabled):
     """Have DWM round the whole surface, including any backdrop blur."""
     if (sys.platform != 'win32' or QApplication.platformName() != 'windows'

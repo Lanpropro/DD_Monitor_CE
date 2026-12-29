@@ -71,6 +71,115 @@ class Host:
             self.room_status.refresh_status(Poller, **kwargs))
 
 
+class RoomAlertTests(unittest.TestCase):
+    def test_room_lock_requires_confirmation_and_future_deadline(self):
+        from ddm.bili_room_events import lock_status
+        for row in ({}, {'is_locked': False, 'lock_till': 200}, {'is_locked': True, 'lock_till': 90},
+                    {'is_locked': 'false'}, {'is_hidden': True}, {'live_status': 0}):
+            self.assertEqual(lock_status(row, now=100), '')
+        self.assertIn('临时封禁', lock_status({'is_locked': True, 'lock_till': 200}, now=100))
+        self.assertEqual(lock_status({'is_locked': True}, now=100), '直播间已锁定')
+
+    def test_room_events_are_local_active_and_read_only(self):
+        from ddm.bili_room_events import room_event
+        def event(cmd, **data):
+            return room_event(cmd, data, 1001, now=100)
+        for cmd in ('GUARD_BUY', 'ROOM_BLOCK_MSG', 'ROOM_SILENT_ON', 'WARNING', 'PREPARING',
+                    'ROOM_LIVE_FORBID', 'DANMU_MSG', 'POPULARITY_RED_POCKET_V2_NEW'):
+            self.assertIsNone(event(cmd, id=1))
+        self.assertEqual(event('CUT_OFF')['cmd'], 'CUT_OFF')
+        self.assertEqual(event('ROOM_LOCK')['cmd'], 'ROOM_LOCK')
+        self.assertIsNone(event('ANCHOR_LOT_START', room_id=1002, id=1, time=30))
+        self.assertIsNone(event('ANCHOR_LOT_START', id=1, time=30, lot_status=1))
+        self.assertIsNone(event('ANCHOR_LOT_START', id=1, time=0))
+        self.assertIsNone(event('ANCHOR_LOT_START', id=1, time='nan'))
+        start = event('ANCHOR_LOT_START', room_id=1001, id=12, time=90, current_time=98,
+                      lot_status=0, award_name='奖品', danmu='不发送')
+        self.assertEqual(start['until'], 188)
+        self.assertNotIn('danmu', start)
+        end = event('ANCHOR_LOT_END', id=12)
+        self.assertEqual((start['key'], end['until']), (end['key'], 0))
+        for cmd in ('POPULARITY_RED_POCKET_START', 'POPULARITY_RED_POCKET_V2_START'):
+            self.assertIsNone(event(cmd, lot_id=11, end_time=80))
+            self.assertIsNone(event(cmd, lot_id=11, end_time=180, lot_status=2))
+            for extra, label in (({}, '红包'), ({'rp_type': 3}, '电池红包'), ({'rp_type': 4}, '亲密度红包'),
+                                 ({'awards': [{'gift_name': '舰长'}]}, '舰长红包'),
+                                 ({'rp_guard_info': {'discount_rent': 80}}, '上舰优惠券')):
+                red = event(cmd, lot_id=11, end_time=180, lot_status=1, **extra)
+                self.assertEqual(red['label'], label)
+                self.assertEqual(red['until'], 180)
+                self.assertNotEqual(start['key'], red['key'])
+                self.assertEqual(red['key'], event('POPULARITY_RED_POCKET_V2_WINNER_LIST', lot_id=11)['key'])
+
+    def test_lock_probe_ignores_follow_list_and_playing_rooms(self):
+        from ddm import bili
+        from ddm.bili_workers import StatusPoller
+        poller = StatusPoller(['1001', '1002', '1003'])
+        poller.check_rooms = {'1001': '', '1002': ''}
+        result = Mock()
+        poller.interruption.connect(result)
+        sample = {'1001': {'live': False}, '1002': {'live': True}, '1003': {'live': False}}
+        with patch.object(bili, '_rooms_status_base', return_value=(sample, {})), \
+                patch.object(bili, '_room_init', return_value={'is_locked': True}) as get, \
+                patch.object(bili, '_fill_faces'):
+            poller.run()
+            get.assert_called_once_with('1001', timeout=2)
+            result.assert_called_once_with('1001', {'is_locked': True}, '')
+        poller.prepare_poll(['1002'])
+        self.assertFalse(poller.check_rooms)
+
+    def test_dismissing_a_lock_is_shared_with_pip_but_not_another_room(self):
+        import time
+        tile = Mock(room={'room_id': '1001', 'live': False}, _player_active=False)
+        pip = Mock(room={'room_id': '1001', 'live': False}, _player_active=False)
+        other = Mock(room={'room_id': '1002', 'live': False}, _player_active=False)
+        host = Host(tiles=[tile, other])
+        host.picture_in_picture = SimpleNamespace(parallel_tiles=[pip])
+        status = host.room_status
+        lock = dict(is_locked=True, lock_till=int(time.time()) + 300)
+        for rid in ('1001', '1002'):
+            status._interruption_result(rid, lock, 'ROOM_LOCK')
+        tile._status_text = pip._status_text = other._status_text = status.interruption_text('1001')
+        status.dismiss_lock('1001')
+        tile.set_status.assert_called_with('未开播')
+        pip.set_status.assert_called_with('未开播')
+        other.set_status.assert_called_once_with(other._status_text)
+        self.assertFalse(status.interruption_text('1001'))
+        self.assertTrue(status.interruption_text('1002'))
+
+    def test_only_confirmed_locks_appear_on_interrupted_tiles(self):
+        from time import time
+        tile = Mock(room={'room_id': '1001', 'live': False}, _player_active=False)
+        other = Mock(room={'room_id': '1002', 'live': False}, _player_active=False)
+        host = Host(tiles=[other])
+        host.picture_in_picture = SimpleNamespace(parallel_tiles=[tile])
+        result = host.room_status._interruption_result
+        result('1001', {}, 'ROOM_LOCK')
+        tile.set_status.assert_not_called()
+        result('1001', {}, 'CUT_OFF')
+        tile.set_status.assert_called_once_with('直播被管理员切断')
+        info = {'is_locked': True, 'lock_till': int(time()) + 300}
+        result('1001', info, 'ROOM_LOCK')
+        self.assertIn('直播间临时封禁', tile.set_status.call_args.args[0])
+        tile.set_status.reset_mock()
+        tile._player_active = True
+        result('1001', info, 'ROOM_LOCK')
+        tile.set_status.assert_not_called()
+        other.set_status.assert_not_called()
+
+    def test_activity_snapshot_only_reads_active_entries(self):
+        from ddm import bili_room_events as alerts
+        data = {'anchor': {'id': 1, 'time': 40, 'lot_status': 0},
+                'popularity_red_pocket': {'list': [{'lot_id': 2, 'end_time': 160}, {'lot_id': 3, 'end_time': 80}]}}
+        with patch.object(alerts, 'request_json', return_value={'code': 0, 'data': data}) as get, \
+                patch.object(alerts.time, 'time', return_value=100):
+            self.assertEqual([v['label'] for v in alerts.snapshot(1001)], ['天选时刻', '红包'])
+            self.assertEqual(get.call_args.args[1].__name__, 'get')
+            self.assertNotIn('cookies', get.call_args.kwargs)
+            get.return_value = {'code': -352}
+            self.assertEqual(alerts.snapshot(1001), [])
+
+
 class RoomStatusTests(unittest.TestCase):
     def setUp(self):
         Poller.instances = []

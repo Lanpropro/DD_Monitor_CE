@@ -59,16 +59,7 @@ class RoomPlacement:
                   file=sys.stderr, flush=True)
             return
         if other is None:
-            room = self.prepare_wall_entry(room)
-            if not room.get('_streamer_playback'):
-                settings = host.settings
-                key = (host.wall.entry_quality_role(position - 1)
-                       if settings.get('auto_quality', True) else 'entry_quality')
-                height = entry_quality_value(settings, key)
-                if height == 'inherit':
-                    height = entry_quality_value(settings, 'entry_quality')
-                if type(height) is int:
-                    room['_entry_pending_height'] = height
+            room = self._prepare_new_entry(room, position - 1)
         newly_placed = other is None and not tile.room.get("room_id")
         to_start = []
         follows_room = other is not None and self._audio_follows_room()
@@ -195,6 +186,8 @@ class RoomPlacement:
             first_index, second_index = tiles.index(source), tiles.index(target)
         except ValueError:
             return False
+        presentation = getattr(host.wall, 'presentation_control', None)
+        show_frames = presentation.request_swap_frames(source, target, host.players) if presentation else None
         # 1) 两个格子换位置（房间里的一切跟着格子走：画质、取流结果、计时都还在）
         tiles[first_index], tiles[second_index] = tiles[second_index], tiles[first_index]
         if panes := getattr(host.wall, 'pane_danmaku', None):
@@ -224,6 +217,8 @@ class RoomPlacement:
             bar.setUpdatesEnabled(False)
             bar.layout().setEnabled(False)
         try:
+            if show_frames is not None:
+                show_frames()
             host.wall.relayout(force=True)         # 换完位置重新摆一遍
             for tile in (source, target):
                 if not follows_room:
@@ -275,6 +270,20 @@ class RoomPlacement:
                 "default_volume", config_module.DEFAULT_VOLUME))
         room.setdefault("quality", AUTO_QUALITY
             if str(room.get("room_id", "")).partition(":")[0] in OVERSEAS_PLATFORMS else 250)
+        return room
+
+    def _prepare_new_entry(self, room: dict, index: int) -> dict:
+        """Apply the destination's initial quality only when adding a new stream."""
+        room = self.prepare_wall_entry(room)
+        if room.get('_streamer_playback'):
+            return room
+        settings = self.host.settings
+        key = self.host.wall.entry_quality_role(index) if settings.get('auto_quality', True) else 'entry_quality'
+        height = entry_quality_value(settings, key)
+        if height == 'inherit':
+            height = entry_quality_value(settings, 'entry_quality')
+        if type(height) is int:
+            room['_entry_pending_height'] = height
         return room
 
     def prepare_wall_entry(self, room: dict) -> dict:
@@ -350,7 +359,7 @@ class RoomPlacement:
         if empty is not None:                      # 优先填空位
             host.recorder.stop(empty)
             host._stop_tile(empty)
-            empty.set_room(self.prepare_wall_entry(room))
+            empty.set_room(self._prepare_new_entry(room, wall.tiles.index(empty)))
             self._sync_snap_grid(new_tile=empty)
             host._wire_tile(empty)
             host.start_tile(empty)
@@ -366,7 +375,7 @@ class RoomPlacement:
         if len(wall.tiles) >= max_tiles:
             print(f"画面墙已满（{max_tiles} 路）")
             return
-        tile = wall.add_room(self.prepare_wall_entry(room))
+        tile = wall.add_room(self._prepare_new_entry(room, len(wall.tiles)))
         host._wire_tile(tile)
         host.start_tile(tile)
         host.plugins.emit(plugin_api.EVENT_TILE_ADDED, tile=tile,

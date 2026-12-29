@@ -1,20 +1,20 @@
 """插件接口：把「不属于本体」的功能放到外面去。
 
-设计取舍：宁可少而稳，不要多而虚。现在开放五件事，每一件都有明确的
+公共接口见 docs/plugins.md。以下是基础扩展入口及其
 使用场景（录像、接抖音/YouTube/Twitch、发弹幕、给格子加菜单项）：
 
 1. **事件**（``Plugin.on_event``）—— 本体在关键时刻把状态播出去，插件只读。
    例：``stream.resolved`` 给出这一路的真实流地址和请求头，插件拿去喂 ffmpeg
    就能录像，既不用二次取流、也不用碰本体的播放器。
 
-2. **平台**（``Plugin.register_platform``）—— 让本体认识 B 站以外的站。
-   平台负责「房间信息」和「取流地址」，取流之后照旧交给 VLC 播放，
+2. **平台**（``PluginContext.register_platform``）—— 让本体认识 B 站以外的站。
+   平台负责「房间信息」和「取流地址」，取流之后照旧交给播放器播放，
    所以「支持抖音/Twitch」这种扩展不需要改播放器和界面。
 
 3. **格子菜单**（``Plugin.tile_actions``）—— 往画面格右键菜单里加一项，
    例如「开始录制 / 停止录制」。
 
-4. **弹幕发送**（``Plugin.send_danmaku``）—— 由插件实现怎么发，
+4. **弹幕发送**（``PluginContext.register_danmaku_sender``）—— 由插件实现怎么发，
    本体只在需要时调用。各家平台差异太大，塞进本体不划算。
 
 5. **皮肤美化**（``Plugin.skin`` / 清单 ``skin``）—— 背景、分区样式及按钮图标；
@@ -71,13 +71,17 @@ EVENT_DANMAKU = "danmaku.message"
 EVENT_DANMAKU_STATUS = "danmaku.status"
 EVENT_ROOM_LIVE = "room.live"
 EVENT_ROOM_OFFLINE = "room.offline"
+EVENT_ROOM_CHANGED = "room.changed"
+EVENT_FOLLOWS = "follows.changed"
+EVENT_THEME = "theme.changed"
+EVENT_LAYOUT = "wall.changed"
 EVENT_SETTINGS = "settings.changed"
 
 ALL_EVENTS = (
     EVENT_STARTED, EVENT_CLOSING, EVENT_STREAM_RESOLVED, EVENT_STREAM_FAILED,
     EVENT_TILE_PLAYING, EVENT_TILE_STOPPED, EVENT_TILE_ADDED, EVENT_TILE_REMOVED,
     EVENT_DANMAKU, EVENT_DANMAKU_STATUS, EVENT_ROOM_LIVE, EVENT_ROOM_OFFLINE,
-    EVENT_SETTINGS,
+    EVENT_SETTINGS, EVENT_LAYOUT, EVENT_THEME, EVENT_ROOM_CHANGED, EVENT_FOLLOWS,
     EVENT_ACCOUNT_CHANGED, EVENT_CREDENTIALS_UPDATED,
 )
 
@@ -116,11 +120,40 @@ class PluginManager:
         self._recording_settings_access = None
         self._unloaded = False
         self._notices = None
+        self._room_feed = None
+        self._plugin_ui = {}
+        self._theme_connection = None
         if window is not None:
             from PySide6.QtCore import QObject
             if isinstance(window, QObject):
                 from .plugin_notices import PluginNotices
                 self._notices = PluginNotices(window)
+                wall = getattr(window, 'wall', None)
+                for signal in ('layoutChanged', 'layoutRatiosChanged', 'cornerRatiosChanged'):
+                    if hasattr(wall, signal):
+                        getattr(wall, signal).connect(self.wall_changed)
+
+    def watch_theme(self):
+        if self._theme_connection is None:
+            from . import theme
+            self._theme_connection = theme.signals().changed.connect(
+                lambda mode: self.emit(EVENT_THEME, mode=mode, light=theme.is_light()))
+
+    def plugin_shortcuts(self):
+        if not self._plugin_ui:
+            return {}
+        from .plugin_ui import reserved
+        blocked = reserved(self.window)
+        return {sequence: callback for ui in self._plugin_ui.values()
+                for sequence, callback in ui.shortcuts.values() if sequence not in blocked}
+
+    def populate_tray(self, menu):
+        for ui in self._plugin_ui.values():
+            for action in ui.tray.values():
+                menu.addAction(action)
+
+    def wall_changed(self):
+        self.emit(EVENT_LAYOUT, layout_id=self.window.wall.layout_id)
 
     def register_credentials(self, platform, read, **options):
         self._credentials.register(platform, read, **options)
@@ -157,6 +190,7 @@ class PluginManager:
 
     def load(self) -> None:
         if not os.path.isdir(self.plugins_dir):
+            self.menu_baseline = set()
             return
         removing = self.package_control.finish_pending_removals()
         from .plugin_updates import apply_pending
@@ -171,7 +205,10 @@ class PluginManager:
                 previous = self.plugin_settings.pop(old)
                 self.plugin_settings[new] = {**previous, **self.plugin_settings.get(new, {})}
         from .plugin_replacements import prepare
-        for entry, manifest in prepare(self, read_manifest, removing=removing):
+        entries = prepare(self, read_manifest, removing=removing)
+        from .tile_menu_sources import menu_baseline
+        self.menu_baseline = menu_baseline(getattr(self.window, 'state', {}), {entry for entry, _ in entries})
+        for entry, manifest in entries:
             if entry in self._replaced_plugins:
                 continue
             if entry in RENAMED_PLUGINS and os.path.isfile(os.path.join(
@@ -215,6 +252,7 @@ class PluginManager:
                         plugin_skin(plugin, folder)
             except Exception as error:           # noqa: BLE001
                 context._active = False
+                context._clear_services()
                 if self._notices is not None:
                     self._notices.discard(context)
                 for kind in [kind for kind, owner in self._platform_owner.items() if owner == entry]:
@@ -264,8 +302,13 @@ class PluginManager:
 
     def unload(self) -> None:
         self._unloaded = True
+        if self._theme_connection is not None:
+            from PySide6.QtCore import QObject
+            QObject.disconnect(self._theme_connection)
+            self._theme_connection = None
         for context in tuple(self._contexts):
             context._active = False
+            context._clear_services()
             if self._notices is not None:
                 self._notices.discard(context)
             context._clear_media_sources()
@@ -353,14 +396,49 @@ class PluginManager:
         return self.package_control.catalog(manifest_reader=read_manifest, include_icons=include_icons)
 
     # ---- 事件 ----
+    def settings_changed(self, keys):
+        from .settings_material import DEFAULTS as material
+        from .appearance_preferences import DEFAULTS as appearance
+        public = material.keys() | appearance.keys() | {
+            'appearance_mode', 'settings_wheel_speed', 'video_fit', 'wall_seamless',
+            'wall_outer_seamless', 'notice_banner_enabled', 'pane_danmaku_follows_room'}
+        changed = tuple(sorted(public.intersection(keys)))
+        if changed:
+            from shiboken6 import isValid
+            for ui in self._plugin_ui.values():
+                for window in ui.windows.values():
+                    if isValid(window):
+                        window.set_material(self.window.settings)
+            self.emit(EVENT_SETTINGS, keys=changed)
+
     def emit(self, event: str, **payload) -> None:
+        if self._unloaded:
+            return
+        if self._room_feed is not None and event in (
+                EVENT_STARTED, EVENT_TILE_ADDED, EVENT_TILE_REMOVED, EVENT_TILE_PLAYING, EVENT_TILE_STOPPED,
+                EVENT_SETTINGS, EVENT_LAYOUT):
+            self._room_feed.refresh()
+        if event == EVENT_DANMAKU and self._room_feed is not None:
+            self._room_feed.record(payload['room_id'], payload['message'])
         for plugin in self._runtime_components():
-            try:
-                plugin.on_event(event, payload)
-            except Exception as error:           # noqa: BLE001
-                print(f"[插件 {plugin.name}] 处理 {event} 出错：{error}",
-                      file=sys.stderr, flush=True)
-                traceback.print_exc()
+            context = getattr(plugin, 'context', None)
+            handlers = getattr(context, '_subscriptions', {}).get(event)
+            if handlers is None:
+                if callback := getattr(plugin, 'on_event', None):
+                    self._deliver(callback, event, payload)
+                continue
+            room = payload.get('room_id') or (payload.get('room') or {}).get('room_id')
+            for token, (callback, target) in tuple(handlers.items()):
+                if context._active and token in handlers and (target is None or room is not None and target == str(room)):
+                    self._deliver(callback, event, payload)
+
+    @staticmethod
+    def _deliver(callback, event, payload):
+        try:
+            callback(event, {key: value.copy() if isinstance(value, dict) else value
+                             for key, value in payload.items()})
+        except Exception:
+            traceback.print_exc()
 
     # ---- 注册 ----
     def register_platform(self, owner: str, platform: Platform) -> None:
@@ -399,14 +477,23 @@ class PluginManager:
     def danmaku_sender(self) -> DanmakuSender | None:
         return self._sender
 
-    def tile_actions(self, tile) -> list:
-        """收集所有插件的格子菜单项，形如 ``[('文字', 回调, 插件名)]``。"""
+    def tile_actions(self, tile, *, by_id=False) -> list:
+        """按插件收集菜单项。by_id 模式用插件键与动作 ID 代替显示名。"""
+        from .tile_menu_sources import plugin_key
         actions = []
         for plugin in self.plugins:
             try:
+                occurrences = {}
                 for item in plugin.tile_actions(tile) or []:
-                    label, callback = item[0], item[1]
-                    actions.append((str(label), callback, plugin.name))
+                    label, callback = str(item[0]), item[1]
+                    if not by_id:
+                        actions.append((label, callback, plugin.name))
+                        continue
+                    key = plugin_key(plugin)
+                    identity = f'id:{item[2]}' if len(item) > 2 and item[2] else f'label:{label}'
+                    occurrences[identity] = occurrences.get(identity, 0) + 1
+                    action_id = f'{occurrences[identity]}:{identity}'
+                    actions.append((label, callback, key, action_id))
             except Exception as error:           # noqa: BLE001
                 print(f"[插件 {plugin.name}] 生成菜单项出错：{error}",
                       file=sys.stderr, flush=True)

@@ -8,13 +8,14 @@ from PySide6.QtGui import (
     QCursor, QKeySequence, QPainter, QPen, QPixmap, QRegion, QShortcut
 )
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QFrame, QHBoxLayout, QLabel,
     QMenu, QPushButton, QVBoxLayout, QWidget
 )
 
 from . import follow_folders, layouts, theme, version as version_module
 from .account_widgets import AccountPopupMenu, AccountRow
 from .avatar_widgets import RoomStrip
+from .sidebar_search import RoomSearch
 from .dock_feedback import attach, icon_color
 from .folder_icons import create_folder_dialog
 from .playback_controls import RefreshButton, SidebarToggleButton
@@ -95,6 +96,7 @@ class Sidebar(QFrame):
     loginRequested = Signal()
     pinChanged = Signal(list)
     sortChanged = Signal(str)
+    membershipChanged = Signal()
     orderChanged = Signal()
     foldersChanged = Signal()
     refreshRequested = Signal()
@@ -241,11 +243,10 @@ class Sidebar(QFrame):
         layout.addWidget(self._header_row)
 
         startup_timing.checkpoint('sidebar_search')
-        self.search = QLineEdit(self._column)
+        self.search = RoomSearch(self._column)
         self.search.setObjectName("Search")
         self.search.setPlaceholderText("搜索主播 / 房间号 / 标题")
         self.search.setToolTip("支持中文、全拼和拼音首字母；多个词用空格分隔")
-        self.search.setClearButtonEnabled(True)
         #: 当前搜索词（已去空白、转小写）；空串 = 不过滤
         self.filter_text = ""
         self.live_only = False

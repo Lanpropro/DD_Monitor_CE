@@ -91,6 +91,7 @@ assert not any(name in sys.modules for name in (
                         self.assertEqual(pixel(segment, segment.width() // 2, 2), control_color)
                         before = (window.size(), card.geometry())
                         select.showPopup()
+                        select._reveal.setCurrentTime(select._reveal.duration())
                         self.app.processEvents()
                         popup = select.view().window()
                         self.assertEqual(pixel(popup, popup.width() // 2, popup.height() - 6), card_color)
@@ -132,6 +133,132 @@ assert not any(name in sys.modules for name in (
             window.close()
             window.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_glass_controls_and_navigation_keep_the_backdrop_visible(self):
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+        from ddm.settings_navigation import SettingsNavigation
+        from ddm.settings_window import SettingsWindow
+        from ddm.settings_material import set_segment_motion
+
+        root = SettingsWindow()
+        root.setAttribute(Qt.WA_DontShowOnScreen)
+        self.addCleanup(theme.apply, theme.mode())
+        self.addCleanup(root.deleteLater)
+        self.addCleanup(root.close)
+        root.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 0})
+        group = ui.DisclosureButton(root)
+        group.setText('播放与画质')
+        select = ui.SelectControl(root)
+        select.addItem('自动')
+        segment = ui.SegmentedControl((('a', 'A'), ('b', 'B')), parent=root)
+        nav = SettingsNavigation([('general', '常规')], root)
+        for control in (group, select, segment, nav):
+            root.body_layout.addWidget(control)
+        root.resize(500, 560)
+
+        def nav_alpha():
+            image = QImage(220, 44, QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            option = QStyleOptionViewItem()
+            option.rect = image.rect()
+            option.state = QStyle.State_MouseOver | QStyle.State_Enabled
+            with QPainter(image) as painter:
+                nav.nav.itemDelegate().paint_entry(painter, option, 'general', '常规')
+            return image.pixelColor(180, 22).alpha()
+
+        def alpha(widget, x, y):
+            image = root.grab().toImage()
+            pos = widget.mapTo(root, widget.rect().topLeft())
+            scale = image.devicePixelRatio()
+            return image.pixelColor(round((pos.x()+x)*scale), round((pos.y()+y)*scale)).alpha()
+
+        with patch('ddm.settings_window.apply_blur', return_value=True):
+            root.show()
+            for mode in ('dark', 'light'):
+                theme.apply(mode)
+                self.app.processEvents()
+                for control in (group, select):
+                    control.setAttribute(Qt.WA_UnderMouse, False)
+                    idle = alpha(control, 7, control.height() // 2)
+                    control.setAttribute(Qt.WA_UnderMouse, True)
+                    hover = alpha(control, 7, control.height() // 2)
+                    self.assertTrue(0 < idle < hover < 128, (mode, control, idle, hover))
+                self.assertTrue(0 < nav_alpha() < 128)
+                for sliding in (False, True):
+                    set_segment_motion(root, sliding)
+                    self.app.processEvents()
+                    self.assertTrue(0 < alpha(segment, segment.width() // 2, 2) < 128)
+                    # Sample inside the pill, clear of the centered glyph.
+                    self.assertTrue(0 < alpha(segment.buttons['a'], 6, segment.buttons['a'].height() // 2) < 200)
+                root._native_glass = False
+                self.assertEqual(nav_alpha(), 255)
+                self.assertEqual(alpha(select, 7, select.height() // 2), 255)
+                root._native_glass = True
+
+    def test_glass_native_fields_and_menu_previews_follow_live_blur(self):
+        from PySide6.QtWidgets import (QComboBox, QKeySequenceEdit, QLineEdit, QListWidget,
+                                       QPlainTextEdit, QSpinBox, QStyle)
+        from ddm.input_menu import InputMenuPreview
+        from ddm.settings_window import SettingsWindow
+        from ddm.tray_menu import TrayMenuPreview
+        from ddm.ui.stepper import StepperControl
+
+        self.addCleanup(theme.apply, theme.mode())
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            root = SettingsWindow()
+            self.addCleanup(root.deleteLater)
+            self.addCleanup(root.close)
+            root.setAttribute(Qt.WA_DontShowOnScreen)
+            root.setStyleSheet(theme.qss())
+            root.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 0})
+            icon = QComboBox()
+            icon.addItem(root.style().standardIcon(QStyle.SP_DirIcon), 'A · DD娘1')
+            search = QLineEdit()
+            search.setObjectName('Search')
+            shortcut = QKeySequenceEdit()
+            shortcut.setObjectName('ShortcutEdit')
+            blocked = QListWidget()
+            blocked.setObjectName('BlockedUsersList')
+            group = ui.DisclosureButton()
+            group.setText('播放与画质')
+            group.set_summary('7 / 7')
+            controls = (icon, search, shortcut, blocked, QPlainTextEdit(), StepperControl(QSpinBox()),
+                        group, TrayMenuPreview(), InputMenuPreview())
+            for control in controls:
+                control.setFocusPolicy(Qt.NoFocus)
+                if isinstance(control, (QListWidget, QPlainTextEdit)):
+                    control.setFixedHeight(55)
+                root.body_layout.addWidget(control)
+            with patch('ddm.settings_window.apply_blur', return_value=True) as blur:
+                root.show()
+                for active in (True, False, True):
+                    blur.return_value = active
+                    root._sync_frame()
+                    self.app.processEvents()
+                    image = root.grab().toImage()
+                    scale = image.devicePixelRatio()
+                    if active:
+                        # Both the category and its count use primary ink over glass.
+                        origin = group.mapTo(root, group.rect().topLeft())
+                        for start in (10, group.width() - 80):
+                            pixels = [image.pixelColor(x, y)
+                                      for x in range(round((origin.x()+start)*scale), round((origin.x()+start+44)*scale))
+                                      for y in range(round((origin.y()+5)*scale), round((origin.y()+group.height()-5)*scale))]
+                            ink = theme.qcolor(theme.TEXT1)
+                            self.assertTrue(any(c.alpha() > 220 and abs(c.red()-ink.red()) < 15 for c in pixels))
+                    for control in controls:
+                        # Avoid icons, rounded corners and the menu's selected row.
+                        pos = control.mapTo(root, control.rect().topLeft())
+                        x = 5 if isinstance(control, (TrayMenuPreview, InputMenuPreview)) else control.width() // 2
+                        alpha = image.pixelColor(round((pos.x()+x)*scale), round((pos.y()+8)*scale)).alpha()
+                        with self.subTest(mode=mode, active=active, control=type(control).__name__):
+                            if active:
+                                self.assertTrue(0 < alpha < 128, alpha)
+                            else:
+                                self.assertEqual(alpha, 255)
+            root.close()
 
     def test_glass_groups_follow_reference_surface_contrast_in_both_themes(self):
         from PySide6.QtGui import QColor, QImage, QPainter
@@ -682,7 +809,16 @@ for before, component, after in (
         self.addCleanup(theme.apply, theme.mode())
         theme.apply('dark')
         page = GeneralSettingsPage({})
-        self.addCleanup(page.close)
+
+        def dispose_page():
+            # Retire the window filters before the following theme change repaints switches.
+            from shiboken6 import isValid
+            page.close()
+            page.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertFalse(isValid(page))
+
+        self.addCleanup(dispose_page)
         page.show()
         page.activateWindow()
         self.app.processEvents()

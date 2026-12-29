@@ -28,6 +28,34 @@ class Socket:
         self.packets.append((head[3], json.loads(packet[head[1]:head[0]])))
 
 
+class HistoryTests(unittest.TestCase):
+    def test_merge_order_identity_and_missing_fields(self):
+        from ddm.bili_danmaku_history import parse_history
+        latest = dict(text='第二条', nickname='昵称', uid=2, id_str='13', check_info={'ts': 3})
+        first = dict(text='第一条', uid=1, id_str='12', timeline='1970-01-01 08:00:02')
+        events = parse_history({'room': [latest, None, {}], 'admin': [first, latest]}, '6',
+                               real_room_id='123', anchor_uid=88)
+        self.assertEqual([(e['message_id'], e['timestamp']) for e in events], [('12', 2), ('13', 3)])
+        self.assertTrue(events[0]['bili_admin'])
+        self.assertEqual((events[1]['uid'], events[1]['uname']), ('2', '昵称'))
+        self.assertEqual((events[1]['room_id'], events[1]['bili_room_id']), ('6', '123'))
+        self.assertEqual(parse_history({'admin': [], 'room': None}, '6'), [])
+
+    def test_history_uses_resolved_room_and_existing_login_if_available(self):
+        from ddm import bili_danmaku_history as history
+        for cookies in ({}, {'SESSDATA': 'fixture'}):
+            with patch.object(bili, '_resolve_room_identity', return_value=('123', 88)), \
+                    patch.object(bili, '_cookies', return_value=cookies), \
+                    patch.object(history, 'request_json', return_value={'code': 0, 'data': {}}) as send:
+                self.assertEqual(history.fetch_history('6'), [])
+                self.assertEqual(send.call_args.kwargs['params'], {'roomid': '123', 'room_type': 0})
+                self.assertEqual(send.call_args.kwargs['cookies'], cookies)
+                send.reset_mock()
+                self.assertEqual(history.fetch_history('6', cancelled=lambda: True), [])
+                self.assertEqual(history.fetch_history('other:6'), [])
+                send.assert_not_called()
+
+
 class ConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         for name in ("SESSION_DATA", "BILI_JCT", "BUVID3"):

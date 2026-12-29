@@ -3,7 +3,7 @@ from functools import lru_cache
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QTimer, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton, QVBoxLayout, QWidget, QWidgetAction
@@ -335,22 +335,79 @@ class SaveClipButton(TileButton):
         self.setObjectName('TileCtrl')
         self.setFixedSize(26, 26)
         self.setAccessibleName('保存即时回放片段')
+        self.export_state = 'idle'
+        self.export_key = None
+        self._spin = QVariantAnimation(self, startValue=0., endValue=360.,
+                                       duration=motion_profile.value('cache'), loopCount=-1)
+        self._spin.valueChanged.connect(lambda _angle: self.update())
+        self._restore = QTimer(self, singleShot=True, interval=2000)
+        self._restore.timeout.connect(lambda: self.set_export_state('idle'))
+        self._opacity_connection = None
         self.hide()
+
+    def set_export_state(self, state, key=None):
+        names = {'idle': '保存即时回放片段', 'exporting': '正在导出即时回放', 'saved': '已保存即时回放'}
+        self.setAccessibleName(names[state])
+        self.export_state = state
+        self.export_key = key
+        self._restore.stop()
+        if state == 'saved':
+            self._restore.start()
+        self._sync_spin()
+        self.update()
+
+    def _sync_spin(self):
+        if (self.export_state == 'exporting' and self.isVisible()
+                and self.window().windowOpacity() > 0 and motion.enabled()):
+            self._spin.start()
+        else:
+            self._spin.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # A transparent control bar can stay mapped while its opacity is zero.
+        window = self.window().windowHandle()
+        if window is not None:
+            self._opacity_connection = window.opacityChanged.connect(self._sync_spin)
+        self._sync_spin()
+
+    def hideEvent(self, event):
+        self._spin.stop()
+        if self._opacity_connection:
+            self.disconnect(self._opacity_connection)
+            self._opacity_connection = None
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         super().paintEvent(event)
         with QPainter(self) as painter:
             self._scale_press(painter)
-            _scissors_icon(theme.ACCENT).render(painter, QRectF(3, 3, 20, 20))
+            if self.export_state == 'idle':
+                _scissors_icon(theme.ACCENT).render(painter, QRectF(3, 3, 20, 20))
+                return
+            painter.setRenderHint(QPainter.Antialiasing)
+            if self.export_state == 'exporting':
+                painter.setPen(QPen(theme.qcolor(theme.ACCENT), 2, Qt.SolidLine, Qt.RoundCap))
+                painter.drawArc(QRectF(5, 5, 16, 16), round(-16 * self._spin.currentValue()),
+                                16 * motion_profile.value('cache', 'arc'))
+            else:
+                painter.setPen(QPen(theme.qcolor(theme.SUCCESS), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                check = QPainterPath(QPointF(5.5, 13.5))
+                check.lineTo(10.5, 18.5)
+                check.lineTo(20.5, 7.5)
+                painter.drawPath(check)
 
 
 class RecordingButton(TileButton):
+    # The two capture buttons float over video, outside the text menu layout.
+    ACTIONS_STYLE = ('QMenu { min-width: 0; background: transparent; border: none; padding: 0; }'
+                     'QMenu::item:selected { background: transparent; }')
+
     def open_actions(self, tile, recording, caching, pending):
         menu = motion.AnimatedMenu(tile)
         menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         menu.setAttribute(Qt.WA_TranslucentBackground)
-        menu.setStyleSheet('QMenu { background: transparent; border: none; padding: 0; }'
-                           'QMenu::item:selected { background: transparent; }')
+        menu.setStyleSheet(self.ACTIONS_STYLE)
         label = '取消录制请求' if pending else '停止录制' if recording else '开始录制'
         for code, active, name, callback in (
                 ('REC', recording or pending, label, tile.recordingRequested.emit),
@@ -390,9 +447,16 @@ class RecordingButton(TileButton):
             color = theme.qcolor(theme.ERROR)
         x = (self.width() + self.fontMetrics().horizontalAdvance(self.text().rstrip())) / 2 + 1
         y = self.height() / 2
-        arrow = QPainterPath(QPointF(x - 2, y - 4))
-        arrow.lineTo(x + 2, y)
-        arrow.lineTo(x - 2, y + 4)
+        if self.property('playbackPopupOpen'):
+            half = 3 if self.width() < 56 else 4
+            x = min(x, self.width() - half - 1)
+            arrow = QPainterPath(QPointF(x - half, y + half / 2))
+            arrow.lineTo(x, y - half / 2)
+            arrow.lineTo(x + half, y + half / 2)
+        else:
+            arrow = QPainterPath(QPointF(x - 2, y - 4))
+            arrow.lineTo(x + 2, y)
+            arrow.lineTo(x - 2, y + 4)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(color, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
@@ -631,7 +695,7 @@ class RefreshButton(TileButton):
         super().__init__(parent)
         self.setObjectName(object_name)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedSize(size + (6 if size < 30 else 8), size)
+        self.setFixedSize(size if object_name == 'TileCtrl' else size + (6 if size < 30 else 8), size)
         self.setToolTip("刷新")
         self._angle = 0.0
         self._spin = QVariantAnimation(self)
@@ -673,6 +737,12 @@ class RefreshButton(TileButton):
         painter.translate(center)
         if hasattr(self, '_dock_feedback'):
             self._dock_feedback.transform(painter)
+        reconnect = self.objectName() == 'TileCtrl'
+        if reconnect:
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT if _overlay_hovered(self) else theme.BORDER), 1.5))
+            painter.setBrush(Qt.NoBrush)
+            radius = min(self.width(), self.height()) / 2 - 1
+            painter.drawEllipse(QPointF(), radius, radius)
         painter.rotate(self._angle)
         painter.translate(-center)
         navigation = self.objectName() == 'NavigationButton'
@@ -684,6 +754,13 @@ class RefreshButton(TileButton):
             color = _icon_color(self, hover_dark=self.objectName() not in ("ChipButton", "BarIcon"))
         radius = min(6.0 if navigation else 7.0, self.height() / 2 - 5)
         rect = QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
+        if reconnect:
+            painter.setPen(QPen(color, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawArc(rect, 90 * 16, 316 * 16)
+            top = QPointF(center.x(), rect.top())
+            painter.drawPolyline(QPolygonF([top + QPointF(-3, -3), top, top + QPointF(-3, 3)]))
+            return
         pen = QPen(color, 1.3 if navigation else 1.7)
         pen.setCapStyle(Qt.RoundCap if navigation else Qt.FlatCap)
         painter.setPen(pen)

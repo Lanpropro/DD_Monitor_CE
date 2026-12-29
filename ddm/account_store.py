@@ -60,19 +60,49 @@ class AccountStore:
     def load(self) -> list[str]:
         return self._load()["cookies"]
 
+    def load_web_session(self, uid) -> list[str]:
+        """Read account and cookies from the same encrypted snapshot."""
+        data = self._load()
+        account = data.get('account', {})
+        if not uid or account.get('uid') != uid or account.get('_login_expired') or data.get('auth'):
+            return []
+        return data['cookies']
+
     def load_account(self) -> dict:
         return self._load().get("account", {})
 
     def load_auth(self) -> dict:
         return self._load().get("auth", {})
 
-    def save(self, cookies: list[str], account=None, *, auth=None) -> None:
-        encoded = _crypt(json.dumps({"cookies": cookies, "account": account or {},
-                                    "auth": auth or {}}).encode("utf-8"))
+    def youtube_profile(self, cookies=None):
+        from .youtube_browser import profile_path
+        try:
+            data = self._load()
+        except (RuntimeError, ValueError):
+            # A broken legacy snapshot must not prevent logout or explicit sign-in.
+            if cookies is not None:
+                raise
+            return None, None
+        if cookies is not None and (not cookies or cookies != data["cookies"] or data.get("auth")):
+            return None, None
+        return profile_path(self.path.parent, data.get("youtube_profile")), data.get("account", {}).get("uid")
+
+    def save(self, cookies: list[str], account=None, *, auth=None, youtube_profile=None) -> None:
+        payload = {"cookies": cookies, "account": account or {}, "auth": auth or {}}
+        previous = self.youtube_profile()[0] if self.path.name == "youtube.bin" else None
+        if youtube_profile is not None:
+            payload["youtube_profile"] = youtube_profile.name
+        encoded = _crypt(json.dumps(payload).encode("utf-8"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         temporary.write_bytes(encoded)
         temporary.replace(self.path)
+        if previous and previous != youtube_profile:
+            from .youtube_browser import discard_profile
+            discard_profile(previous, committed=True)
 
     def clear(self) -> None:
+        if self.path.name == "youtube.bin":
+            from .youtube_browser import discard_profile
+            discard_profile(self.youtube_profile()[0])
         self.path.unlink(missing_ok=True)

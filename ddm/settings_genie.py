@@ -6,7 +6,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import motion_profile, motion, settings_genie_glass
-from .settings_backdrop import apply_blur, set_window_corners
+from .settings_backdrop import apply_blur, handoff_glass, set_window_corners
 
 _ALIGNED = .96
 _CLOSE_MS = motion_profile.value('genie', 'close')
@@ -296,9 +296,10 @@ class SettingsGenie(QObject):
             if self.closing is not None and QApplication.platformName() == 'windows':
                 try:
                     self.closing._present_close_frame()
-                    if not self.closing.glass:
+                    if self.closing.glass:
+                        handoff_glass(dialog, self.closing)
+                    else:
                         # Cover the native hide before Windows exposes the wall.
-                        # Glass must not composite two translucent backgrounds.
                         self.closing.show()
                         self.closing.repaint()
                 except OSError:

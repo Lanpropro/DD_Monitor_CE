@@ -237,7 +237,7 @@ class SystemTrayTests(unittest.TestCase):
             window.add_to_wall({'room_id': '123', 'uname': 'Fixture', 'live': True})
         self.assertTrue(tile.danmaku_button.isChecked())
         self.assertIsInstance(window._danmaku_clients['123'], Client)
-        player, resolver = Mock(), Mock()
+        player, resolver = Mock(spec=['release']), Mock()
         window.players[tile] = player
         window._resolvers[tile] = resolver
         with patch.object(window.recorder, 'stop') as stop_recording:
@@ -261,6 +261,43 @@ class SystemTrayTests(unittest.TestCase):
             self.assertFalse(tile.paused)
             window._tray.restore()
             start.assert_called_once()
+
+    def test_tray_restore_waits_for_old_output_without_blocking_the_window(self):
+        from ddm.player import TilePlayer
+
+        window = self.window('tray')
+        tile = window.wall.tiles[0]
+        tile.set_room({'room_id': '123', 'live': True})
+        player = window.players[tile] = TilePlayer(tile.video, window)
+        core = player.player = Mock()
+        with (patch('ddm.player.QThreadPool') as pool,
+              patch('ddm.app.StreamResolver.start') as start):
+            window.close()
+            self.assertFalse(window.isVisible())
+            core.command.assert_not_called()
+            core.terminate.assert_not_called()
+            retire = pool.globalInstance.return_value.start.call_args.args[0]
+            window._tray.restore()
+            self.assertTrue(window.isVisible())
+            start.assert_not_called()
+            window.close()
+            retire()
+            self.app.processEvents()
+            core.terminate.assert_called_once_with()
+            start.assert_not_called()
+            window._tray.restore()
+            start.assert_called_once_with()
+
+    def test_tray_stages_are_available_without_a_system_sleep(self):
+        window = self.window('tray')
+        guard = system_tray.watchdog.UiWatchdog()
+        with patch.object(system_tray.watchdog, 'WATCHDOG', guard):
+            window.close()
+            window._tray.restore()
+            guard.tick()
+        self.assertIsNotNone(guard._resume)
+        stages = [stage for _, stage in guard._resume[1] if stage.startswith('tray-')]
+        self.assertEqual(stages, ['tray-hide', 'tray-hidden', 'tray-begin', 'tray-shown', 'tray-end'])
 
     def test_disabled_and_minimized_keep_playback(self):
         window = self.window('tray')
@@ -544,8 +581,34 @@ class SystemTrayTests(unittest.TestCase):
         window.showMaximized()
         tray.icon.activated.emit(FakeTray.ActivationReason.Trigger)
         self.assertTrue(window.isVisible(), 'Single-click before double-click must not toggle twice')
-        tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+        with (patch.object(window, '_stop_tile') as stop, patch.object(window, 'start_tile') as start,
+              patch.object(tray, 'restore') as restore, patch.object(window, 'raise_') as raise_window,
+              patch.object(window, 'activateWindow') as activate):
+            with patch.object(window, 'isActiveWindow', return_value=True):
+                tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+                self.assertTrue(window.isVisible())
+                raise_window.assert_not_called()
+                activate.assert_not_called()
+            with patch.object(window, 'isActiveWindow', return_value=False):
+                tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+                raise_window.assert_called_once()
+                activate.assert_called_once()
+            restore.assert_not_called()
+            stop.assert_not_called()
+            start.assert_not_called()
+            self.assertFalse(tray.playback_suspended)
+        tray.update_menu()
+        tray.toggle_action.trigger()
         self.assertFalse(window.isVisible())
+        tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+        self.assertTrue(window.isVisible())
+        self.assertTrue(window.isMaximized())
+        window.showMinimized()
+        tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+        self.assertFalse(window.isMinimized())
+        self.assertTrue(window.isMaximized())
+        tray.update_menu()
+        tray.toggle_action.trigger()
         tray.update_menu()
         self.assertEqual(tray.toggle_action.text(), '显示窗口')
         tray.toggle_action.trigger()
@@ -705,9 +768,9 @@ class TrayMenuChoicesTests(unittest.TestCase):
         tray.menu.aboutToShow.emit()
         self.assertEqual(self.visible_ids(tray), [])
         self.assertFalse(any(action.isSeparator() for action in tray.menu.actions()))
-        with patch.object(tray, 'toggle') as toggle:
+        with patch.object(tray, 'restore') as restore:
             tray.icon.activated.emit(QSystemTrayIcon.ActivationReason.DoubleClick)
-            toggle.assert_called_once()
+            restore.assert_called_once()
         window.settings['tray_context_menu'] = []
         tray.menu.aboutToShow.emit()
         self.assertEqual(len(self.visible_ids(tray)), 4)

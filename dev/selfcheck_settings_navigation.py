@@ -152,7 +152,80 @@ class GuideTests(unittest.TestCase):
         self.assertFalse(guide.mark_options.isVisible())
 
 
+class CurrentReleaseMarks(unittest.TestCase):
+    def test_announcement_and_import_share_parent_receipts(self):
+        from types import SimpleNamespace
+        from PySide6.QtCore import Signal
+        from ddm.feature_mark_ui import MarksOverlay, install, mark_notice
+        from ddm.notification_center import NotificationButton
+
+        class Host(QWidget):
+            importFollowsClicked = Signal()
+            tileCreated = Signal()
+
+        host = Host()
+        self.addCleanup(host.deleteLater)
+        host.settings = {}
+        host._save_timer = SimpleNamespace(start=lambda: None)
+        host.sidebar = host.wall = host
+        host.navigation = SimpleNamespace(follow_button=QPushButton(host), add_button=QPushButton(host),
+                                          collapsed_add_button=QPushButton(host))
+        host.batch_button, host.settings_button, host.import_button = [QPushButton(host) for _ in range(3)]
+        host.notification_button = NotificationButton(host)
+        host.tiles = []
+        host.danmaku_lifecycle = SimpleNamespace(panels=lambda: [])
+        install(host)
+        action = QPushButton(host)
+        mark_notice(action, host, 'announcement')
+        tab = host.notification_button.center.tabs.buttons['announcements']
+        self.assertTrue(tab.findChild(MarksOverlay).colors)
+        action.click()
+        self.assertFalse(tab.findChild(MarksOverlay).colors)
+        self.assertFalse(host.notification_button.findChild(MarksOverlay).colors)
+        parent = host.navigation.follow_button.findChild(MarksOverlay)
+        self.assertTrue(parent.colors)
+        host.importFollowsClicked.emit()
+        self.assertFalse(parent.colors)
+        self.assertEqual(host.feature_marks.read, {'announcement', 'import_follow'})
+
+    def test_shared_receipts_and_lazy_labels(self):
+        from ddm.feature_mark_ui import MarksOverlay
+        from ddm.feature_marks import FeatureMarks, PAGES, FEATURES, BATCH
+        self.assertEqual(BATCH, 'v1.1.7-r0')
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot())
+        dialog = SettingsDialog(settings, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        marks = dialog.navigation.feature_marks
+        for page in ('playback', 'danmaku', 'notifications', 'tray'):
+            dialog.nav.setCurrentRow(PAGE_INDEX[page])
+            labels = {x.entries[0]: x for x in dialog.stack.currentWidget().findChildren(MarksOverlay)}
+            self.assertEqual(set(labels), set(PAGES[page]), page)
+            self.assertTrue(all(x.colors for x in labels.values()))
+            for key, item in labels.items():
+                self.assertTrue(item.parentWidget().rect().contains(item.geometry()), key)
+                marks.seen(key)
+                self.assertFalse(item.colors)
+            self.assertFalse(marks.dots(PAGES[page]))
+        self.assertEqual(FEATURES.keys() - marks.read, {'announcement', 'import_follow'})
+        dialog.close()
+
+
 class FeatureMarkTests(unittest.TestCase):
+    def setUp(self):
+        # Keep the previous release's interaction cases independent of this release's catalog.
+        from ddm.feature_marks import PAGES, SETTINGS, FEATURES
+        pages = {'general': {'snapshot': 'new'}, 'appearance': {'appearance': 'improved'},
+                 'danmaku': {'focus': 'new', 'video_danmaku': 'improved'},
+                 'recording': {'record_entry': 'changed', 'save_on_stop': 'changed'},
+                 'streamer_defaults': {'auto_cache': 'new'}, 'tray': {'input_menu': 'new'},
+                 'plugins': {'repository': 'new'}, 'guide': {'explore': 'new'}}
+        settings = {key: kind for row in pages.values() for key, kind in row.items()}
+        self.enterContext(patch.dict(PAGES, pages, clear=True))
+        self.enterContext(patch.dict(SETTINGS, settings, clear=True))
+        self.enterContext(patch.dict(FEATURES, dict(settings, batch_follow='new', import_follow='improved'), clear=True))
+
     def test_upgrade_from_legacy_batch_keeps_preferences_but_renews_five_days(self):
         from ddm.feature_marks import BATCH, FEATURES, LIFETIME, FeatureMarks
         now = 2000000

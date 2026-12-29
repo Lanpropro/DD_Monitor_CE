@@ -119,7 +119,7 @@ class TileControls:
         if hidden == getattr(host, "_fullscreen_controls_hidden", False) and target == host._bar_target:
             return
         if target == 0.0 and host._bar_target == 1.0:
-            host.volume_feedback.hide()
+            host.volume_feedback.hide_volume()
         host._bar_clock.stop()
         host._bar_animation.stop()
         host._fullscreen_controls_hidden = hidden
@@ -162,6 +162,9 @@ class TileControls:
         if host.bottom.qt_composited:
             host.bottom.setWindowOpacity(1.0 - host._bar_progress)
         host.bottom.setVisible(host._bar_progress < 1.0 or host._bar_target == 0.0)
+        badge = getattr(host, 'activity_badge', None)
+        if badge is not None:
+            badge.place()
         if host.video_caption is not None:
             host.video_caption.sync_geometry()
         host.bottom.raise_()
@@ -187,7 +190,7 @@ class TileControls:
             host.bottom.sync_windowed_visibility()
             if (not was_exposed and host.bottom.controls_exposed()
                     and getattr(host.window(), 'settings', {}).get('windowed_auto_hide_controls', False)):
-                host.volume_feedback.hide()
+                host.volume_feedback.hide_volume()
             host.presentation_control.layout_hover_badges()
             host.raise_overlays()
         elif visible and ready:
@@ -199,6 +202,9 @@ class TileControls:
                 host._layout_controls()
                 host.raise_overlays()
                 host._round_video()
+        badge = getattr(host, 'activity_badge', None)
+        if badge is not None:
+            badge.place()
         if visible:
             host._controls_hide_timer.stop()
             host._sync_control_hover()

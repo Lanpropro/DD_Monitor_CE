@@ -21,6 +21,7 @@ from ddm.account_dialog import AccountPlatformDialog  # noqa: E402
 from ddm.dialogs import FollowImportDialog  # noqa: E402
 from ddm.login import LoginWindow  # noqa: E402
 from ddm.platform_login import PlatformFollowDialog  # noqa: E402
+from ddm.ui.progress import SettingsProgressBar  # noqa: E402
 from dev.selfcheck_platform_follows import ROOMS, wait_for  # noqa: E402
 
 
@@ -120,8 +121,10 @@ def check_bili_recovery(app, owner):
         get.side_effect = [response({"code": 0, "data": {"isLogin": True, "mid": 123}}),
                            response({"code": -352, "data": {"v_voucher": "private"}}),
                            response({"code": 0, "data": {"list": [], "total": 0}})]
+        read = dialog._bili_read
         QTest.mouseClick(dialog.retry_button, Qt.LeftButton)
         wait_for(app, lambda: dialog._bili_loader is None)
+        assert read is not None and dialog._bili_read is read and dialog.bili_progress.isHidden()
         assert get.call_count == 2 and dialog.verify_button.isVisible()
         assert policy.verification_required() and "private" not in dialog.status.text()
         def submit():
@@ -155,9 +158,11 @@ def check_bili_recovery(app, owner):
         assert popup.isVisible() and get.call_count == 2 and policy.verification_required()
         popup.reject()
         popup = submit()
-        popup.client._reply.send({"code": 0, "data": {"is_valid": 1, "grisk_id": "verified"}})
-        assert dialog._verification_dialog is None and not popup.isVisible()
-        wait_for(app, lambda: follows_ready(dialog))
+        with patch.object(bili, "follow_rooms", wraps=bili.follow_rooms) as resumed:
+            popup.client._reply.send({"code": 0, "data": {"is_valid": 1, "grisk_id": "verified"}})
+            assert dialog._verification_dialog is None and not popup.isVisible()
+            wait_for(app, lambda: follows_ready(dialog))
+            assert resumed.call_args.kwargs["read"] is read
         assert get.call_count == 3 and not policy.verification_required()
         assert get.call_args.kwargs["params"]["gaia_vtoken"] == "verified"
         assert dialog.page.rooms == [] and dialog.import_bar.refresh.isEnabled()
@@ -168,6 +173,7 @@ def check_bili_recovery(app, owner):
         dialog.show()
         wait_for(app, lambda: dialog._bili_loader is None)
         assert dialog.retry_button.text() == "重新登录" and not dialog.verify_button.isVisible()
+        assert dialog._bili_read is None and dialog.bili_progress.isHidden()
         assert dialog.import_bar.account.uname == "登录已失效"
         QTest.mouseClick(dialog.retry_button, Qt.LeftButton)
         assert isinstance(dialog.page, LoginWindow)
@@ -199,6 +205,7 @@ def main():
         account_info=lambda _s, _c: account, follow_rooms=lambda _s, _c: ROOMS)
     with patch.object(app_module.QTimer, "singleShot"):
         owner = app_module.MainWindow([], [], state={"plugins_enabled": []})
+    owner._startup_update_timer.stop()  # Installed plugin catalogs must not trigger network checks.
     owner.plugins.platforms["douyu"] = provider
     owner.show()
     try:
@@ -316,7 +323,8 @@ def main():
 
             check_bili_recovery(app, owner)
 
-            with patch.object(bili, "follow_rooms", side_effect=[RuntimeError("test failure"), []]):
+            results = [RuntimeError("test failure"), [], [], RuntimeError("interrupted"), []]
+            with patch.object(bili, "follow_rooms", side_effect=results) as fetch:
                 dialog = AccountPlatformDialog(owner, {"斗鱼": provider}, import_follows=True)
                 dialog.show()
                 wait_for(app, lambda: dialog._bili_loader is None)
@@ -324,8 +332,13 @@ def main():
                 assert dialog.retry_button.isVisible() and not dialog.page.import_button.isEnabled()
                 assert dialog.retry_button.width() < dialog.page.width() // 2
                 assert "bilibili" not in dialog._follow_pages
+                read = fetch.call_args.kwargs["read"]
                 QTest.mouseClick(dialog.retry_button, Qt.LeftButton)
                 wait_for(app, lambda: follows_ready(dialog))
+                assert read is not None and fetch.call_args.kwargs["read"] is read
+                QTest.mouseClick(dialog.import_bar.refresh, Qt.LeftButton)
+                wait_for(app, lambda: follows_ready(dialog))
+                assert fetch.call_count == 3 and fetch.call_args.kwargs["read"] is not read
                 assert dialog.page.rooms == []
                 empty_bili = dialog.page
                 with patch.object(provider, "follow_rooms", return_value=[]) as douyu_read:
@@ -335,8 +348,15 @@ def main():
                     assert empty_douyu.rooms == []
                     choose_platform(dialog, "bilibili")
                     assert dialog.page is empty_bili
+                    QTest.mouseClick(dialog.import_bar.refresh, Qt.LeftButton)
+                    wait_for(app, lambda: dialog._bili_loader is None)
+                    interrupted = dialog._bili_read
+                    assert interrupted is not None and "interrupted" in dialog.status.text()
                     choose_platform(dialog, "douyu")
-                    assert dialog.page is empty_douyu
+                    assert dialog.page is empty_douyu and dialog._bili_read is None
+                    choose_platform(dialog, "bilibili")
+                    wait_for(app, lambda: follows_ready(dialog))
+                    assert fetch.call_args.kwargs["read"] is not interrupted
                     douyu_read.assert_called_once()
                 dispose(app, dialog)
 
@@ -364,7 +384,7 @@ def main():
 
             # 加载页使用列表页的按钮行；读取完成前后按钮位置、大小和窗口尺寸一致。
             entered, release = threading.Event(), threading.Event()
-            def loading_bili():
+            def loading_bili(**kwargs):
                 entered.set()
                 assert release.wait(5)
                 return ROOMS
@@ -379,6 +399,12 @@ def main():
                 assert all(not b.isEnabled() for b in page.filter_buttons)
                 assert not dialog.retry_button.isVisible()
                 assert dialog.status.isVisible() and "加载" in dialog.status.text()
+                assert isinstance(dialog.bili_progress, SettingsProgressBar) and dialog.bili_progress.isHidden()
+                dialog._bili_loader.progress.emit("正在读取 B 站关注，第 24 页", 38)
+                assert "第 24 页" in dialog.status.text()
+                assert dialog.bili_progress.isVisible() and dialog.bili_progress.value() == 38
+                dialog._bili_loader.progress.emit("等待 5 秒后继续", -1)
+                assert "5 秒" in dialog.status.text() and dialog.bili_progress.isHidden()
                 cancel = next(b for b in page.findChildren(QPushButton) if b.text() == "取消")
                 loading_size = dialog.size()
                 cancel_rect = cancel.geometry()
@@ -397,9 +423,72 @@ def main():
                 assert not page.import_button.isEnabled() and all(b.isEnabled() for b in page.filter_buttons)
                 dispose(app, dialog)
 
+            # 独立预览只使用隔离目录及模拟登录，不写入账号或主播资料。
+            import tempfile
+            from tools.diagnostics import follow_preview
+            with tempfile.TemporaryDirectory() as tmp, \
+                    patch.dict(os.environ, TEMP=str(ROOT / "work/preview-temp")), \
+                    patch.object(follow_preview, "login", return_value=""), \
+                    patch.object(bili, "my_uid", return_value=55), \
+                    patch.object(bili.requests, "get", side_effect=[
+                        Mock(status_code=200, headers={}, json=lambda: dict(code=0, data=dict(
+                            list=[dict(mid=87654321, uname="PRIVATE")], total=1))),
+                        Mock(status_code=412, headers={"Content-Type": "text/html"}, json=lambda: {})]) as request, \
+                    patch.object(bili, "SESSION_DATA", "test-session"), \
+                    patch.object(bili, "BILI_JCT", ""), patch.object(bili, "_UID_CACHE", {"uid": None}):
+                from ddm import bili_request_policy as limits
+                with patch.object(limits, "policy", limits.RequestPolicy()):
+                    preview = follow_preview.Preview(Path(tmp))
+                    preview.show()
+                    wait_for(app, lambda: preview.exit.text() == "关闭")
+                    assert request.call_count == 2 and preview.list.count() == 1
+                    assert "待识别" in preview.list.item(0).text()
+                    report, = Path(tmp).glob("DDM-Follow-GET-*.txt")
+                    text = report.read_text(encoding="utf-8-sig")
+                    assert "HTTP 412" in text and "HTML" in text and "未完成查询 1" in text
+                    assert all(x not in text for x in ("PRIVATE", "87654321", "test-session", tmp))
+                    preview.close()
+                    preview.deleteLater()
+
+            # 已读取的关注可在冷却时保存；自动续读只补未完成的批次。
+            from ddm import bili_request_policy as limits
+            from ddm.bili_follow_cache import FollowCache
+            def reply(data, status=200):
+                return Mock(status_code=status, headers={"Retry-After": "1"},
+                            json=lambda: {"code": 0, "data": data})
+            follows = reply(dict(list=[dict(mid=87654321, uname="未完成主播")], total=1))
+            cache = FollowCache()
+            with patch.object(bili, "my_uid", return_value=55), patch.object(FollowCache, "for_user", return_value=cache), \
+                    patch.object(limits, "policy", limits.RequestPolicy()), \
+                    patch.object(bili.requests, "get", side_effect=[follows, reply({}, 412)]) as request:
+                dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+                dialog.show()
+                wait_for(app, lambda: follows_ready(dialog))
+                assert dialog.page.rooms[0]["room_id"] == ""
+                dialog.page._check_all(True)
+                assert dialog.page.import_button.text() == "保存待识别"
+                dialog.page.import_button.click()
+                assert dialog.pending_count == 1 and not dialog.rooms and cache.pending == {87654321: ""}
+                assert request.call_count == 2
+                dispose(app, dialog)
+            with patch.object(bili, "my_uid", return_value=55), \
+                    patch.object(limits, "policy", limits.RequestPolicy()), \
+                    patch.object(bili.requests, "get", side_effect=[
+                        follows, reply({}, 412), reply({"87654321": dict(room_id=87654322)})]) as request:
+                dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+                dialog.show()
+                wait_for(app, lambda: follows_ready(dialog))
+                dialog.page.search_edit.setText("未完成")
+                dialog.page._check_all(True)
+                wait_for(app, lambda: follows_ready(dialog) and dialog.page.rooms[0]["room_id"])
+                assert dialog.page.selected()[0]["room_id"] == "87654322"
+                assert dialog.page.search_edit.text() == "未完成" and request.call_count == 3
+                dispose(app, dialog)
+
             # B 站旧请求返回时不能替换已关闭窗口或导入列表。
             entered, release = threading.Event(), threading.Event()
-            def blocked_bili():
+            def blocked_bili(*, read, **kwargs):
+                read.update("等待 3 秒后继续", 52)
                 entered.set()
                 assert release.wait(5)
                 return ROOMS
@@ -407,9 +496,17 @@ def main():
                 dialog = AccountPlatformDialog(owner, {"斗鱼": provider}, import_follows=True)
                 dialog.show()
                 assert entered.wait(2)
-                dialog.reject()
-                assert not dialog.isVisible()
-                release.set()
+                try:
+                    worker = dialog._bili_loader
+                    wait_for(app, lambda: dialog.bili_progress.isVisible())
+                    assert dialog.bili_progress.value() == 52 and "3 秒" in dialog.status.text()
+                    dialog.reject()
+                    assert not dialog.isVisible() and worker.isInterruptionRequested()
+                    assert dialog._bili_read is None
+                    worker.progress.emit("迟到的进度", 99)
+                    assert "迟到" not in dialog.status.text()
+                finally:
+                    release.set()
                 wait_for(app, lambda: dialog._bili_loader is None)
                 assert not dialog.rooms and dialog.result() == QDialog.Rejected
                 dispose(app, dialog)

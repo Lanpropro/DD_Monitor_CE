@@ -447,9 +447,20 @@ class SettingsGenieTests(unittest.TestCase):
             x, y, _, _ = rect(sheet)
             submitted.append((sheet.isVisible(), (x + left, y + top, x + right, y + bottom)))
 
+        # Qt's Hide event arrives after the native dialog has disappeared.
+        # The first animation frame must already be the sole visible HWND.
+        handoff = []
+        genie = self.dialog.findChild(SettingsGenie)
+
+        def visible(widget):
+            return bool(ctypes.windll.user32.IsWindowVisible(wintypes.HWND(int(widget.winId()))))
+
+        self.dialog.aboutToFinish.connect(
+            lambda: handoff.append((visible(self.dialog), visible(genie.closing))))
         with patch.object(QBackingStore, 'flush', record_flush), patch.object(_Sheet, '_present_close_frame', submit):
             self.dialog.reject()
         self.assertEqual(submitted, [(False, expected)])
+        self.assertEqual(handoff, [(False, True)])
         closing = _Sheet.active
         self.assertEqual(flushed, [(True, False, closing.size(), closing.rect())])
         self.assertIsNotNone(_Sheet.active.layer)
@@ -884,6 +895,38 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.values()['bili_codec'], config.DEFAULT_SETTINGS['bili_codec'])
         self.assertEqual(page.values()['decode_mode'], config.DEFAULT_SETTINGS['decode_mode'])
 
+    def test_bili_smooth_switch_defaults_saves_and_resets(self):
+        from ddm.settings_search import CATALOG
+        from ddm.ui import ToggleSwitch
+
+        self.page('playback')
+        page = self.dialog.general_page
+        key = 'bili_smooth_switch'
+        switch = page._checks[key]
+        card = page.playback.sections.section('codecs')
+        label, = [item for item in card.findChildren(QLabel) if item.buddy() is switch]
+        self.assertIsInstance(switch, ToggleSwitch)
+        self.assertTrue(switch.isVisible() and switch.isChecked())
+        self.assertEqual(label.text(), '无感切换')
+        self.assertIn(label.text(), dict(CATALOG['playback'])['播放与解码'].split('|'))
+        self.assertEqual(label.toolTip(), switch.toolTip())
+        for term in ('B 站直播', '切换画质', '全屏', '刷新', '两路'):
+            self.assertIn(term, switch.toolTip())
+
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        switch.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested, [{'settings': {key: False}}])
+        self.dialog.auto_save.acknowledge()
+        reopened = SettingsDialog(self.dialog.settings(), {}, preview=True)
+        self.addCleanup(reopened.deleteLater)
+        self.assertFalse(reopened.general_page._checks[key].isChecked())
+        self.dialog._reset_current()
+        self.assertTrue(switch.isChecked())
+        self.assertTrue(self.dialog.settings()[key])
+
     def test_general_codec_cancel_keeps_input_and_saved_choices_reload(self):
         original = dict(config.DEFAULT_SETTINGS)
         draft = SettingsDialog(original, {}, preview=True)
@@ -956,6 +999,48 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertEqual(self.dialog.general_scroll.horizontalScrollBar().maximum(), 0)
         self.assertLess(card.width(), page.sections.width() * .6)
         self.assertTrue(page.sections.section('viewing').isVisible())
+
+    def test_frameless_drag_cursors_follow_mouse_targets(self):
+        window = self.dialog
+        header = window.window_header
+        handle = window.windowHandle()
+        w, h = window.width(), window.height()
+
+        def hover(point, shape):
+            QTest.mouseMove(handle, point)
+            target = window.childAt(point) or window
+            self.assertEqual(target.cursor().shape(), shape, (point, target))
+
+        for x, y, edges, cursor in (
+            (3, h // 2, Qt.LeftEdge, Qt.SizeHorCursor),
+            (w - 4, h // 2, Qt.RightEdge, Qt.SizeHorCursor),
+            (w // 2, 3, Qt.TopEdge, Qt.SizeVerCursor),
+            (w // 2, h - 4, Qt.BottomEdge, Qt.SizeVerCursor),
+            (5, 5, Qt.TopEdge | Qt.LeftEdge, Qt.SizeFDiagCursor),
+            (w - 6, 5, Qt.TopEdge | Qt.RightEdge, Qt.SizeBDiagCursor),
+            (5, h - 6, Qt.BottomEdge | Qt.LeftEdge, Qt.SizeBDiagCursor),
+            (w - 6, h - 6, Qt.BottomEdge | Qt.RightEdge, Qt.SizeFDiagCursor),
+        ):
+            point = QPoint(x, y)
+            hover(point, cursor)
+            with patch.object(handle, 'startSystemResize', return_value=True) as resize:
+                QTest.mouseClick(handle, Qt.LeftButton, pos=point)
+                resize.assert_called_once_with(edges)
+
+        hover(QPoint(600, 5), Qt.SizeVerCursor)
+        with patch.object(handle, 'startSystemMove', return_value=True) as move:
+            hover(QPoint(600, 7), Qt.SizeAllCursor)
+            QTest.mouseClick(handle, Qt.LeftButton, pos=QPoint(600, 7))
+            move.assert_called_once_with()
+        for widget, shape in ((header.breadcrumb, Qt.SizeAllCursor),
+                              (window.navigation.search, Qt.IBeamCursor),
+                              (header.close_button, Qt.PointingHandCursor)):
+            hover(widget.mapTo(window, widget.rect().center()), shape)
+        hover(QPoint(w - 4, 200), Qt.SizeHorCursor)
+        hover(QPoint(w - 10, h - 10), Qt.ArrowCursor)
+        hover(QPoint(4, 200), Qt.SizeHorCursor)
+        APP.sendEvent(window, QEvent(QEvent.Leave))
+        self.assertEqual(window.cursor().shape(), Qt.ArrowCursor)
 
     def test_frameless_header_search_and_close_preserve_cancel_semantics(self):
         self.assertTrue(self.dialog.windowFlags() & Qt.FramelessWindowHint)
@@ -1292,7 +1377,8 @@ class SettingsLayoutTests(unittest.TestCase):
         labels = font_card.findChildren(QLabel, options=Qt.FindDirectChildrenOnly)
         self.assertEqual([label.text() for label in labels if label.isVisible()],
                          ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '显示弹幕栏字号滑块',
-                          '显示 B 站舰队标识', '最多保留', '表情大小', '联动调整'])
+                          '显示 B 站舰队标识', '最多保留', '进入直播间时加载历史弹幕', '历史弹幕数量',
+                          '显示历史弹幕分隔线', '表情大小', '联动调整'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
             (1, page.size_spin, '仅控制弹幕栏字号。'),
@@ -1483,6 +1569,43 @@ class SettingsLayoutTests(unittest.TestCase):
             for first, second in zip(cards, cards[1:]):
                 self.assertLess(first.geometry().bottom(), second.y())
             self.assertEqual(page.bili_levels.scope.width(), page.keep_stepper.width())
+
+    def test_bili_danmaku_history_settings_are_searchable_and_autosave(self):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+        from ddm.settings_search import CATALOG
+
+        page = self.page('danmaku')
+        enabled, count, divider = ('bili_danmaku_history_enabled', 'bili_danmaku_history_count',
+                                   'bili_danmaku_history_divider')
+        defaults = {enabled: True, count: 20, divider: True}
+        self.assertEqual({key: page.values()[key] for key in defaults}, defaults)
+        self.assertEqual(config.bili_danmaku_history_count({count: False}), 20)
+        self.assertIn('未登录 B 站', page.history_enabled.toolTip())
+        self.assertEqual([page.history_count.itemData(i) for i in range(page.history_count.count())],
+                         [10, 20, 30, 0])
+        labels = dict(CATALOG['danmaku'])['弹幕字体与记录'].split('|')
+        for control in (page.history_enabled, page.history_count, page.history_divider):
+            self.assertIn(control.accessibleName(), labels)
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        for key, change in ((count, lambda: page.history_count.setCurrentIndex(3)),
+                            (divider, page.history_divider.click), (enabled, page.history_enabled.click)):
+            change()
+            self.dialog.auto_save.flush()
+            self.assertEqual(requested[-1]['settings'], {key: 0 if key == count else False})
+            self.dialog.auto_save.acknowledge()
+
+        reopened = DanmakuSettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertFalse(reopened.history_count.isEnabled())
+        self.assertFalse(reopened.history_divider.isEnabled())
+        self.assertEqual(reopened.history_count.currentText(), '全部')
+        self.assertFalse(reopened.history_divider.isChecked())
+        reopened.reset()
+        self.assertTrue(reopened.history_count.isEnabled())
+        self.assertTrue(reopened.history_divider.isEnabled())
+        self.assertEqual({key: reopened.values()[key] for key in defaults}, defaults)
 
     def test_mixed_danmaku_appearance_saves_independently_and_resets(self):
         from ddm.settings_danmaku import DanmakuSettingsPage
@@ -1943,6 +2066,25 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(plugin_edit.text(), 'plugin-owned')
         self.assertIs(page.recording_mode_layout.itemAt(0).widget(), supplement)
 
+    def test_directory_picker_keeps_session_choices_and_cancel_does_not_change_path(self):
+        from PySide6.QtWidgets import QMenu
+        from ddm.settings_recording import RecordingSettingsPage
+        page = RecordingSettingsPage({'recording_dir': 'D:/Old'})
+        self.addCleanup(page.deleteLater)
+        self.assertTrue(page.directory.isClearButtonEnabled())
+        page._remember_dir('D:/New')
+        page._remember_dir('D:/New')
+        page._browse()
+        menu = page.browse.findChild(QMenu)
+        self.assertEqual(len(menu.actions()), 4)
+        menu.close()
+        self.assertEqual(page.directory.text(), 'D:/Old')
+        page._browse()
+        menu = page.browse.findChildren(QMenu)[-1]
+        menu.actions()[0].trigger()
+        menu.close()
+        self.assertEqual(page.directory.text(), 'D:/New')
+
     def test_recording_controls_save_native_deltas_and_reopen_without_touching_plugin_fields(self):
         from ddm.settings_recording import RecordingSettingsPage
         page = self.page('recording')
@@ -2051,29 +2193,30 @@ class SettingsLayoutTests(unittest.TestCase):
         header = page.layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['菜单管理'])
         close_card = self.dialog.general_page.window_options
-        self.assertEqual(close_card.close_behavior.buttons['tray'].toolTip(), '右键打开托盘菜单，双击显示或隐藏窗口。')
+        self.assertEqual(close_card.close_behavior.buttons['tray'].toolTip(), '右键打开托盘菜单，双击将窗口置于前台。')
         self.assertTrue(close_card.isAncestorOf(self.dialog.general_page._checks['keep_screen_awake']))
         pause_hint = '仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。'
         self.assertEqual(close_card.pause_playback.toolTip(), pause_hint)
         self.assertEqual(close_card.grid.itemAtPosition(2, 0).widget().toolTip(), pause_hint)
         self.assertEqual(page.tray_menu.checks['toggle'].toolTip(), '在托盘菜单中提供显示和隐藏窗口的入口。')
         self.assertEqual(page.preview_audio.toolTip(), '点击直播格调节音量或静音。')
-        for menu_editor in (page.tile_menu, page.tray_menu):
-            self.assertEqual(menu_editor.layout().itemAt(0).widget().text(), '拖动排序，关掉开关可隐藏菜单项。')
+        self.assertEqual(page.tray_menu.layout().itemAt(0).widget().text(), '拖动排序，关掉开关可隐藏菜单项。')
         editor = page.tile_menu
+        group = editor.categories.groups['播放与画质']
+        self.assertTrue(group.body.isHidden())
+        group.header.click()
         editor.move_before('reload', 'mute')
-        editor.checks['reload'].setChecked(False)
+        group.checks['reload'].setChecked(False)
         before = editor.values()
         for width in (760, 1200):
             self.dialog.resize(width, 800)
             settle()
             self.assertEqual(editor.values(), before)
-            self.assertTrue(editor.items.isVisible())
             self.assertTrue(editor.preview.isVisible())
+            self.assertTrue(group.body.isVisible())
             self.assertNotIn('reload', dict(editor.preview.rows()))
-            self.assertIn('reload', dict(editor.items.rows()))
-            self.assertIs(editor.preview.choices, editor._choices)
-            self.assertTrue(editor.checks['reload'].isVisible())
+            self.assertTrue(all(any(row is full for full in editor._choices) for row in editor.preview.choices))
+            self.assertFalse(group.checks['reload'].isChecked())
 
     def test_tray_cards_and_menu_controls_fit_narrow_wide_and_large_fonts(self):
         from ddm.dialogs import TraySettingsPage
@@ -2087,9 +2230,12 @@ class SettingsLayoutTests(unittest.TestCase):
             try:
                 self.assertIsInstance(self.dialog.general_page.window_options.close_behavior, SegmentedControl)
                 self.assertIsInstance(self.dialog.general_page.window_options.pause_playback, ToggleSwitch)
-                self.assertTrue(all(isinstance(check, ToggleSwitch) for check in page.tile_menu.checks.values()))
+                categories = page.tile_menu.categories
+                group = categories.groups['播放与画质']
+                self.assertTrue(all(isinstance(check, ToggleSwitch) for check in group.checks.values()))
                 changed = []
                 page.tile_menu.changed.connect(lambda: changed.append(True))
+                group.header.click()
                 before = page.values()
                 for width in (500, 1600, 500):
                     page.resize(width, 800)
@@ -2098,7 +2244,9 @@ class SettingsLayoutTests(unittest.TestCase):
                     self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
                     expected = 2 if width == 1600 else 1
                     self.assertEqual(page.sections.columns, expected)
-                    for widget in (page.tile_menu.items, page.tile_menu.preview, *page.tile_menu.checks.values()):
+                    for widget in (page.tile_menu.preview, categories, *group.checks.values()):
+                        if widget.isHidden():
+                            continue
                         self.assertTrue(page.scroll.widget().rect().contains(
                             widget.mapTo(page.scroll.widget(), widget.rect().topLeft())))
                         self.assertTrue(page.scroll.widget().rect().contains(
@@ -2106,18 +2254,16 @@ class SettingsLayoutTests(unittest.TestCase):
                     self.assertEqual(page.values(), before)
                     self.assertEqual(changed, [])
                     self.assertEqual(page.findChildren(QScrollArea), [page.scroll])
-                    preview = page.tile_menu.preview
-                    self.assertGreaterEqual(preview.width(), 260)
-                    self.assertLessEqual(preview.width(), 300)
                     menu_card = page.sections.section('menu')
-                    for widget in (preview, page.tile_menu.items):
+                    for widget in (page.tile_menu.preview, group.header, group.body, categories):
                         bottom = widget.mapTo(menu_card, widget.rect().bottomRight())
                         self.assertTrue(menu_card.rect().contains(bottom),
                                         (font_size, width, type(widget).__name__, menu_card.rect(), bottom))
+                    preview = page.tile_menu.preview
                     if width == 500:
-                        self.assertLess(preview.geometry().bottom(), page.tile_menu.items.y())
+                        self.assertLess(preview.geometry().bottom(), categories.y())
                     else:
-                        self.assertLess(preview.geometry().right(), page.tile_menu.items.x())
+                        self.assertLess(preview.geometry().right(), categories.x())
                 page.reset()
                 self.assertNotIn('close_behavior', page.values())
                 self.assertNotIn('tray_pause_playback', page.values())
@@ -2137,21 +2283,21 @@ class SettingsLayoutTests(unittest.TestCase):
         options.close_behavior.buttons['tray'].click()
         options.pause_playback.setChecked(False)
         editor = page.tile_menu
-        rows = dict(editor.items.rows())
+        rows = dict(editor.preview.rows())
         start = rows['reload'].center().toPoint()
         end = rows['quality'].topLeft().toPoint() + QPoint(25, 1)
-        QTest.mousePress(editor.items, Qt.LeftButton, pos=start)
-        QTest.mouseMove(editor.items, end)
-        QTest.mouseRelease(editor.items, Qt.LeftButton, pos=end)
+        QTest.mousePress(editor.preview, Qt.LeftButton, pos=start)
+        QTest.mouseMove(editor.preview, end)
+        QTest.mouseRelease(editor.preview, Qt.LeftButton, pos=end)
         ids = [entry['id'] for entry in editor.values()]
         self.assertLess(ids.index('reload'), ids.index('quality'))
-        editor.checks['plugins'].click()
-        editor.select_item('plugins')
-        editor.move_item(-1)
-        self.assertEqual(editor.items.selected, 'plugins')
-        self.assertEqual(editor.preview.selected, 'plugins')
-        self.assertNotIn('plugins', dict(editor.preview.rows()))
-        self.assertFalse(next(entry for entry in editor.values() if entry['id'] == 'plugins')['enabled'])
+        self.assertEqual(editor.preview.selected, 'reload')
+        group = editor.categories.groups['录制与回放']
+        group.header.click()
+        group.checks['instant_replay'].click()
+        self.assertNotIn('instant_replay', dict(editor.preview.rows()))
+        self.assertFalse(group.checks['instant_replay'].isChecked())
+        self.assertFalse(next(entry for entry in editor.values() if entry['id'] == 'instant_replay')['enabled'])
         self.assertTrue(self.dialog.auto_save.timer.isActive())
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {**options.values(), 'tile_context_menu': page.values()['tile_context_menu']})
@@ -2178,7 +2324,7 @@ class SettingsLayoutTests(unittest.TestCase):
         from ddm.tile_widgets import Tile
 
         editor = self.page(self.dialog.PAGE_INDEX['tray']).tile_menu
-        switch = editor.checks[OPEN_ROOM_BROWSER]
+        switch = editor.categories.groups['播放与画质'].checks[OPEN_ROOM_BROWSER]
         self.assertFalse(switch.isChecked())
         editor.set_choices([{'id': 'reload', 'enabled': True}])
         self.assertFalse(switch.isChecked())
@@ -2340,7 +2486,8 @@ class SettingsLayoutTests(unittest.TestCase):
                         self.assertTrue(editor.isVisible())
                         self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
                         card = page.sections.section(kind)
-                        for child in (editor.preview, editor.items):
+                        other = editor.categories if editor is page.tile_menu else editor.items
+                        for child in (other, editor.preview):
                             self.assertTrue(card.rect().contains(child.mapTo(card, child.rect().bottomRight())),
                                             (font_size, width, kind, child.geometry(), card.rect()))
                         self.assertEqual(page.values(), before)

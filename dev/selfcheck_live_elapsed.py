@@ -191,6 +191,121 @@ class LiveElapsedTests(unittest.TestCase):
         tile.set_controls_visible(True)
         self.assertFalse(tile.time_badge.isHidden())
 
+    def test_lock_close_tracks_this_lock_only_and_keeps_replacement(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        window, tile = self.live_window()
+        self.status(window, live=False)
+        status = window.room_status
+        lock = dict(is_locked=True, lock_till=int(time.time()) + 300)
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        self.assertTrue(tile.lock_banner.isVisible())
+        QTest.mouseClick(tile.lock_banner.close_button, Qt.LeftButton)
+        self.assertTrue(tile.lock_banner.isHidden())
+        self.assertTrue(tile.replace_room_button.isVisible())
+        self.status(window, live=False)
+        status._interruption_result('7001', {}, 'ROOM_LOCK')
+        status._interruption_result('7001', dict(lock), 'ROOM_LOCK')
+        self.assertTrue(tile.lock_banner.isHidden())
+        lock['lock_till'] += 60
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        self.assertTrue(tile.lock_banner.isVisible())
+        tile.lock_banner.close_button.click()
+        self.status(window, live=True)
+        self.status(window, live=False)
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        self.assertTrue(tile.lock_banner.isVisible())
+        self.status(window, live=True)
+        self.assertTrue(tile.lock_banner.isHidden())
+        self.assertNotIn('封禁', tile._status_text)
+
+    def test_lock_does_not_return_after_playback_and_late_result(self):
+        window, tile = self.live_window()
+        self.status(window, live=False)
+        status = window.room_status
+        lock = dict(is_locked=True, lock_till=int(time.time()) + 300)
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        self.assertTrue(tile.lock_banner.isVisible())
+        tile.room['live'] = True
+        window._on_player_state(tile, 'playing')
+        self.assertTrue(tile.lock_banner.isHidden())
+        self.assertFalse(status.interruption_text('7001'))
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        self.assertFalse(status.interruption_text('7001'))
+        self.status(window, live=False)
+        self.assertTrue(tile.lock_banner.isHidden())
+
+    def test_hot_swap_keeps_lock_on_offline_tile_only(self):
+        from unittest.mock import Mock, patch
+        window, tile = self.live_window()
+        self.status(window, live=False)
+        other = window.wall.tiles[1]
+        other.set_room(dict(room_id='7002', uname='Other', live=True))
+        other.set_video_active(True)
+        status = window.room_status
+        lock = dict(is_locked=True, lock_till=int(time.time()) + 300)
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        with patch.dict(window.players, {other: Mock(video_fits_16_9=False)}):
+            self.assertTrue(window._hot_swap(tile, other))
+            self.assertIs(window.wall.tiles[0], other)
+            self.assertTrue(other._player_active)
+            self.assertFalse(other.offline_room_actions.isVisible())
+            self.assertIs(window.wall.tiles[1], tile)
+            self.assertTrue(tile.lock_banner.isVisible())
+            status._interruption_result('7001', dict(is_locked=False), 'ROOM_LOCK')
+            self.assertTrue(tile.lock_banner.isHidden())
+
+    def test_lock_stays_with_offline_room_when_tiles_swap(self):
+        window, tile = self.live_window()
+        self.status(window, live=False)
+        other = window.wall.tiles[1]
+        other.set_room(dict(room_id='7002', uname='Other', live=False))
+        lock = dict(is_locked=True, lock_till=int(time.time()) + 300)
+        status = window.room_status
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        window.start_tile.side_effect = lambda t: window.stream_playback.start_tile(t, resolver_type=None)
+        window._on_grid_tile_swap(tile, other)
+        self.assertEqual(tile.room['room_id'], '7002')
+        self.assertEqual(other.room['room_id'], '7001')
+        self.assertTrue(tile.lock_banner.isHidden())
+        self.assertIn('临时封禁', other._status_text)
+        other.lock_banner.close_button.click()
+        window._on_grid_tile_swap(other, tile)
+        self.status(window, live=False)
+        self.assertTrue(tile.lock_banner.isHidden())
+        self.assertTrue(other.lock_banner.isHidden())
+        tile.set_room(dict(room_id='7003', uname='New', live=True))
+        status._interruption_result('7001', lock, 'ROOM_LOCK')
+        self.assertTrue(tile.lock_banner.isHidden())
+        self.assertEqual(tile._status_text, '')
+
+    def test_lock_banner_enters_once_above_replace_and_resets(self):
+        from unittest.mock import patch
+        window, tile = self.live_window()
+        self.status(window, live=False)
+        with patch('ddm.motion.enabled', return_value=True):
+            tile.set_status('直播间临时封禁\n至 12-30 20:00')
+        banner = tile.lock_banner
+        actions = tile.offline_room_actions
+        start = actions.y()
+        banner.animation.setCurrentTime(banner.animation.duration())
+        self.assertGreater(actions.y(), start)
+        self.assertFalse(banner.isHidden())
+        self.assertTrue(tile.offline_room_status.isHidden())
+        self.assertGreater(tile.replace_room_button.y(), banner.geometry().bottom())
+        self.assertLessEqual(abs(tile.replace_room_button.geometry().center().x() - banner.geometry().center().x()), 1)
+        end = actions.pos()
+        tile._layout_cover()
+        self.assertEqual(actions.pos(), end)
+        tile.set_status('未开播')
+        self.assertTrue(banner.isHidden())
+        self.assertFalse(tile.offline_room_status.isHidden())
+        with patch('ddm.motion.enabled', return_value=False):
+            tile.set_status('直播间已锁定')
+        self.assertGreaterEqual(actions.y(), 0)
+        tile.set_video_active(True)
+        self.assertTrue(actions.isHidden())
+
     def test_offline_clears_previous_session_time_from_tile_and_sidebar(self):
         window, tile = self.live_window()
         self.status(window, start=int(time.time()) - 600)

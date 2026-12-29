@@ -400,6 +400,46 @@ class PaneDanmakuTests(unittest.TestCase):
         self.app.sendPostedEvents(None, QEvent.DeferredDelete)
         self.assertEqual(original.edit.text(), '画面草稿')
 
+    def test_source_change_does_not_focus_send_bar(self):
+        from ddm import motion
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        first, second = host.wall.tiles[:2]
+        host._on_video_danmaku_settings_changed({'danmaku_float_send_bar': True})
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(first)
+        panel, = panes.floating
+        picker = panel.source_picker
+        self.app.setActiveWindow(panel.window())
+        panel.body.setFocus()
+        self.app.processEvents()
+        for animated, target in ((False, second), (True, first)):
+            with self.subTest(animated=animated), patch.object(motion, 'enabled', return_value=animated):
+                picker.set_expanded(True, animate=False)
+                button = picker.buttons[target]
+                QTest.mouseClick(button, Qt.LeftButton)
+                self.assertIs(panes.target(panel), target)
+                editor = next(c.edit for c in panel.composer_bar.findChildren(DanmakuComposer)
+                              if c.edit.isVisible())
+                self.assertTrue(panel.body.hasFocus())
+                self.assertFalse(editor.hasFocus())
+                QTest.mouseClick(editor, Qt.LeftButton)
+                if animated:
+                    picker.animation.setCurrentTime(picker.animation.duration())
+                self.assertTrue(editor.hasFocus())
+                self.assertFalse(picker.tray.isVisible())
+
+        panes.return_all_floating()
+        host.configure_wall_panes({3: first})
+        self.app.setActiveWindow(host)
+        panel = panes.panels[3]
+        picker = panel.source_picker
+        picker.set_expanded(True, animate=False)
+        QTest.mouseClick(picker.buttons[second], Qt.LeftButton)
+        picker.animation.setCurrentTime(picker.animation.duration())
+        self.assertIs(panes.target(panel), second)
+        self.assertTrue(panel.body.hasFocus())
+
     def test_float_send_bar_toggle_updates_all_windows_and_preserves_video_editors(self):
         host = self.wall_window()
         panes = host.wall.pane_danmaku
@@ -1516,7 +1556,7 @@ class PaneDanmakuTests(unittest.TestCase):
     def test_legacy_seamless_only_removes_inner_gaps(self):
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
-                state = {'plugins_enabled': [], 'settings': {'wall_seamless': enabled}}
+                state = {'plugins_enabled': [], 'settings': {'wall_seamless': enabled, 'close_behavior': 'exit'}}
                 window = MainWindow([], [], layout_id='2x2', state=state)
                 self.addCleanup(self.close_window, window)
                 self.assertEqual(window.wall.grid.spacing(), 0 if enabled else 8)

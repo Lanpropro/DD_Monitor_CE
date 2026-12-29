@@ -1,25 +1,100 @@
 """Image viewing inside the gallery. All navigation stays inside this widget."""
 from math import isfinite
+import re
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QLineEdit, QWidget
 
 from ddm import theme
+from .bewly_buttons import ButtonOutline
 from .bewly_images import Strip, album
 from .bewly_media import picture
-from .bewly_motion import Action, BLUE, blend, foreground, move, tween, ui_font
+from .bewly_motion import Action, BLUE, foreground, move, timing, tween, ui_font
 from .bewly_parts import Item, Surface, icon, label
 
 
-def control(parent, name, text, rect, symbol='', radius=17, color=0):
-    button = Item(parent, text, rect, symbol=symbol, centered=not symbol, inset=0 if not symbol else 12,
-                  radius=radius, ms=0, size=20)
-    button.setAccessibleName(name)
-    button.ink = 'white'
-    button.normal = QColor(0, 0, 0, color)
-    button.highlight = QColor(255, 255, 255, 35) if not color else QColor(0, 0, 0, 178)
-    return button
+class ViewerButton(Action):
+    def __init__(self, parent, name, text, rect, symbol='', radius=17, size=20):
+        super().__init__(text, kind='viewer', ms=0)
+        self.setParent(parent)
+        self.setFixedSize(*rect[2:])
+        self.move(*rect[:2])
+        self.setAccessibleName(name)
+        self.symbol, self.radius, self.icon_size = symbol, radius, size
+        self.normal = QColor(0, 0, 0, 122 if self.width() == 44 else 0)
+        self.highlight = QColor(0, 0, 0, 184)
+        if text:
+            font = ui_font(size)
+            if text == '↻':
+                font.setFamily('Segoe UI Emoji')
+            font.setStyleStrategy(QFont.NoSubpixelAntialias)
+            self.glyph_font = font
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            area = QRectF(self.rect())
+            p.setPen(Qt.NoPen)
+            p.setBrush(self.highlight if self.hover.currentValue() else self.normal)
+            p.drawRoundedRect(area, self.radius, self.radius)
+            if self.symbol:
+                icon(p, self.symbol, area.center().x(), area.center().y(), self.icon_size, 'white')
+            else:
+                p.setPen(Qt.white)
+                p.setFont(self.glyph_font)
+                p.drawText(area, Qt.AlignCenter, self.text())
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.click()
+        elif event.key() in (Qt.Key_Left, Qt.Key_Right):
+            event.ignore()
+        else:
+            super().keyPressEvent(event)
+
+
+class ZoomField(QLineEdit):
+    def __init__(self, parent, opus):
+        super().__init__(parent)
+        self.setGeometry(121 if opus else 127, 10, 64, 30)
+        self.setAlignment(Qt.AlignCenter)
+        self.setAccessibleName('缩放比例')
+        self.setFont(ui_font(13))
+        selected = '111,189,227' if theme.is_light() else '35,119,156'
+        self.setStyleSheet('QLineEdit{background:transparent;border:none;padding:0 4px;color:white;font-size:13px;'
+                           f'selection-color:white;selection-background-color:rgba({selected},173);}}')
+        self.tint = tween(self, 150, lambda _: self.update(), 'ease' if opus else 'standard')
+        self.tint.setEndValue(0.)
+        self.first_press = False
+
+    def event(self, event):
+        if event.type() in (QEvent.Enter, QEvent.Leave, QEvent.FocusIn, QEvent.FocusOut):
+            active = (event.type() in (QEvent.Enter, QEvent.FocusIn)
+                      or (event.type() == QEvent.Leave and self.hasFocus())
+                      or (event.type() == QEvent.FocusOut and self.underMouse()))
+            if self.tint.endValue() != active:
+                move(self.tint, active)
+        return super().event(event)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.first_press = event.reason() == Qt.MouseFocusReason
+        self.selectAll()
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        if self.first_press:
+            self.first_press = False
+            self.selectAll()
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, round(36*self.tint.currentValue())))
+            p.drawRoundedRect(QRectF(self.rect()), 15, 15)
+        super().paintEvent(event)
 
 
 class Viewer(QWidget):
@@ -28,7 +103,8 @@ class Viewer(QWidget):
     def __init__(self, parent, images, opus=False):
         super().__init__(parent)
         self.setFixedSize(parent.size())
-        self.setFocusPolicy(Qt.StrongFocus)
+        # The viewer takes focus on open but, like tabindex=-1, is not a Tab stop.
+        self.setFocusPolicy(Qt.ClickFocus)
         self.images = images
         self.opus = opus
         self.page = 0
@@ -38,34 +114,35 @@ class Viewer(QWidget):
         self.current = (self.scale, self.rotation, self.pan)
         self.drag = None
         self.transition = tween(self, 120, self.interpolate, 'out')
+        # The opus drawer paints the viewer before focusing it on the next frame.
+        self.focus_delay = tween(self, 17 if opus else 0, lambda _: self.update(), 'linear')
         self.setCursor(Qt.OpenHandCursor)
-        self.exit = control(self, '关闭', '', (20, 20, 44, 44), 'close', 22, 122)
+        self.exit = ViewerButton(self, '关闭', '×' if opus else '', (20, 20, 44, 44),
+                                 '' if opus else 'tabler:x', 22, 28 if opus else 28.8)
         self.exit.clicked.connect(self.dismiss)
         for dx, symbol, title in ((-1, 'left', '上一张'), (1, 'right', '下一张')):
             x = 16 if dx < 0 else self.width()-60
-            b = control(self, title, '', (x, self.height()//2-28, 44, 56), symbol, 8, 122)
+            b = ViewerButton(self, title, '', (x, self.height()//2-28, 44, 56),
+                             'tabler:chevron-'+symbol, 10 if opus else 8, 24 if opus else 38.4)
             b.clicked.connect(lambda _, d=dx: self.select(self.page+d))
-        self.bar = Surface(317 if opus else 329, 50, 25, 'rgba(0,0,0,145)', False, self)
+        self.bar = Surface(317 if opus else 329, 50, 25, f'rgba(0,0,0,{140 if opus else 148})', False, self)
         self.bar.move((self.width()-self.bar.width())//2, self.height()-74)
         self.counter = label(self.bar, '', (12, 16, 48, 18), 13, 'white', align=Qt.AlignCenter)
         Surface(1, 24, 0, 'rgba(255,255,255,61)', False, self.bar).move(70 if opus else 72, 13)
-        self.zoom = QLineEdit(self.bar)
-        self.zoom.setGeometry(120 if opus else 128, 10, 64, 30)
-        self.zoom.setAlignment(Qt.AlignCenter)
-        self.zoom.setAccessibleName('缩放比例')
-        self.zoom.setStyleSheet('QLineEdit{background:transparent;border:none;border-radius:6px;'
-                                'padding:0;color:white;font-size:13px;}'
-                                'QLineEdit:hover,QLineEdit:focus{background:rgba(255,255,255,28);}')
-        self.zoom.editingFinished.connect(self.apply_zoom)
+        self.zoom = ZoomField(self.bar, opus)
         self.zoom.installEventFilter(self)
         actions = (('缩小', '−', lambda: self.rescale(self.scale-.25)),
                    ('放大', '+', lambda: self.rescale(self.scale+.25)),
                    ('适应窗口', '1:1', lambda: self.reset()), ('顺时针旋转', '↻', self.rotate))
         self.tools = []
-        for x, (title, text, callback) in zip((80, 190, 230, 270) if opus else (86, 200, 242, 284), actions):
-            b = control(self.bar, title, text, (x, 8, 34, 34))
+        for x, (title, text, callback) in zip((81, 191, 231, 271) if opus else (85, 199, 241, 283), actions):
+            b = ViewerButton(self.bar, title, text, (x, 8, 34, 34))
             b.clicked.connect(callback)
             self.tools.append(b)
+        QWidget.setTabOrder(self.tools[0], self.zoom)
+        if opus:
+            for button in self.findChildren(ViewerButton):
+                ButtonOutline(button, button.radius)
         self.hide()
 
     def show_image(self, i):
@@ -78,15 +155,18 @@ class Viewer(QWidget):
             if self.initial_fade:
                 # The thumbnail rail continues fading behind the open viewer.
                 bare = QPixmap(host.size())
-                host.render(bare, renderFlags=QWidget.DrawWindowBackground)
+                with QPainter(bare) as painter:
+                    host.draw_stage(painter)
                 self.bare = bare.scaled(*reduced)
         self.select(i, animate=False)
         self.show()
         self.raise_()
+        self.focus_delay.start()
         self.setFocus()
 
     def dismiss(self):
         self.transition.stop()
+        self.focus_delay.stop()
         self.hide()
         self.closed.emit()
 
@@ -126,17 +206,23 @@ class Viewer(QWidget):
         self.update()
 
     def apply_zoom(self):
-        try:
-            value = float(self.zoom.text().replace('%', '').strip())/100
-        except ValueError:
-            value = 0
+        # Both viewers strip whitespace and percent signs before Number.parseFloat.
+        raw = re.sub(r'[%\s]', '', self.zoom.text())
+        number = re.match(r'[+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?', raw)
+        value = float(number[0])/100 if number else 0
         self.rescale(value if isfinite(value*100) and value > 0 else self.scale)
 
     def eventFilter(self, obj, event):
+        if obj == self.zoom and event.type() == QEvent.FocusOut:
+            if self.zoom.text() != f'{int(self.scale*100+.5)}%':
+                self.apply_zoom()
         if obj == self.zoom and event.type() == QEvent.KeyPress:
-            if event.key() in (Qt.Key_Escape, Qt.Key_Enter, Qt.Key_Return):
-                if event.key() == Qt.Key_Escape:
-                    self.zoom.setText(f'{int(self.scale*100+.5)}%')
+            if event.key() in (Qt.Key_Enter, Qt.Key_Return):
+                self.apply_zoom()
+                self.zoom.selectAll()
+                return True
+            if event.key() == Qt.Key_Escape:
+                self.zoom.setText(f'{int(self.scale*100+.5)}%')
                 self.setFocus()
                 return True
         return False
@@ -214,6 +300,21 @@ class Viewer(QWidget):
             p.fillRect(self.rect(), QColor(18, 18, 18, 184 if self.opus else 194))
             p.setTransform(self.placement())
             p.drawPixmap(0, 0, self.images[self.page])
+            p.resetTransform()
+            p.setRenderHint(QPainter.Antialiasing)
+            if self.hasFocus() and self.focus_delay.currentTime() == self.focus_delay.duration():
+                p.setPen(QPen(QColor(0, 161, 214, 204), 2))
+                p.drawRect(QRectF(self.rect()))
+            p.setPen(Qt.NoPen)
+            rect = QRectF(self.bar.geometry())
+            exterior = QPainterPath()
+            exterior.addRect(QRectF(self.rect()))
+            exterior.addRoundedRect(rect, 25, 25)
+            p.setClipPath(exterior)
+            shadow = rect.translated(0, 8)
+            for i in range(-24, 25):
+                p.setBrush(QColor(0, 0, 0, 2 if abs(i) < 14 else 1))
+                p.drawRoundedRect(shadow.adjusted(-i, -i, i, i), 25+i, 25+i)
 
 
 class ImageHost(QWidget):
@@ -264,9 +365,8 @@ class Thumb(Action):
     def __init__(self, gallery, i):
         super().__init__('', kind='thumb', ms=180)
         self.setParent(gallery)
-        self.setFocusPolicy(Qt.TabFocus)
         self.setFixedSize(44, 44)
-        self.setAccessibleName(f'第 {i+1} 张')
+        self.setAccessibleName(f'查看第 {i+1} 张')
         self.index = i
         self.clicked.connect(lambda: gallery.select(i))
 
@@ -274,11 +374,10 @@ class Thumb(Action):
         gallery = self.parentWidget()
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setOpacity(gallery.fade.currentValue())
+            active = self.index == gallery.previous
+            p.setOpacity(gallery.fade.currentValue() * (1 if active else .88))
             picture(p, QRectF(2, 2, 40, 40), gallery.images[self.index], 6)
-            active = self.index == gallery.page
-            edge = QColor(BLUE) if active else blend(QColor(255, 255, 255, 140), Qt.white,
-                                                     self.hover.currentValue())
+            edge = QColor(BLUE) if active else QColor(255, 255, 255, 140)
             p.setPen(QPen(edge, 2))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(QRectF(1, 1, 42, 42), 7, 7)
@@ -290,55 +389,94 @@ class Opus(QWidget):
         super().__init__()
         self.setFixedSize(720, 476)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.pressed_page = None
         self.images = album()
         self.page = self.previous = 0
         self.direction = 1
+        self.wheel_delta = 0
+        self.wheel_reset = QTimer(self, singleShot=True, interval=220)
+        self.wheel_lock = QTimer(self, singleShot=True, interval=520)
+        self.outlined = None
         self.slide = tween(self, 320, lambda _: self.update())
         self.slide.finished.connect(self.settle)
         self.fade = tween(self, 180, self.reveal, 'ease')
-        self.thumbs = [Thumb(self, i) for i in range(len(self.images))]
         self.arrows = []
         for dx, name in ((-1, '上一张'), (1, '下一张')):
-            button = Item(self, '', (10 if dx < 0 else 674, 220, 36, 36), inset=8, radius=18,
+            button = Item(self, '', (10 if dx < 0 else 674, 220, 36, 36), inset=9, radius=18, ms=150,
                           symbol='tabler:chevron-left' if dx < 0 else 'tabler:chevron-right')
+            button.icon_size = 18
+            button.setFocusPolicy(Qt.StrongFocus)
+            button.setProperty('outerFocus', True)
+            button.hover.setEasingCurve(timing('ease'))
             button.setAccessibleName(name)
             button.clicked.connect(lambda _, d=dx: self.select(self.page+d))
             self.arrows.append(button)
+        self.thumbs = [Thumb(self, i) for i in range(len(self.images))]
         self.viewer = Viewer(self, self.images, True)
         self.viewer.closed.connect(self.restore)
         self.fade.valueChanged.connect(self.viewer.update)
         self.fade.setEndValue(0.)
         self.reveal(0)
+        for widget in (self, *self.arrows, *self.thumbs):
+            widget.installEventFilter(self)
 
     def reveal(self, t):
+        # Opacity zero still has keyboard targets. Only the modal removes them.
+        self.update()
         for i, b in enumerate(self.thumbs):
-            b.setVisible(t > 0)
             b.move(12+i*52, round(428-8*t))
             b.update()
         for b in self.arrows:
-            b.setVisible(t > 0)
             b.normal = QColor(0, 0, 0, round(115*t))
             b.highlight = QColor(0, 0, 0, round(166*t))
             b.ink = QColor(255, 255, 255, round(255*t))
             b.update()
 
+    def update_navigation(self):
+        focused = any(w.hasFocus() for w in (self, *self.arrows, *self.thumbs))
+        visible = self.viewer.isHidden() and (self.underMouse() or focused)
+        if self.fade.endValue() != visible:
+            move(self.fade, visible)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.FocusIn, QEvent.FocusOut):
+            keyboard = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+            self.outlined = obj if obj is not self and event.type() == QEvent.FocusIn and keyboard else None
+            self.update_navigation()
+            self.update()
+        elif event.type() == QEvent.MouseButtonPress:
+            self.outlined = None
+            self.update()
+        elif event.type() == QEvent.KeyPress and obj is not self:
+            self.outlined = obj
+            self.update()
+            if event.key() in (Qt.Key_Left, Qt.Key_Right):
+                self.keyPressEvent(event)
+                return True
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+                obj.click()
+                return True
+        return super().eventFilter(obj, event)
+
     def enterEvent(self, event):
         if self.viewer.isHidden():
-            move(self.fade, 1)
+            self.setFocus(Qt.MouseFocusReason)
+            self.update_navigation()
 
     def leaveEvent(self, event):
-        move(self.fade, 0)
+        # The stage gives up its own focus, but a focused button keeps the rail visible.
+        if self.hasFocus():
+            self.clearFocus()
+        self.update_navigation()
 
     def select(self, page):
         page %= len(self.images)
-        if page == self.page:
+        if page == self.page or self.previous != self.page:
             return
-        self.slide.stop()
+        self.wheel_delta = 0
         self.previous, self.page = self.page, page
         self.direction = 1 if page == (self.previous+1) % len(self.images) else -1
-        for b in self.thumbs:
-            b.update()
         self.slide.start()
 
     def settle(self):
@@ -346,60 +484,120 @@ class Opus(QWidget):
         self.update()
 
     def restore(self):
-        self.slide.stop()
-        self.page = self.viewer.page
-        self.settle()
-        self.setFocus()
-        move(self.fade, self.underMouse())
+        self.select(self.viewer.page)
+        for button in (*self.arrows, *self.thumbs):
+            button.show()
+        if self.underMouse():
+            self.setFocus(Qt.MouseFocusReason)
+        self.update_navigation()
 
-    def open(self):
+    def open(self, page=None):
         self.slide.stop()
         self.settle()
         move(self.fade, 0)
-        self.viewer.show_image(self.page)
+        self.viewer.show_image(self.page if page is None else page)
+        for button in (*self.arrows, *self.thumbs):
+            button.hide()
+
+    def page_at(self, point):
+        return next((i for i, rect in self.page_rects() if rect.contains(point)), None)
+
+    def mouseMoveEvent(self, event):
+        self.setCursor(Qt.PointingHandCursor if self.page_at(event.position()) is not None else Qt.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.pressed_page = self.page_at(event.position())
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.open()
+        if event.button() == Qt.LeftButton:
+            page, self.pressed_page = self.pressed_page, None
+            if page is not None and self.page_at(event.position()) == page:
+                self.open(page)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Left, Qt.Key_Right):
             self.select(self.page+(1 if event.key() == Qt.Key_Right else -1))
-        elif event.key() in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return):
-            self.open()
         else:
             super().keyPressEvent(event)
 
     def wheelEvent(self, event):
-        delta = event.angleDelta()
-        if abs(delta.x()) > abs(delta.y()) and abs(delta.x()) >= 24:
-            self.select(self.page+(1 if delta.x() < 0 else -1))
-            event.accept()
-        else:
+        delta = event.pixelDelta() or event.angleDelta()
+        if abs(delta.x()) <= abs(delta.y()):
             super().wheelEvent(event)
+            return
+        event.accept()
+        if self.wheel_lock.isActive() or self.previous != self.page:
+            return
+        if not self.wheel_reset.isActive():
+            self.wheel_delta = 0
+        self.wheel_reset.start()
+        self.wheel_delta -= delta.x()
+        if abs(self.wheel_delta) >= 96:
+            self.wheel_lock.start()
+            self.select(self.page+(1 if self.wheel_delta > 0 else -1))
 
-    def draw_page(self, p, i, offset):
-        img = self.images[i]
-        k = min(self.width()/img.width(), self.height()/img.height())
-        target = QRectF(0, 0, img.width()*k, img.height()*k)
-        target.moveCenter(QPointF(self.width()/2+offset, self.height()/2))
-        p.drawPixmap(target, img, QRectF(img.rect()))
+    def page_rects(self):
+        dx = self.direction*self.width()
+        x = -dx*self.slide.currentValue()
+        pages = ((self.page, 0),) if self.previous == self.page else ((self.previous, x), (self.page, dx+x))
+        for i, offset in pages:
+            img = self.images[i]
+            k = min(self.width()/img.width(), self.height()/img.height())
+            target = QRectF(0, 0, img.width()*k, img.height()*k)
+            target.moveCenter(QPointF(self.width()/2+offset, self.height()/2))
+            yield i, target
+
+    @staticmethod
+    def shadow(p, area, radius):
+        # The translucent counter and the thumbnails have a 2px offset and a 10px blur.
+        p.save()
+        outside = QPainterPath()
+        outside.addRect(area.adjusted(-12, -12, 12, 12))
+        outside.addRoundedRect(area, radius, radius)
+        p.setClipPath(outside, Qt.IntersectClip)
+        for spread, alpha in ((-5, 10), (-3, 10), (-1, 11), (1, 11), (3, 10), (5, 7), (7, 4), (9, 2)):
+            p.setBrush(QColor(0, 0, 0, alpha))
+            p.drawRoundedRect(area.translated(0, 2).adjusted(-spread, -spread, spread, spread),
+                              radius+spread, radius+spread)
+        p.restore()
+
+    def draw_stage(self, p):
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor('#fff' if theme.is_light() else '#35383d'))
+        for i, target in self.page_rects():
+            img = self.images[i]
+            p.drawPixmap(target, img, QRectF(img.rect()))
+        p.setPen(Qt.NoPen)
+        area = QRectF(672.8, 441.6, 35.2, 22.4)
+        self.shadow(p, area, 11)
+        p.setBrush(QColor(0, 0, 0, 107))
+        p.drawRoundedRect(area, 11, 11)
+        p.setFont(ui_font(12))
+        p.setPen(Qt.white)
+        p.drawText(area, Qt.AlignCenter, f'{self.previous+1}/{len(self.images)}')
 
     def paintEvent(self, event):
         with QPainter(self) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-            p.fillRect(self.rect(), QColor('#fff' if theme.is_light() else '#35383d'))
-            if self.previous != self.page:
-                dx = self.direction*self.width()
-                x = -dx*self.slide.currentValue()
-                self.draw_page(p, self.previous, x)
-                self.draw_page(p, self.page, dx+x)
-            else:
-                self.draw_page(p, self.page, 0)
-            p.setBrush(QColor(0, 0, 0, 107))
-            p.setPen(Qt.NoPen)
-            area = QRectF(673, 442, 35, 22)
-            p.drawRoundedRect(area, 11, 11)
-            p.setFont(ui_font(12))
-            p.setPen(Qt.white)
-            p.drawText(area, Qt.AlignCenter, f'{self.page+1}/{len(self.images)}')
+            self.draw_stage(p)
+            if self.fade.currentValue():
+                p.setPen(Qt.NoPen)
+                p.setOpacity(self.fade.currentValue())
+                if self.outlined in self.arrows:
+                    p.setPen(QPen(QColor(0, 161, 214, 102), 2))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawEllipse(QRectF(self.outlined.geometry()).adjusted(-3, -3, 3, 3))
+                    p.setPen(Qt.NoPen)
+                p.setClipRect(QRectF(12, self.thumbs[0].y()-2, 644, 50))
+                for thumb in self.thumbs:
+                    rect = QRectF(thumb.geometry())
+                    if thumb.index == self.previous:
+                        p.setBrush(QColor(BLUE))
+                        p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 9, 9)
+                    else:
+                        self.shadow(p, rect, 8)
+                    if thumb is self.outlined:
+                        p.setPen(QPen(QColor(0, 161, 214, 102), 2))
+                        p.setBrush(Qt.NoBrush)
+                        p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), 11, 11)
+                        p.setPen(Qt.NoPen)

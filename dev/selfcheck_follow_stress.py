@@ -28,20 +28,20 @@ def check_follow_responses():
     html._content = b'<html>temporary error</html>'
     valid = Mock(json=lambda: {'code': 0, 'data': {'list': [{'mid': 10, 'uname': 'Anchor'}]}})
     with patch.object(bili.requests, 'get', side_effect=[html, valid]) as get:
-        assert bili.following(123) == [{'uid': 10, 'uname': 'Anchor'}]
+        assert bili.following(123) == [{'uid': 10, 'uname': 'Anchor', 'face': ''}]
         assert get.call_count == 2 and get.call_args_list[0] == get.call_args_list[1]
 
     empty = Response()
     empty.status_code = 200
     empty._content = b''
-    with patch.object(bili.requests, 'post', return_value=empty) as post:
+    with patch.object(bili.requests, 'get', return_value=empty) as get:
         try:
             bili._live_by_uids([10])
         except RuntimeError as error:
             assert 'B 站直播间信息' in str(error) and 'HTTP 200' in str(error)
         else:
             raise AssertionError('Invalid live lookup must surface a stage-specific failure')
-        assert post.call_count == 2
+        assert get.call_count == 2
 
     blocked = Response()
     blocked.status_code = 412
@@ -97,28 +97,32 @@ def check_edge_cases():
 
 
 def main():
-    faulthandler.dump_traceback_later(30)
+    faulthandler.dump_traceback_later(90)  # Include the production spacing of 120 requests.
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(theme.qss())
     check_follow_responses()
     check_edge_cases()
     report = {'fixture_follows': 3000, 'fixture_rooms': 750, 'stages': {}}
-    calls = []
+    calls, page_times, batch_times = [], [], []
     # Spread broadcasters over ALL pages, including the final page.
     def get(url, **kwargs):
+        if url.endswith('/get_status_info_by_uids'):
+            return lookup(url, **kwargs)
         assert url.endswith('/x/relation/followings'), url
         page, size = kwargs['params']['pn'], kwargs['params']['ps']
+        page_times.append(time.monotonic())
         calls.append(page)
         time.sleep(.002)  # Simulated I/O, not a real Bilibili latency claim.
         items = [{'mid': i, 'uname': f'Anchor {i:04d}'}
                  for i in range((page - 1) * size + 1, min(page * size, 3000) + 1)]
         return Mock(json=lambda: {'code': 0, 'data': {'list': items, 'total': 3000}})
 
-    def post(url, **kwargs):
+    def lookup(url, **kwargs):
         assert url.endswith('/get_status_info_by_uids'), url
-        ids = json.loads(kwargs['data'])['uids']
-        assert len(ids) <= 100
+        batch_times.append(time.monotonic())
+        ids = kwargs['params']['uids[]']
+        assert len(ids) <= 50
         time.sleep(.002)
         return Mock(json=lambda: {'code': 0, 'data': {
             str(i): dict(room_id=10000+i, uname=f'Anchor {i:04d}',
@@ -156,7 +160,7 @@ def main():
     with ExitStack() as stack:
         stack.enter_context(patch('requests.sessions.Session.request', side_effect=AssertionError('Unexpected network')))
         stack.enter_context(patch.object(bili.requests, 'get', side_effect=get))
-        stack.enter_context(patch.object(bili.requests, 'post', side_effect=post))
+        stack.enter_context(patch.object(bili.requests, 'post', side_effect=AssertionError))
         stack.enter_context(patch.object(bili, 'my_uid', return_value=123))
         with patch('ddm.app.QTimer.singleShot'):
             owner = MainWindow([], [], state={'plugins_enabled': []})
@@ -179,6 +183,13 @@ def main():
             measure('load_and_present', load)
             page = dialog.page
             report['pages_read'] = len(calls)
+            report['room_batches'] = len(batch_times)
+            from ddm.bili_follow import FollowRead
+            for name, stamps, interval in (('pages', page_times, FollowRead.PAGE_INTERVAL),
+                                           ('batches', batch_times, FollowRead.BATCH_INTERVAL)):
+                gap = min(b - a for a, b in zip(stamps, stamps[1:]))
+                report[name + '_min_interval_ms'] = round(1000 * gap, 2)
+                assert gap >= interval - .02, (name, gap, interval)
             report['rooms_loaded'] = page.list.count()
             # Independently exercise the requested 750-row UI even on truncated baselines.
             rooms = [dict(room_id=str(10000+i), uname=f'Anchor {i:04d}', live=i % 8 == 0)
@@ -222,7 +233,8 @@ def main():
     output.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2), flush=True)
     assert report['rooms_loaded'] == 750, '3000 follows must not truncate to the first 1000'
-    assert report['pages_read'] == 60
+    assert calls == list(range(1, 61))
+    assert report['room_batches'] == 60
     assert report['stages']['avatar_750']['elapsed_ms'] < 250
     assert report['stages']['import_750']['max_event_gap_ms'] < 250
     faulthandler.cancel_dump_traceback_later()

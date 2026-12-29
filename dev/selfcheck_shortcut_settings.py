@@ -79,6 +79,16 @@ class ShortcutSettingsTests(unittest.TestCase):
                          ['home', 'general', 'fullscreen', 'wheel', 'pip', 'custom_layout', 'drawing'])
         self.assertEqual(page.values(), before)
 
+    def test_edit_button_and_escape_keep_original_binding(self):
+        page = self.page({'mute': 'M'})
+        field = page._edits['mute']
+        button = next(b for b in page._rows['mute'].findChildren(QPushButton) if b.kind == 'edit')
+        button.click()
+        self.assertTrue(field.hasFocus())
+        QTest.keyClick(field, Qt.Key_K)
+        QTest.keyClick(field, Qt.Key_Escape)
+        self.assertEqual(field.keySequence(), QKeySequence('M'))
+
     def test_keyboard_mouse_binding_disabled_values_and_reset_keep_original_contract(self):
         page = self.page({'focus': '', 'volume_up': 'Alt+WheelUp'})
         self.assertFalse(page._row_toggles['focus'].isChecked())
@@ -193,14 +203,16 @@ class ShortcutSettingsTests(unittest.TestCase):
                                    '点击输入框，再按下新快捷键。')
                     self.assertEqual(edit.toolTip(), instruction)
                     self.assertEqual(edit.accessibleDescription(), description)
-                    self.assertEqual(edit.width(), 150)
-                    reset = row.findChild(QPushButton)
-                    for widget in (edit, toggle, reset):
+                    self.assertEqual(edit.width(), 128)
+                    change, reset = row.findChildren(QPushButton)
+                    self.assertEqual((change.kind, reset.kind), ('edit', 'reset'))
+                    for widget in (edit, change, reset, toggle):
                         self.assertTrue(row.rect().contains(widget.geometry().bottomRight()),
                                         (size, width, key, type(widget).__name__, row.rect(), widget.geometry()))
                     self.assertLess(labels[0].geometry().right(), edit.x())
-                    self.assertLess(edit.geometry().right(), toggle.x())
-                    self.assertLess(toggle.geometry().right(), reset.x())
+                    self.assertLess(edit.geometry().right(), change.x())
+                    self.assertLess(change.geometry().right(), reset.x())
+                    self.assertLess(reset.geometry().right(), toggle.x())
                     self.assertLessEqual(max(widget.geometry().center().y() for widget in (edit, toggle, reset))
                                          - min(widget.geometry().center().y() for widget in (edit, toggle, reset)), 1)
             page.hide()

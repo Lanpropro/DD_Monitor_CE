@@ -15,7 +15,7 @@ import time
 
 from PySide6.QtCore import QObject, Qt, Signal
 
-from . import qt_lifecycle
+from . import bili_room_events, qt_lifecycle
 
 from . import bili
 from . import config as config_module
@@ -80,7 +80,24 @@ class DanmakuClient(threading.Thread):
         self._loop = None
         self._client = None
         self._stopped = threading.Event()
+        self.alerts_only = False
         qt_lifecycle.task_created(self, 'receive')
+
+    def load_activities(self):
+        loop, client = self._loop, self._client
+        if loop is None or not client or not client.room_id or self._stopped.is_set():
+            return
+        task = self._load_activities(client)
+        try:
+            asyncio.run_coroutine_threadsafe(task, loop)
+        except RuntimeError:  # The receiver stopped while the GUI processed its status.
+            task.close()
+
+    async def _load_activities(self, client):
+        for event in await asyncio.to_thread(bili_room_events.snapshot, client.room_id):
+            if self._stopped.is_set() or client is not self._client:
+                return
+            self._emit_message(event)
 
     def _emit_message(self, event):
         if self._events is None:
@@ -156,7 +173,7 @@ class DanmakuClient(threading.Thread):
                         return
                     self._emit_status("连接中…")
                     client = _Client(room_id, session=session, on_status=self._emit_status)
-                    client.set_handler(_Handler(self._emit_message))
+                    client.set_handler(_Handler(self._emit_message, self))
                     self._client = client
                     client.start()
                     if self._stopped.is_set():
@@ -350,9 +367,22 @@ class _Client(_ClientBase):
 class _Handler(_HandlerBase):
     """把 blivedm 的回调转成一条条信号（带粉丝牌和表情信息）。"""
 
-    def __init__(self, emit):
+    def __init__(self, emit, receiver=None):
         super().__init__()
         self._emit = emit
+        self._receiver = receiver
+
+    def handle(self, client, command):
+        cmd = command.get('cmd', '').split(':', 1)[0]
+        if cmd not in bili_room_events.COMMANDS:
+            if self._receiver is not None and self._receiver.alerts_only:
+                return
+            return super().handle(client, command)
+        target = command.get('roomid') or command.get('room_id')
+        if not target or str(target) == str(client.room_id):
+            event = bili_room_events.room_event(cmd, command.get('data') or {}, client.room_id)
+            if event:
+                self._emit(event)
 
     def _on_danmaku(self, client, message):
         emoticon = message.emoticon_options_dict if message.dm_type == 1 else {}
@@ -373,6 +403,7 @@ class _Handler(_HandlerBase):
         base = user.get("base")
         face = base.get("face") if isinstance(base, dict) else None
         medal = _medal_info(message)
+        stamp = getattr(message, 'timestamp', 0)
         # privilege_type belongs to this room even without a displayed medal.
         guard = level_number(getattr(message, 'privilege_type', None))
         if medal and guard in (1, 2, 3):
@@ -383,6 +414,8 @@ class _Handler(_HandlerBase):
             "uname": message.uname,
             "face": face or user.get("face") or "",
             "text": message.msg,
+            "message_id": str(extra.get("id_str") or "") if isinstance(extra, dict) else "",
+            "timestamp": stamp // 1000 if isinstance(stamp, int) else 0,
             "dm_type": message.dm_type,
             "emoticon_unique": emoticon.get("emoticon_unique", "") if isinstance(emoticon, dict) else "",
             "self_sent": bool(getattr(client, "uid", 0)) and str(client.uid) == str(

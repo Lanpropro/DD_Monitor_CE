@@ -60,8 +60,10 @@ class GuideEntry(QAbstractButton):
             p.setRenderHint(QPainter.Antialiasing)
             color = theme.qcolor(theme.ACCENT)
             p.setPen(QPen(color, 1) if self.hasFocus() else Qt.NoPen)
-            p.setBrush(theme.qcolor(theme.ACCENT_SOFT if self.isDown() else theme.CONTENT_HOVER)
-                       if self.isDown() or self.underMouse() else Qt.NoBrush)
+            from .settings_material_paint import glass_control_tint
+            hover = glass_control_tint(self, hovered=True) or theme.qcolor(theme.CONTENT_HOVER)
+            p.setBrush(theme.qcolor(theme.ACCENT_SOFT) if self.isDown() else
+                       hover if self.underMouse() else Qt.NoBrush)
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 9, 9)
             y = self.height() / 2
             p.setPen(Qt.NoPen)

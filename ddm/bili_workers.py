@@ -26,6 +26,7 @@ class StreamResolver(QThread):
         self.quality = quality
         self.source_offset = source_offset
         self.avoid_host = ""
+        self.prefer_requested_quality = False
         self.platform = platform
         self.preview = preview
         self.playback_session = None
@@ -156,7 +157,8 @@ class StreamResolver(QThread):
                 url, current, profile, headers = api.play_url(
                     self.room_id, self.quality, cancelled=self.is_cancelled,
                     source_offset=self.source_offset, codec=self.codec, avoid_host=self.avoid_host,
-                    allow_codec_fallback=not self.strict_codec)
+                    allow_codec_fallback=not self.strict_codec,
+                    prefer_requested_quality=self.prefer_requested_quality)
             else:
                 raise ValueError("请启用对应的平台插件并重启")
             if self._cancelled:
@@ -185,7 +187,8 @@ class StreamResolver(QThread):
                     return
                 url, current, profile, headers = api.play_url(
                     self.room_id, self.quality, cancelled=self.is_cancelled,
-                    source_offset=self.source_offset, codec="avc", avoid_host=self.avoid_host)
+                    source_offset=self.source_offset, codec="avc", avoid_host=self.avoid_host,
+                    prefer_requested_quality=self.prefer_requested_quality)
                 if self._cancelled:
                     return
                 try:
@@ -390,16 +393,31 @@ class FollowLoader(QThread):
     failed = Signal(str)
     verification_required = Signal(object)
     login_required = Signal()
+    progress = Signal(str, int)
 
-    def __init__(self, parent=None, *, verified=None):
+    def __init__(self, parent=None, *, verified=None, read=None):
         super().__init__(parent)
         self._verified = verified
+        self._read = read
+        self.finished.connect(self._release_owner)
+
+    def _release_owner(self):
+        owner = self.parent()
+        if getattr(owner, "_follow_loader", None) is self:
+            owner._follow_loader = None
 
     def run(self) -> None:
         from . import bili as api
         verified, self._verified = self._verified, None
+        if self._read:
+            self._read.progress = self.progress.emit
+            self._read.cancelled = self.isInterruptionRequested
         try:
-            self.loaded.emit(api.follow_rooms() if verified is None else api.follow_rooms(verified=verified))
+            rooms = api.follow_rooms(verified=verified, read=self._read)
+            if not self.isInterruptionRequested():
+                self.loaded.emit(rooms)
+        except api.Cancelled:
+            return
         except api.RequestPaused as error:
             if error.verification:
                 self.verification_required.emit(error.verification)
@@ -409,6 +427,9 @@ class FollowLoader(QThread):
             self.login_required.emit()
         except Exception as error:  # noqa: BLE001
             self.failed.emit(str(error))
+        finally:
+            if self._read:
+                self._read.progress = self._read.cancelled = None
 
 
 class StatusPoller(QThread):
@@ -417,6 +438,7 @@ class StatusPoller(QThread):
     updated = Signal(dict)
     failed = Signal(str)
     status_ready = Signal()
+    interruption = Signal(str, dict, str)
 
     @qt_lifecycle.construction
     def __init__(self, room_ids: list[str], parent=None, *, platforms=None):
@@ -425,6 +447,7 @@ class StatusPoller(QThread):
 
     def prepare_poll(self, room_ids, *, platforms=None):
         self.status_summary = None
+        self.check_rooms = {}
         self.room_ids = list(room_ids)
         self.platforms = platforms or {}
 
@@ -470,6 +493,17 @@ class StatusPoller(QThread):
         self.status_ready.emit()
         if self.isInterruptionRequested():
             return
+        # Never delay the wall status update for a per-room lock check.
+        for rid, hint in self.check_rooms.items():
+            if self.isInterruptionRequested():
+                return
+            if not hint and status.get(rid, {}).get('live') is not False:
+                continue
+            try:
+                info = api._room_init(rid, timeout=2)
+            except (OSError, ValueError, AttributeError):
+                info = {}
+            self.interruption.emit(rid, info if isinstance(info, dict) else {}, hint)
         before = {rid: info.get("face") for rid, info in status.items()}
         api._fill_faces(status, uids)
         enriched = {rid: info for rid, info in status.items() if info.get("face") != before[rid]}

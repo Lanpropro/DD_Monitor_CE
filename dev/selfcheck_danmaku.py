@@ -159,6 +159,97 @@ async def check_handshake_status() -> None:
         assert failed == ["弹幕鉴权失败，准备切换服务器…"]
 
 
+def check_room_alerts(window, client):
+    from ddm.danmaku import _Handler
+    from types import SimpleNamespace
+    tile = window.wall.tiles[0]
+    lifecycle = window.danmaku_lifecycle
+    from ddm.settings_notifications import NotificationSettingsPage
+    settings = NotificationSettingsPage({})
+    key = 'bili_activity_alerts'
+    assert not settings.values()[key]
+    tile.set_video_active(True)
+    lifecycle.tick_super_chats()
+    assert not lifecycle.watching
+    settings._checks[key].click()
+    window.settings[key] = settings.values()[key]
+    assert NotificationSettingsPage(window.settings).values()[key]
+    settings.reset()
+    assert not settings.values()[key]
+    lifecycle.tick_super_chats()
+    assert lifecycle.watching == {'1001'}
+    handler = _Handler(client.message.emit)
+    server = SimpleNamespace(room_id=1001)
+    start = dict(cmd='ANCHOR_LOT_START', data=dict(id=18, time=90))
+    window._on_danmaku_message(object(), {'kind': 'bili_room_event'})
+    handler.handle(server, dict(start, roomid=1002))
+    assert not lifecycle.activities
+    handler.handle(server, start)
+    badge = tile.activity_badge
+    assert badge.isVisible() and badge.items[0][0] == '天选时刻'
+    deadline = lifecycle.activities['1001'][('anchor', 18)]
+    handler.handle(server, dict(start, data=dict(id=18, time=120)))
+    assert lifecycle.activities['1001'][('anchor', 18)] == deadline
+    handler.handle(server, dict(cmd='POPULARITY_RED_POCKET_V2_START',
+                                data=dict(lot_id=20, end_time=int(time.time()) + 40, rp_type=3)))
+    assert [item[0] for item in badge.items] == ['天选时刻', '电池红包']
+    assert tile.video.geometry().contains(badge.geometry())
+    assert badge.geometry().right() == tile.video.geometry().right() - 8
+    assert badge.y() > tile.video.geometry().center().y() and '天选时刻' in badge.prompt
+    assert badge.geometry().bottom() < tile.bottom.layout_rect.top()
+    from ddm.tile_widgets import Tile
+    pip = Tile(dict(ROOMS[0]))
+    pip.set_video_active(True)
+    pip.show()
+    with patch.object(type(window.picture_in_picture), 'parallel_tiles', (pip,)):
+        lifecycle._show_activities()
+        assert pip.activity_badge.isVisible() and pip.activity_badge.items == badge.items
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+        QTest.mouseClick(pip.activity_badge, Qt.LeftButton, pos=pip.activity_badge.close_rect(0).center())
+        assert badge.items == pip.activity_badge.items and len(badge.items) == 1
+        assert badge.items[0][0] == '电池红包'
+        handler.handle(server, start)
+        assert len(badge.items) == 1
+        pip.set_room(dict(ROOMS[1]))
+        assert pip.activity_badge.isHidden()
+        pip.set_video_active(True)
+        lifecycle._show_activities()
+        assert pip.activity_badge.isHidden()
+    pip.close()
+    handler.handle(server, dict(cmd='ANCHOR_LOT_END', data=dict(id=18)))
+    handler.handle(server, start)
+    assert len(badge.items) == 1 and badge.items[0][0] == '电池红包'
+    with patch.object(window, 'refresh_status') as refresh:
+        handler.handle(server, dict(cmd='CUT_OFF', roomid=1001))
+        refresh.assert_called_once_with(force=True)
+        window.room_status._pending_checks.clear()
+    with patch('ddm.danmaku_lifecycle.time.time', return_value=time.time() + 60):
+        lifecycle._show_activities()
+    assert badge.isHidden()
+    handler.handle(server, dict(start, data=dict(id=19, time=60)))
+    assert badge.isVisible()
+    with patch('ddm.bili_activity_badge.time.monotonic', return_value=time.monotonic() + 10):
+        with patch.object(tile.bottom, 'controls_exposed', return_value=False):
+            badge.place()
+            assert badge.isHidden() and not badge.prompt
+        with patch.object(tile.bottom, 'controls_exposed', return_value=True):
+            badge.place()
+            assert badge.isVisible()
+    badge.hide()
+    window.settings[key] = False
+    lifecycle.sync_danmaku()
+    badge.place()
+    assert badge.isHidden() and not lifecycle.watching and not badge.items
+    window.settings[key] = True
+    lifecycle.sync_danmaku()
+    handler.handle(server, dict(start, data=dict(id=20, time=60)))
+    tile.set_video_active(False)
+    assert badge.isHidden()
+    lifecycle.tick_super_chats()
+    assert not lifecycle.watching and not lifecycle.activities
+
+
 def main() -> None:
     try:
         sys.stdout.reconfigure(errors="replace")
@@ -197,6 +288,7 @@ def main() -> None:
     assert panel.count.text() == "连接中…", "鉴权完成前右上角不能显示已连接"
     assert panel.count.property("state") == "connecting"
     client = FakeDanmakuClient.instances[-1]
+    check_room_alerts(window, client)
     window._on_danmaku_status(object(), "已连接")
     assert panel.count.text() == "连接中…", "旧客户端的已连接信号必须被忽略"
     window._on_danmaku_status(client, "已连接")
@@ -352,6 +444,22 @@ def main() -> None:
     assert old.stopped and not is_running(old), "没有弹幕格就不该占着连接"
     assert window._danmaku is None               # noqa: SLF001
 
+    # A playing tile still receives alerts without a panel or normal comments.
+    active = window.wall.tiles[0]
+    active.set_video_active(True)
+    lifecycle = window.danmaku_lifecycle
+    snapshot_count = len(FakeSuperChatSnapshot.instances)
+    lifecycle.tick_super_chats()
+    assert lifecycle.alerts_only == {'1001'}
+    alert_client = window._danmaku_clients['1001']
+    with patch.object(lifecycle, '_display_danmaku') as display:
+        alert_client.message.emit({'kind': 'danmaku', 'text': 'ignored'})
+        display.assert_not_called()
+    assert len(FakeSuperChatSnapshot.instances) == snapshot_count
+    active.set_video_active(False)
+    lifecycle.tick_super_chats()
+    assert alert_client.stopped and not lifecycle.alerts_only
+
     window.wall.set_layout("dm_pair")
     window._refresh_meta()                       # noqa: SLF001
     settle(app, 0.4)
@@ -360,7 +468,7 @@ def main() -> None:
     settle(app, 0.3)
     print(f"  切回弹幕布局：连接总数={len(FakeDanmakuClient.instances)}"
           f" 连的是={FakeDanmakuClient.instances[-1].room_id}")
-    assert len(FakeDanmakuClient.instances) == 2, "同一路不该反复重连"
+    assert len(FakeDanmakuClient.instances) == 3, "同一路不该反复重连"
 
     print("\n=== 4. 主画面换台：弹幕跟着换 ===")
     window.wall.tiles[0].set_room(dict(ROOMS[1]))

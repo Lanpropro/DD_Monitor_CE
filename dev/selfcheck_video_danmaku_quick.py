@@ -326,6 +326,12 @@ def main():
     if app.platformName() != "windows":
         print("跳过：需要 Windows 原生窗口")
         return
+    if "--surface-only" not in sys.argv:
+        # Bound a regression in the synchronous hide path to its own process.
+        dev = Path(__file__).resolve().parent
+        subprocess.run([sys.executable, str(dev / "checks/bootstrap.py"),
+                        str(dev / "selfcheck_video_danmaku.py"), "--quick-pacing-close-only"],
+                       check=True, timeout=20)
     app.setStyleSheet(theme.qss())
     check_raster_fallback(app)
     rooms = [{"room_id": str(1000 + i), "uname": f"本地视频 {i}", "live": True}

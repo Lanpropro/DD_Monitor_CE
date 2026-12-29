@@ -12,6 +12,30 @@ class WallPresentation:
         self._pip_placement = ()
         self._pip_chat_widgets = ()
 
+    def request_swap_frames(self, first, second, players):
+        from PySide6.QtWidgets import QApplication
+        wall = self.host
+        if QApplication.platformName() != 'windows' or wall.picture_in_picture_tiles is not None:
+            return None
+        from .wall_swap_frame import SwapFrame, show_swap_frames
+        for cover in wall.findChildren(SwapFrame, options=Qt.FindDirectChildrenOnly):
+            cover.dismiss()
+        if (not first.isVisible() or not second.isVisible()
+                or (abs(first.width() - second.width()) <= 1 and abs(first.height() - second.height()) <= 1)):
+            return None
+        # Either slot can become vacant first. Start both readbacks before
+        # the audio and chat handoff and display them just before relayout.
+        requests = []
+        for tile, other in ((first, second), (second, first)):
+            player = players.get(tile)
+            if player is None or not tile._player_active or tile._replay_view is not None:
+                continue
+            try:
+                requests.append((tile, other, player.request_video_frame()))
+            except SystemError:  # libmpv shutdown during a pending swap.
+                continue
+        return lambda: show_swap_frames(wall, requests)
+
     def ensure_quick_danmaku_layer(self):
         host = self.host
         if host._quick_danmaku_layer is not None or not host._quick_danmaku_requested:

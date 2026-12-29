@@ -112,6 +112,8 @@ class ResultNotice(UpdateNotice):
 
     def hideEvent(self, event):
         self._live_timer.stop()
+        if self._card:
+            self._card.closed('hidden')
         super().hideEvent(event)
         if getattr(self.parentWidget(), '_result_notice', None) is self:
             self.parentWidget()._result_notice = None
@@ -342,6 +344,17 @@ def show_result(parent, message, rooms=(), *, kind='info', on_click=None, persis
 def show_card(parent, card, message, rooms, kind, persistent):
     """Reuse the host banner, history rows and room art, scoped to a single plugin owner."""
     button = getattr(parent.sidebar, 'notification_button', None)
+    if card.merge:
+        previous = next((item._card for item in getattr(parent, '_notices', ())
+                         if getattr(item, '_card', None) and item._card.notice_key == card.notice_key), None)
+        if previous is None and button is not None:
+            previous = next((entry.card for entry in reversed(button.center.entries)
+                             if entry.card and entry.card.notice_key == card.notice_key), None)
+        if previous is not None:
+            card.count = previous.count + 1
+    labels = [f'{card.progress}%' if card.progress is not None else '', card.group,
+              f'共 {card.count} 条' if card.count > 1 else '', card.subtitle]
+    card.subtitle = ' · '.join(item for item in labels if item)
     callback = card.primary if card.actions else None
     record = None
     if button is not None:
@@ -370,6 +383,8 @@ def show_card(parent, card, message, rooms, kind, persistent):
     if not card.banner or not parent.isVisible() or parent.isMinimized() or _notifications_hidden(parent):
         if notice:
             notice.dismiss(animate=False)
+        if not card.history or button is None:
+            card.closed('suppressed')
         return
     for oldest in siblings[:max(0, len(siblings) + 1 - card.max_visible)]:
         oldest.dismiss(animate=False)

@@ -325,7 +325,7 @@ class SettingsControl:
         windowed_bar_settings = {'windowed_transparent_controls', 'windowed_auto_hide_controls'}
         presentation_only = bool(changed_keys) and changed_keys <= (
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
-            | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu', 'input_context_menu',
+            | windowed_bar_settings | {'bili_activity_alerts', 'notice_banner_enabled', 'tray_context_menu', 'input_context_menu',
                                        'settings_wheel_speed', 'wall_seamless', 'wall_outer_seamless',
                                        'app_icon_style', 'feature_marks',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
@@ -338,7 +338,7 @@ class SettingsControl:
         host.settings.update(updated_settings)
         if 'feature_marks' in changed_keys and hasattr(host, 'feature_marks'):
             host.feature_marks.load(updated_settings['feature_marks'])
-        if 'pane_danmaku_follows_room' in changed_keys:
+        if changed_keys & {'pane_danmaku_follows_room', 'bili_activity_alerts'}:
             host.sync_danmaku()
         if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
             host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
@@ -439,6 +439,8 @@ class SettingsControl:
         if not presentation_only or plugins_changed:
             host.apply_danmaku_settings()
         host.apply_preview_settings()
+        if changed_keys and hasattr(host.plugins, 'settings_changed'):
+            host.plugins.settings_changed(changed_keys)
         print(f"[设置耗时] 保存并应用全部设置 {(time.perf_counter() - saved_at) * 1000:.1f}ms", file=sys.stderr, flush=True)
         print(f"[设置] {host.settings} 快捷键 {host.shortcuts}", file=sys.stderr, flush=True)
         update_page = dialog._loaded_pages.get(SettingsDialog.PAGE_INDEX['updates'])

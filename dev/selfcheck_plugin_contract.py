@@ -34,6 +34,122 @@ plugin = Demo()
 
 
 class PluginContractTests(unittest.TestCase):
+    def test_failing_handler_and_unsubscribe_during_dispatch(self):
+        manager = api.PluginManager()
+        plugin = api.Plugin()
+        plugin.context = ctx = api.PluginContext(manager, 'test')
+        manager.plugins = [plugin]
+        calls = []
+        def first(event, data):
+            ctx.unsubscribe(token)
+            raise ValueError('bad handler')
+        ctx.subscribe(api.EVENT_SETTINGS, first)
+        token = ctx.subscribe(api.EVENT_SETTINGS, lambda *_: calls.append('removed'))
+        ctx.subscribe(api.EVENT_SETTINGS, lambda *_: calls.append('last'))
+        with patch('ddm.plugins.traceback.print_exc') as report:
+            manager.settings_changed({'appearance_mode'})
+        report.assert_called_once()
+        self.assertEqual(calls, ['last'])
+        manager.unload()
+
+    def test_owned_subscriptions_filter_room_and_isolate_callbacks(self):
+        manager = api.PluginManager()
+        a, b = api.Plugin(), api.Plugin()
+        a.context = ctx = api.PluginContext(manager, 'a')
+        b.context = api.PluginContext(manager, 'b')
+        manager.plugins = [a, b]
+        a.on_event, b.on_event = Mock(), Mock()
+        self.assertGreaterEqual(ctx.api_version, 1)
+        self.assertTrue(ctx.supports('events'))
+        self.assertFalse(ctx.supports('unknown'))
+        with self.assertRaises(ValueError):
+            ctx.subscribe('unknown', print)
+        calls = []
+        def receive(event, data):
+            calls.append(data.pop('room_id'))
+        token = ctx.subscribe(api.EVENT_DANMAKU, receive, room_id='1')
+        self.assertEqual(ctx.subscribe(api.EVENT_DANMAKU, receive, room_id='1'), token)
+        self.assertFalse(b.context.unsubscribe(token))
+        manager.emit(api.EVENT_DANMAKU, room_id='2')
+        manager.emit(api.EVENT_DANMAKU, room_id='1')
+        self.assertEqual(calls, ['1'])
+        a.on_event.assert_not_called()
+        b.on_event.assert_called_with(api.EVENT_DANMAKU, {'room_id': '1'})
+        self.assertTrue(ctx.unsubscribe(token))
+        manager.emit(api.EVENT_DANMAKU, room_id='1')
+        self.assertEqual(calls, ['1'])
+        manager.settings_changed({'appearance_mode', 'api_key', 'recording_dir'})
+        b.on_event.assert_called_with('settings.changed', {'keys': ('appearance_mode',)})
+        manager.unload()
+        self.assertFalse(ctx.supports('events'))
+        self.assertFalse(ctx.unsubscribe(token))
+
+    def test_export_only_selected_segments_and_reject_evicted_parts(self):
+        from ddm.recording_memory_buffer import ReplayBuffer
+        from io import BytesIO
+        ring = ReplayBuffer(60, 1024)
+        for i in range(3):
+            ring.open_part(i)
+            ring.append(i, bytes([i]))
+            ring.finish_part(i)
+            ring.describe(i, i, i+1)
+        with self.assertRaises(RuntimeError):
+            ring.begin_export(60, numbers=(0, 4))
+        snapshot = ring.begin_export(60, numbers=(1,))
+        output = BytesIO()
+        snapshot.write_to(output)
+        snapshot.close()
+        self.assertEqual(output.getvalue(), bytes([1]))
+
+    def test_room_subscriptions_share_clients_filter_history_and_publish_deltas(self):
+        host = SimpleNamespace(settings={}, _closing=False, _danmaku_clients={}, _danmaku_status={},
+                               wall=SimpleNamespace(tiles=[]), sync_danmaku=Mock())
+        data = [dict(room_id='1', live=True, live_start_ts=100, cookie='secret'),
+                dict(room_id='abc:2', live_known=False, title='room')]
+        host.sidebar = SimpleNamespace(rooms=lambda: data, folder_state=lambda: [])
+        manager = host.plugins = api.PluginManager(host)
+        a, b = api.Plugin(), api.Plugin()
+        manager.plugins = [a, b]
+        a.context, b.context = (api.PluginContext(manager, name) for name in ('a', 'b'))
+        first, second = a.context.rooms, b.context.rooms
+        calls = []
+        a.context.subscribe('room.changed', lambda event, row: calls.append(row), room_id='1')
+        self.assertIsNone(first.info('abc:2')['live'])
+        self.assertNotIn('cookie', first.info('1'))
+        first.watch('1', stats=True)
+        second.watch('1')
+        self.assertEqual(host.sync_danmaku.call_count, 1)
+        feed = manager._room_feed
+        feed.update_stats({'1': {'online': 40, 'token': 'private'}})
+        feed.update_stats({'1': {'online': 40}})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]['room']['online'], 40)
+        for i in range(65):
+            feed.record('1', dict(text=str(i), kind='gift', token='secret'))
+        self.assertEqual(len(first.recent('1')), 50)
+        self.assertNotIn('token', second.recent('1')[0])
+        feed.record('1', dict(text='hide', kind='danmaku'))
+        host.settings['danmaku_block_words'] = ['hide']
+        self.assertNotIn('hide', [row['text'] for row in first.recent('1')])
+        first.unwatch('1')
+        self.assertEqual(feed.wanted(), {'1'})
+        self.assertEqual(first.recent('1'), ())
+        second.unwatch('1')
+        self.assertFalse(feed.history)
+        self.assertEqual(host.sync_danmaku.call_count, 2)
+        first.watch('98', chat=False, stats=True)
+        feed.refresh(status={'98': dict(live=True, uname='sample', area='games')})
+        self.assertTrue(first.info('98')['live'])
+        self.assertFalse(first.info('98')['followed'])
+        self.assertEqual(len(first.follows()), 2)
+        for i in range(100, 131):
+            first.watch(str(i), chat=False, stats=True)
+        with self.assertRaises(RuntimeError):
+            first.watch('132')
+        first.unwatch('98')
+        self.assertIsNone(first.info('98'))
+        manager.unload()
+
     def test_caption_editor_receives_only_current_interpreter_model_paths(self):
         settings = dict(setup_directory="D:/models", api_key_dpapi="private",
                         options=dict(model_dir="D:/asr", python="D:/runtime", local_model="D:/mt.gguf",

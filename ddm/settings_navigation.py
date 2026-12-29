@@ -133,7 +133,10 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
         # row never paints the section title with the item's hover background.
         from .skin_parts import values_for
         surface = values_for('settings.navigation')
-        background = surface.get('background', None if surface.get('image') or nav.window().property('settingsGlassWindow') else theme.SIDEBAR)
+        from .settings_material_paint import draw_control_text, glass_control_tint
+        glass = glass_control_tint(nav, hovered=True)
+        transparent = glass or surface.get('image') or nav.window().property('settingsGlassWindow')
+        background = surface.get('background', None if transparent else theme.SIDEBAR)
         if background is not None:
             painter.fillRect(option.rect, theme.qcolor(background))
         font = QFont(option.font)
@@ -151,10 +154,11 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
         hovered = bool(option.state & QStyle.State_MouseOver)
         if selected or hovered:
             painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1) if selected and not nav.collapsed else Qt.NoPen)
-            painter.setBrush(theme.qcolor(theme.TEXT1 if selected and nav.collapsed else
-                                         theme.ACCENT_SOFT if selected else theme.CONTENT_HOVER))
+            fill = theme.TEXT1 if selected and nav.collapsed else theme.ACCENT_SOFT if selected else theme.CONTENT_HOVER
+            painter.setBrush(glass if glass and not selected else theme.qcolor(fill))
             painter.drawPath(continuous_path(rect, theme.RADIUS_MD))
-        color = theme.qcolor(theme.BG if selected and nav.collapsed else theme.ACCENT if selected else theme.TEXT2)
+        normal = theme.TEXT1 if glass else theme.TEXT2
+        color = theme.qcolor(theme.BG if selected and nav.collapsed else theme.ACCENT if selected else normal)
         icon_rect = QRectF(rect.left()+10, rect.center().y()-10, 20, 20)
         if nav.collapsed:
             icon_rect.moveCenter(rect.center())
@@ -164,7 +168,7 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
             font.setWeight(QFont.DemiBold if selected else QFont.Normal)
             painter.setFont(font)
             painter.setPen(color)
-            painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, label)
+            draw_control_text(painter, rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, label, glass)
         marks = getattr(nav, 'feature_marks', None)
         if marks is not None:
             from .feature_marks import PAGES

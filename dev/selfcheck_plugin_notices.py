@@ -51,6 +51,75 @@ class PluginNoticeTests(unittest.TestCase):
         for _ in range(3):
             APP.processEvents()
 
+    def test_gui_dispatch_is_deferred_and_cancelled_on_unload(self):
+        result = []
+        worker = threading.Thread(target=lambda: self.context.post_gui(
+            lambda: result.append(QThread.currentThread())))
+        worker.start()
+        worker.join()
+        self.assertEqual(result, [])
+        self.flush()
+        self.assertEqual(result, [APP.thread()])
+        self.assertTrue(self.context.post_gui(lambda: result.append(None)))
+        self.manager.unload()
+        self.flush()
+        self.assertEqual(result, [APP.thread()])
+        self.assertFalse(self.context.post_gui(lambda: None))
+
+    def test_wall_guards_overlay_and_replay_range(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock
+        from ddm.wall_replay_timeline import ReplayClip, ReplayTimeline
+        from ddm.plugin_replay import ranges, locate
+        timeline = ReplayTimeline((ReplayClip('a', 3, 100), ReplayClip('b', 4, 107)))
+        self.assertEqual(ranges(timeline, 60), ((97, 100), (103, 107)))
+        self.assertEqual(locate(timeline, 104), 4)
+        with self.assertRaises(ValueError):
+            locate(timeline, 101)
+        host = self.window
+        host.wall = QWidget(host)
+        host.wall.layout_id = 'grid'
+        tile = QWidget(host.wall)
+        tile.room = dict(room_id='12', cookie='private')
+        host.wall.tiles = [tile]
+        host.players = {}
+        host._fullscreen_tile = None
+        host._pending_capture = {}
+        host.recorder = NS(sessions={})
+        host.wall_replay = NS(sources={}, memory=NS(caches={}), _reviews={}, _ram=True)
+        host._on_tile_clicked = Mock()
+        wall = self.context.wall
+        row = wall.find('12')
+        self.assertNotIn('cookie', str(row))
+        self.assertEqual(wall.snapshot()['tiles'][0], row)
+        wall.control(row, 'focus')
+        host._on_tile_clicked.assert_called_once()
+        self.assertFalse(wall.replay(row)['available'])
+        from PySide6.QtWidgets import QLabel
+        wall.badge(row, 'test', duration_ms=30)
+        wall.overlay(row, '<test>', duration_ms=30)
+        wall.highlight(row, duration_ms=30)
+        self.assertEqual(len(wall._overlays), 3)
+        decoration = wall._overlays[id(tile), 'overlay']
+        self.assertTrue(decoration.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertEqual(decoration.findChild(QLabel).textFormat(), Qt.PlainText)
+        QTest.qWait(60)
+        self.assertFalse(wall._overlays)
+        host._pending_capture[tile] = True
+        with self.assertRaises(RuntimeError):
+            wall.control(row, 'remove')
+        host._pending_capture.clear()
+        host.recorder.sessions[tile] = NS(recording=True, stopping=False)
+        with self.assertRaises(RuntimeError):
+            wall.control(row, 'reconnect')
+        host.recorder.sessions[tile].recording = False
+        host._stop_tile = Mock()
+        self.assertTrue(wall.control(row, 'stop'))
+        host._stop_tile.assert_called_once_with(tile)
+        tile.room = dict(room_id='13')
+        with self.assertRaises(RuntimeError):
+            wall.control(row, 'play')
+
     def test_public_api_is_available(self):
         self.assertTrue(callable(getattr(self.context, 'notify', None)),
                         'public plugin notify API is missing')
@@ -187,6 +256,53 @@ class PluginNoticeTests(unittest.TestCase):
         host.show()
         self.flush()
         return host.sidebar.notification_button.center
+
+    def test_card_progress_group_merge_and_close(self):
+        center = self.cards()
+        calls = []
+        for value in (10, 75):
+            self.context.notify_card('saving', group='clips', key='a', progress=value,
+                                     merge=True, on_close=calls.append)
+            self.flush()
+        self.assertEqual(len(center.entries), 1)
+        self.assertIn('75%', self.window._result_notice.description.text())
+        self.assertEqual(center.entries[0].card.count, 2)
+        self.context.notify_card('other', group='other')
+        self.flush()
+        self.context.dismiss_notification(group='clips')
+        self.flush()
+        self.assertEqual([entry.message for entry in center.entries], ['other'])
+        self.assertEqual(calls, ['replaced', 'dismissed'])
+        with self.assertRaises(ValueError):
+            self.context.notify_card('bad', progress=101)
+
+    def test_ui_pages_and_shortcuts_belong_to_context(self):
+        from PySide6.QtWidgets import QLabel, QMenu
+        self.window.settings = {}
+        self.window.shortcuts = {'focus': 'F'}
+        ui = self.context.ui
+        ui.register_page('stats', '统计', lambda parent: QLabel('hello', parent))
+        dialog = ui.open_page('stats')
+        self.assertTrue(dialog.isVisible())
+        self.assertIs(dialog, ui.open_page('stats'))
+        calls = []
+        ui.register_shortcut('open', 'Ctrl+Alt+Y', lambda: calls.append('open'))
+        peer = PluginContext(self.manager, 'peer')
+        for key in ('F', 'Ctrl+Alt+Y'):
+            with self.assertRaises(ValueError):
+                peer.ui.register_shortcut('conflict', key, print)
+        ui.rebind('open', 'Ctrl+Alt+T')
+        self.manager.plugin_shortcuts()['Ctrl+Alt+T']()
+        self.assertEqual(calls, ['open'])
+        ui.register_tray('history', '历史', lambda: calls.append('tray'))
+        menu = QMenu()
+        self.manager.populate_tray(menu)
+        menu.actions()[0].trigger()
+        self.assertEqual(calls[-1], 'tray')
+        self.manager.unload()
+        self.flush()
+        self.assertFalse(self.manager.plugin_shortcuts())
+        self.assertFalse(shiboken6.isValid(dialog) and dialog.isVisible())
 
     def test_worker_card_copies_inputs_and_two_actions_survive_in_history(self):
         center = self.cards()

@@ -1001,8 +1001,19 @@ def main():
             assert tile.save_clip_button.isVisible() and "IR" in tile.recording_button.text()
             before = set((root / 'out' / 'replays').glob('格子录制*.mp4'))
             window.settings['recording_replay_save_on_stop'] = False
-            tile.save_clip_button.click()
-            assert until(app, lambda: not window.recorder.exports)
+            with patch.dict(window.settings, notifications_enabled=False):
+                with patch.object(session, 'finished_parts', return_value=[]), patch.object(session, 'replay_parts', []):
+                    tile.save_clip_button.click()
+                    assert '分段' in tile.volume_feedback.text and not window.recorder.exports
+                tile.save_clip_button.click()
+                assert tile.save_clip_button.export_state == 'exporting'
+                assert not tile.volume_feedback.isVisible()
+                pending = window.sidebar.notification_button.center.entries[-1]
+                assert '正在导出' in pending.message
+                assert until(app, lambda: not window.recorder.exports)
+                assert tile.save_clip_button.export_state == 'saved'
+                assert not tile.volume_feedback.isVisible()
+                assert '已保存' in pending.message and Path(pending.file_path).is_file()
             choose_capture(1, '关闭即时回放')
             assert until(app, lambda: tile not in window.recorder.sessions and not window.recorder.exports)
             assert len(set((root / 'out' / 'replays').glob('格子录制*.mp4')) - before) == 1

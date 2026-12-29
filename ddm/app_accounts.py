@@ -125,6 +125,12 @@ class AppAccounts:
         load_cached_avatar = cached_avatar
         if host._closing:
             return
+        # A subscription refresh may replace both dictionaries without a login change.
+        identity = getattr(host, '_youtube_playback_identity', None)
+        if identity is not None:
+            account = host._accounts.get('youtube', {})
+            if not account or account.get('uid') != identity[0] or account.get('_login_expired'):
+                host._youtube_playback_identity = None
         host.sidebar.can_login_other = bool(host._login_choices())
         logged = {"bilibili": host._accounts.get("bilibili", {"uname": "B站账号"})} if bili.SESSION_DATA else {}
         for provider in host._account_platforms().values():
@@ -246,6 +252,12 @@ class AppAccounts:
             return
         if kind == "bilibili":
             bili.set_sessdata("")
+            if not os.environ.get("DDM_NO_SAVE"):
+                from .account_store import AccountStore
+                try:
+                    AccountStore("bilibili_follows").clear()
+                except OSError:
+                    print("[账号] B 站关注缓存清理失败", file=sys.stderr)
             host.state["sessdata"] = ""
             host.state["bili_jct"] = ""
             host.plugins.notify_credentials('bilibili')

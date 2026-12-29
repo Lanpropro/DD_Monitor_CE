@@ -141,6 +141,25 @@ def check_reconnect_cdn() -> None:
 
 def check_play_url() -> None:
     """支持所选编码时保留原通道和请求头。"""
+    # A usable current tier must not mask the requested tier on another route.
+    lower = (['https://app/low'], 250, 'app')
+    higher = (['https://app/high'], 400, 'app-hls-avc')
+    with patch.object(bili, '_app_play_urls', autospec=True, return_value=[lower, higher]) as app, \
+            patch.object(bili, '_web_play_urls', autospec=True, return_value=[(['https://web/high'], 400, 'web')]) as web, \
+            patch.object(bili, '_fetchable', return_value=True):
+        assert bili.play_url('1001', 400)[1:3] == (250, 'app')
+        assert bili.play_url('1001', 400, prefer_requested_quality=True)[1:3] == (400, 'app-hls-avc')
+        web.assert_not_called()
+        app.return_value = [lower]
+        resolver = bili.StreamResolver('1001', 400)
+        resolver.prefer_requested_quality = True
+        results = []
+        resolver.resolved.connect(lambda *values: results.append(values))
+        with patch.object(bili, 'room_quality_options', return_value=[]):
+            resolver.run()
+        assert results[0][1:4] == ('https://web/high', 400, 'web')
+        web.return_value = []
+        assert bili.play_url('1001', 400, prefer_requested_quality=True)[1:3] == (250, 'app')
     payload = response(app_payload())
     no_web = patch.object(bili, "_web_play_urls",
                           side_effect=AssertionError("HEVC/AV1 不得退回 web 接口"))

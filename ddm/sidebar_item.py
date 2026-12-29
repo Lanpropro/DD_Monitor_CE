@@ -1,6 +1,6 @@
 """Sidebar item implementation; shared sidebar state stays with its owner."""
 from functools import cached_property
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, QTimer, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QMimeData, QPoint, QRect, QRectF, QTimer, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMenu, QWidget
 from . import motion, theme
@@ -66,6 +66,7 @@ class NavItem(QFrame):
         self.setFixedHeight(NAV_ITEM_HEIGHT if card_mode else NAV_LIST_ITEM_HEIGHT)
         self._compact = False
         self._card_mode = card_mode
+        self._lift = None
         self._compact_spacers = False
         self._portrait_strip = False
         self.select_mode = False
@@ -220,6 +221,8 @@ class NavItem(QFrame):
         enabled = bool(enabled)
         if enabled == self._portrait_strip:
             return
+        if self._lift is not None:
+            self._lift.stop()
         self._portrait_strip = enabled
         self.setProperty("portraitStrip", enabled)
         _repolish(self)
@@ -243,6 +246,8 @@ class NavItem(QFrame):
     def set_compact(self, compact: bool) -> None:
         if compact == self._compact:
             return
+        if self._lift is not None:
+            self._lift.stop()
         self._compact = compact
         expanded_height = (PORTRAIT_LIST_HEIGHT if self._portrait_strip else
                            NAV_ITEM_HEIGHT if self._card_mode else NAV_LIST_ITEM_HEIGHT)
@@ -274,6 +279,10 @@ class NavItem(QFrame):
         enabled = bool(enabled)
         if enabled == self._card_mode:
             return
+        if self._lift is not None:
+            self._lift.stop()
+            if not self._compact:
+                self._lift_frame(0)
         self._card_mode = enabled
         self.thumb.set_card_mode(enabled)
         for label in (self.name_label, self.sub):
@@ -496,11 +505,25 @@ class NavItem(QFrame):
             (self.openRequested if self.drop_host is not None else self.addRequested).emit(self.room)
 
     # ---- 悬停（给预览用）----
+    def _lift_frame(self, offset):
+        if not self._compact:
+            self._layout.setContentsMargins(8, 6-round(offset), 10, 6+round(offset))
+
     def _set_hovered(self, hovered: bool) -> None:
         hovered = bool(hovered)
         if self.property("hovered") is hovered:
             return
         self.setProperty("hovered", hovered)
+        if self._card_mode and not self._compact and not self._portrait_strip and motion.enabled():
+            if self._lift is None:
+                self._lift = QVariantAnimation(self)
+                self._lift.setDuration(300)
+                self._lift.setEasingCurve(QEasingCurve.OutCubic)
+                self._lift.valueChanged.connect(self._lift_frame)
+            self._lift.stop()
+            self._lift.setStartValue(float(6 - self._layout.contentsMargins().top()))
+            self._lift.setEndValue(2. if hovered else 0.)
+            self._lift.start()
         _repolish(self)
         self.update()
 
@@ -522,7 +545,7 @@ class NavItem(QFrame):
             self._alert = LiveAlert(host)      # 画在列表容器上，气泡才能盖住上面一行
         badge_origin = self.badge.mapTo(host, QPoint(0, 0))
         self._alert.play(QRect(badge_origin, self.badge.size()),
-                         on_impact=self._on_live_impact)
+                         on_impact=self._on_live_impact, list_mode=not self._card_mode)
 
     def drop_live_alert(self) -> None:
         """条目被移除时把动效一起收掉。"""

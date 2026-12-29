@@ -25,6 +25,192 @@ COOKIES = [{'name': 'auth-token', 'value': 'fixture-only', 'domain': '.twitch.tv
             'path': '/', 'secure': True, 'httpOnly': True, 'expires': -1}]
 
 
+class YouTubePlaybackAccessTests(unittest.TestCase):
+    def setUp(self):
+        from ddm.plugin_types import PluginContext
+        self.host = QWidget()
+        self.addCleanup(self.host.deleteLater)
+        self.host._accounts = {'youtube': {'uid': 'web-fixture'}}
+        self.records = ['LOGIN_INFO=sample; Domain=.youtube.com; Path=/; Secure',
+                        'SAPISID=sample; Domain=.youtube.com; Path=/; Secure']
+        self.host._platform_login_sessions = {'youtube': {'cookies': self.records}}
+        self.manager = SimpleNamespace(_unloaded=False, window=self.host, _contexts=set(),
+                                       _platform_owner={'youtube': 'youtube_live'})
+        self.context = PluginContext(self.manager, 'youtube_live')
+        self.room = 'youtube:aaaaaaaaaaa'
+
+    def request(self, accepted=True):
+        from PySide6.QtWidgets import QMessageBox
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes if accepted else QMessageBox.No):
+            return self.context.request_youtube_playback(self.room)
+
+    def test_automatic_access_is_shared_across_resolvers_without_prompting(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from PySide6.QtWidgets import QMessageBox
+        self.records.append('unrelated=1; Domain=.google.com; Path=/; Secure')
+        rooms = [self.room, 'youtube:@example', 'youtube:UC' + 'X' * 22]
+        with patch.object(QMessageBox, 'question', side_effect=AssertionError('no dialog')), \
+             patch.object(self.context, 'request_login', side_effect=AssertionError('no login')), \
+             patch.object(AccountStore, '_load', side_effect=AssertionError('no disk reads')), \
+             ThreadPoolExecutor(max_workers=3) as pool:
+            grants = list(pool.map(self.context.youtube_playback_access, rooms))
+            self.assertIsNotNone(grants[0])
+            self.assertTrue(all(grant is grants[0] for grant in grants))
+            self.assertEqual(set(grants[0].cookies()), {'LOGIN_INFO', 'SAPISID'})
+            self.assertIsNone(pool.submit(self.context.youtube_playback_access, 'twitch:fixture').result())
+            self.host._accounts.clear()
+            self.assertIsNone(pool.submit(self.context.youtube_playback_access, self.room).result())
+            self.assertFalse(grants[0].valid())
+        self.host._accounts['youtube'] = {'uid': 'web-fixture'}
+        self.assertIsNone(self.request(False))  # Older plugins still require manual approval.
+
+    def test_automatic_access_requires_usable_web_login_and_active_owner(self):
+        lookup = self.context.youtube_playback_access
+        with patch.object(self.context, 'request_login', side_effect=AssertionError('no login')), \
+             patch.object(AccountStore, '_load', side_effect=AssertionError('no disk reads')):
+            for session in ({'auth': {'access_token': 'fixture'}, 'cookies': self.records},
+                            {'cookies': []}, {'cookies': self.records[:1]}, {'cookies': ['bad']}):
+                self.host._platform_login_sessions['youtube'] = session
+                self.assertIsNone(lookup(self.room))
+            self.host._platform_login_sessions.clear()
+            self.assertIsNone(lookup(self.room))
+            self.host._platform_login_sessions['youtube'] = {'cookies': self.records}
+            self.host._accounts['youtube'] = {'uid': 'oauth-fixture'}
+            self.assertIsNone(lookup(self.room))
+            self.host._accounts['youtube'] = {'uid': 'web-fixture', '_login_expired': True}
+            self.assertIsNone(lookup(self.room))
+            self.host._accounts['youtube'] = {'uid': 'web-fixture'}
+            self.manager._platform_owner.clear()
+            self.assertIsNone(lookup(self.room))
+            self.manager._platform_owner['youtube'] = 'youtube_live'
+            self.context.name = 'other'
+            self.assertIsNone(lookup(self.room))
+            self.context.name = 'youtube_live'
+            grant = lookup(self.room)
+            self.host._closing = True
+            self.assertIsNone(lookup(self.room))
+            self.assertFalse(grant.valid())
+            self.host._closing = False
+            self.context._active = False
+            self.assertIsNone(lookup(self.room))
+
+    def test_automatic_access_expires_on_logout_switch_or_stored_identity_mismatch(self):
+        from ddm.app_accounts import AppAccounts
+        self.host._closing = False
+        self.host.sidebar = Mock()
+        self.host.sidebar.account_row = QWidget(self.host)
+        self.host._login_choices = Mock(return_value=[])
+        self.host._account_platforms = Mock(return_value={})
+        accounts = AppAccounts(self.host)
+        self.host._render_account = lambda: accounts.render_account(cached_avatar=Mock())
+        lookup = self.context.youtube_playback_access
+        grant = lookup(self.room)
+        self.host._accounts['youtube'] = {'uid': 'web-fixture'}
+        self.host._platform_login_sessions['youtube'] = {'cookies': self.records.copy()}
+        self.host._render_account()
+        self.assertIs(lookup(self.room), grant)
+        accounts.clear_platform_account('youtube')
+        self.host._accounts['youtube'] = {'uid': 'web-fixture'}
+        data = {'account': {'uid': 'web-fixture'}, 'cookies': self.records}
+        with patch.dict(os.environ, DDM_NO_SAVE='0'), patch.object(AccountStore, '_load', return_value=data):
+            fresh = lookup(self.room)
+            self.assertIsNotNone(fresh)
+            self.assertIsNot(fresh, grant)
+            self.assertFalse(grant.valid())
+            self.assertIs(lookup(self.room), fresh)
+            data['account']['uid'] = 'web-other'
+            self.assertIsNone(lookup(self.room))
+            self.assertFalse(fresh.valid())
+            self.host._accounts['youtube'] = {'uid': 'web-other'}
+            switched = lookup(self.room)
+            self.assertIsNotNone(switched)
+            self.assertIsNot(switched, fresh)
+            self.host._accounts['youtube']['uid'] = 'web-next'
+            self.assertFalse(switched.valid())
+
+    def test_fresh_web_login_rotates_same_account_but_subscription_refresh_does_not(self):
+        self.host._render_account = Mock()
+        page = SimpleNamespace(platform=SimpleNamespace(kind='youtube'), _owner=self.host,
+            _read_cancelled=False, _pending_done=None, remember=Mock(), _worker=SimpleNamespace(fresh_login=False))
+        lookup = self.context.youtube_playback_access
+        grant = lookup(self.room)
+        for fresh in (False, True):
+            page._worker.fresh_login = fresh
+            BrowserAccountDialog._identity(page, {'uid': 'web-fixture'}, self.records)
+            current = lookup(self.room)
+            self.assertIsNotNone(current)
+            self.assertEqual(grant is current, not fresh)
+            self.assertEqual(grant.valid(), not fresh)
+
+    def test_explicit_consent_active_owner_and_web_identity_required(self):
+        with patch.object(AccountStore, '_load', side_effect=AssertionError('no disk reads')):
+            self.assertIsNone(self.request(False))
+            self.manager._platform_owner.clear()
+            self.assertIsNone(self.request())
+            self.manager._platform_owner['youtube'] = 'youtube_live'
+            self.context.name = 'other'
+            self.assertIsNone(self.request())
+            self.context.name = 'youtube_live'
+            self.host._platform_login_sessions['youtube'] = {'auth': {'access_token': 'dummy'}, 'cookies': []}
+            with patch.object(self.context, 'request_login', return_value=True) as login:
+                self.assertIsNone(self.request())
+                login.assert_called_once_with('youtube', reauthenticate=True)
+
+    def test_domain_expiry_and_logout_revoke_access(self):
+        self.records.extend(['unrelated=1; Domain=.google.com; Path=/; Secure',
+                             'other=1; Domain=.youtube.com.example; Path=/',
+                             'sub=1; Domain=studio.youtube.com; Path=/',
+                             'private=1; Domain=.youtube.com; Path=/private',
+                             'old=1; Domain=.youtube.com; Max-Age=0'])
+        grant = self.request()
+        self.assertEqual(set(grant.cookies()), {'LOGIN_INFO', 'SAPISID'})
+        self.assertNotIn('sample', repr(grant))
+        self.host._accounts['youtube']['_login_expired'] = True
+        self.assertFalse(grant.valid())
+        self.host._accounts['youtube'] = {'uid': 'web-fixture'}
+        self.assertFalse(grant.valid())
+        self.assertEqual(grant.cookies(), {})
+        fresh = self.request()
+        self.host._accounts.clear()
+        self.assertFalse(fresh.valid())
+
+    def test_refresh_preserves_access_but_logout_and_switch_revoke_it(self):
+        from ddm.app_accounts import AppAccounts
+        self.host._closing = False
+        self.host.sidebar = Mock()
+        self.host.sidebar.account_row = QWidget(self.host)
+        self.host._login_choices = Mock(return_value=[])
+        self.host._account_platforms = Mock(return_value={})
+        accounts = AppAccounts(self.host)
+        grant = self.request()
+        self.host._accounts['youtube'] = {'uid': 'web-fixture'}
+        self.host._platform_login_sessions['youtube'] = {'cookies': self.records.copy()}
+        accounts.render_account(cached_avatar=Mock())
+        self.assertTrue(grant.valid())
+        self.host._accounts.clear()
+        accounts.render_account(cached_avatar=Mock())
+        self.host._accounts['youtube'] = {'uid': 'web-fixture'}
+        self.assertFalse(grant.valid())
+        fresh = self.request()
+        self.host._accounts['youtube'] = {'uid': 'web-other'}
+        self.assertFalse(fresh.valid())
+
+    def test_saved_login_must_match_and_never_override_memory(self):
+        self.host._platform_login_sessions.clear()
+        data = {'account': {'uid': 'web-fixture'}, 'cookies': self.records}
+        with patch.dict(os.environ, DDM_NO_SAVE='0'), patch.object(AccountStore, '_load', return_value=data):
+            grant = self.request()
+            self.assertEqual(grant.cookies()['LOGIN_INFO'], 'sample')
+            data['account']['uid'] = 'web-other'
+            self.assertEqual(grant.cookies(), {})
+            self.host._platform_login_sessions['youtube'] = {'auth': {}, 'cookies': []}
+            self.assertFalse(grant.valid())
+            data['account']['uid'] = 'web-fixture'
+            self.assertEqual(grant.cookies(), {})
+            self.context._active = False
+            self.assertFalse(grant.valid())
+
+
 class BrowserAccountTests(unittest.TestCase):
     def platform(self):
         return SimpleNamespace(kind='twitch', browser_login_url='https://www.twitch.tv/login',
@@ -306,8 +492,106 @@ class BrowserAccountTests(unittest.TestCase):
         with patch('ddm.browser_account_worker.AccountBrowser', side_effect=AssertionError('Unexpected browser')):
             _worker, identity, loaded, failed = self.run_loader(platform, cookie_records(COOKIES))
         self.assertFalse(failed)
+        self.assertFalse(_worker.fresh_login)
         self.assertEqual(identity[0][0]['uid'], '123')
         self.assertEqual(loaded[0][0]['room_id'], 'twitch:fixture')
+
+    def test_youtube_signin_redirect_does_not_open_a_window(self):
+        platform = self.platform()
+        platform.kind = 'youtube'
+        platform.browser_account_info.side_effect = LoginRequiredError('signed out')
+        with patch('ddm.browser_account_worker.AccountBrowser', side_effect=AssertionError('Unexpected browser')) as opened:
+            _, identity, loaded, failed = self.run_loader(platform, ['saved'])
+        opened.assert_not_called()
+        self.assertFalse(identity or loaded)
+        self.assertIn('重新网页登录', failed[0])
+
+    def test_youtube_google_redirect_is_distinct_from_an_unparseable_page(self):
+        from ddm.youtube_browser import check_signin_redirect
+        response = Mock(status_code=200, url='https://www.youtube.com/feed/channels')
+        check_signin_redirect(response)
+        response.close.assert_not_called()
+        response.url = 'https://accounts.google.com/v3/signin/identifier'
+        with self.assertRaisesRegex(LoginRequiredError, '重新网页登录'):
+            check_signin_redirect(response)
+        response.close.assert_called_once()
+
+    def test_youtube_profile_is_private_to_its_store_and_locked_while_active(self):
+        from ddm.youtube_browser import create_profile, lock_profile, profile_path
+        with TemporaryDirectory() as root:
+            store = AccountStore('youtube', root)
+            profile = create_profile(Path(root), 'chrome.exe')
+            sibling = create_profile(Path(root), 'chrome.exe')
+            self.assertIsNone(profile_path(Path(root), '../' + profile.name))
+            store.save(['fixture'], {'uid': 'first'}, youtube_profile=profile)
+            lock = lock_profile(profile)
+            try:
+                with self.assertRaises(OSError):
+                    store.clear()
+                self.assertTrue(store.path.exists())
+            finally:
+                lock.unlock()
+            store.clear()
+            self.assertFalse(profile.exists())
+            self.assertTrue(sibling.exists())
+
+    def test_youtube_saved_browser_reuse_and_cleanup(self):
+        platform = self.platform()
+        platform.kind = 'youtube'
+        platform.browser_cookie_domains = ('youtube.com',)
+        current = [dict(COOKIES[0], name=name, domain='.youtube.com') for name in ('LOGIN_INFO', 'SAPISID')]
+        with TemporaryDirectory() as root, patch.dict(os.environ, DDM_NO_SAVE='0'), \
+                patch('ddm.browser_account_dialog.AccountStore', return_value=AccountStore('youtube', root)), \
+                patch('ddm.browser_account_worker.find_browser', return_value='msedge.exe'), \
+                patch('ddm.browser_account_worker.AccountBrowser') as opened:
+            store = AccountStore('youtube', root)
+            native = opened.return_value.__enter__.return_value
+            native.cookies.return_value = current
+            native.executable = 'msedge.exe'
+
+            def attempt(*, fresh=False, remember=True):
+                page = BrowserAccountDialog(platform, login_only=True)
+                self.addCleanup(page.close)
+                page.remember.setChecked(remember)
+                page._read(fresh_login=fresh)
+                self.assertTrue(page._worker.wait(4000))
+                app.processEvents()
+                return page
+
+            attempt()
+            original = store.load()
+            profile, uid = store.youtube_profile(original)
+            self.assertEqual(uid, '123')
+            self.assertTrue(profile.is_dir())
+            self.assertFalse(opened.call_args.kwargs.get('background'))
+            current[0]['value'] = 'updated'
+            attempt()
+            self.assertTrue(opened.call_args.kwargs['background'])
+            self.assertEqual(opened.call_args.kwargs['profile'], profile)
+            self.assertNotEqual(store.load(), original)
+            self.assertEqual(store.youtube_profile(original), (None, None))
+            platform.browser_account_info.return_value = {'uid': 'different'}
+            mismatch = attempt()
+            self.assertIn('账号不一致', mismatch.status.text())
+            self.assertEqual(store.load_account()['uid'], '123')
+            with patch.object(AccountStore, 'save', side_effect=OSError):
+                attempt(fresh=True)
+            self.assertEqual([p for p in Path(root).iterdir() if p.is_dir()], [profile])
+            attempt(fresh=True)
+            self.assertFalse(profile.exists())
+            next_profile, _ = store.youtube_profile(store.load())
+            self.assertTrue(next_profile.is_dir())
+            attempt(remember=False)
+            self.assertFalse(next_profile.exists())
+            self.assertFalse(store.path.exists())
+            attempt(remember=False)
+            self.assertFalse(list(Path(root).iterdir()))
+            page = attempt()
+            page._forget()
+            self.assertFalse(list(Path(root).iterdir()))
+            attempt()
+            store.save([], {'uid': 'oauth'}, auth={'access_token': 'fixture'})
+            self.assertFalse([p for p in Path(root).iterdir() if p.is_dir()])
 
     def test_existing_oauth_session_keeps_its_original_flow(self):
         owner = SimpleNamespace(_platform_login_sessions={'twitch': {'auth': {'access_token': 'fixture'}}})
@@ -323,6 +607,7 @@ class BrowserAccountTests(unittest.TestCase):
         with patch('ddm.browser_account_worker.AccountBrowser', return_value=native):
             _worker, identity, loaded, failed = self.run_loader(self.platform(), [], login_only=True)
         self.assertFalse(failed)
+        self.assertTrue(_worker.fresh_login)
         self.assertTrue(identity and loaded == [[]])
         native.__exit__.assert_called_once()
 

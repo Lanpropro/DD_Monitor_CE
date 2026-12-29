@@ -255,11 +255,11 @@ class ColorBoard(QWidget):
             grid.addWidget(QLabel(channel if compact else f'{label} {channel}'), row, column)
             spin = QSpinBox(self)
             spin.setRange(0, 255)
-            spin.setFixedWidth(58 if compact else 80)
+            spin.setFixedWidth(46 if compact else 80)
             if compact:
                 spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
                 spin.setAlignment(Qt.AlignCenter)
-                spin.setStyleSheet('QSpinBox {padding: 0 5px;} '
+                spin.setStyleSheet('QSpinBox {padding: 0 1px;} '
                                    'QLineEdit {padding: 0; border: none; background: transparent;}')
             spin.setAccessibleName(label + ' 数值')
             self.channels.append(spin)
@@ -274,6 +274,9 @@ class ColorBoard(QWidget):
             grid.addWidget(spin, row, column + (1 if compact else 2))
         grid.addWidget(QLabel('HEX'), 0 if compact else 3, 6 if compact else 0)
         self.hex_edit = QLineEdit(self)
+        if compact:
+            self.hex_edit.setStyleSheet('padding: 0 2px;')
+            self.hex_edit.setMinimumWidth(self.hex_edit.fontMetrics().horizontalAdvance('#FFFFFF') + 12)
         self.hex_edit.setMaxLength(7)
         self.hex_edit.setPlaceholderText('#RRGGBB')
         self.hex_edit.setAccessibleName('HEX 色值')
@@ -339,16 +342,18 @@ class ColorBoard(QWidget):
 class ColorDialog(AnimatedDialog):
     colorSelected = Signal(QColor)
 
-    def __init__(self, color, parent=None):
+    def __init__(self, color, parent=None, *, compact=False):
         super().__init__(parent)
+        self._compact = compact
         title = '弹幕颜色'
         self.setWindowTitle(title)
-        self.setFixedWidth(440)
+        self.setFixedWidth(380 if compact else 440)
         self._custom = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
-        layout.addLayout(page_header(title, '选择预设色，或打开 RGB 色板自定义。'))
+        if not compact:
+            layout.addLayout(page_header(title, '选择预设色，或打开 RGB 色板自定义。'))
         self.preview = _ColorPreview(self)
         layout.addWidget(self.preview)
         self.swatch_palette = ColorPalette((
@@ -357,7 +362,7 @@ class ColorDialog(AnimatedDialog):
             ('#ff95b1', '粉色', '#ff95b1'), ('custom', '自定义 RGB 色板', None)), self)
         self.swatch_palette.selected.connect(self._choose_preset)
         layout.addWidget(self.swatch_palette, 0, Qt.AlignLeft)
-        self.board = ColorBoard(color, self)
+        self.board = ColorBoard(color, self, compact=compact)
         self.board.colorChanged.connect(self._refresh_preview)
         layout.addWidget(self.board)
         buttons = QHBoxLayout()
@@ -374,7 +379,7 @@ class ColorDialog(AnimatedDialog):
         layout.addLayout(buttons)
         self._refresh_preview(color)
         self._custom = self.swatch_palette.current == 'custom'
-        self.board.setVisible(self._custom)
+        self.board.setVisible(self._compact or self._custom)
 
     def _choose_preset(self, key, _pointer):
         self._custom = key == 'custom'
@@ -382,7 +387,7 @@ class ColorDialog(AnimatedDialog):
             self.swatch_palette.set_current(key)
         else:
             self.setCurrentColor(QColor(key))
-        self.board.setVisible(self._custom)
+        self.board.setVisible(self._compact or self._custom)
         self.adjustSize()
 
     def _refresh_preview(self, color):
