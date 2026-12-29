@@ -809,7 +809,16 @@ for before, component, after in (
         self.addCleanup(theme.apply, theme.mode())
         theme.apply('dark')
         page = GeneralSettingsPage({})
-        self.addCleanup(page.close)
+
+        def dispose_page():
+            # Retire the window filters before the following theme change repaints switches.
+            from shiboken6 import isValid
+            page.close()
+            page.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertFalse(isValid(page))
+
+        self.addCleanup(dispose_page)
         page.show()
         page.activateWindow()
         self.app.processEvents()
