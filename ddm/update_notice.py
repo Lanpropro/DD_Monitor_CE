@@ -128,10 +128,12 @@ class UpdateNotice(QFrame):
         self.details.hide()
         layout.addWidget(self.details)
         self._detail_entries = []
-        self._resume_details_timer = False
+        self._hovered = False
+        self._menu_open = False
+        self._paused_ms = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.setInterval(10_000)
+        self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.dismiss)
         self._countdown = SettingsProgressBar(self)
         self._countdown.setAccessibleName('通知自动关闭剩余时间')
@@ -165,19 +167,41 @@ class UpdateNotice(QFrame):
         super().resizeEvent(event)
         self._countdown.setGeometry(16, self.height() - 8, max(0, self.width() - 32), 3)
 
-    def _set_auto_close(self, enabled):
-        if enabled:
-            self.timer.start()
-            self._countdown.setMaximum(self.timer.interval())
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._hovered = True
+        self._update_auto_close()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._hovered = False
+        self._update_auto_close()
+
+    def _set_auto_close(self, duration_ms):
+        self.timer.stop()
+        self._paused_ms = duration_ms or None
+        if duration_ms:
+            self._countdown.setMaximum(duration_ms)
+        self._update_auto_close()
+
+    def _update_auto_close(self):
+        # A menu can cause a leave event, and details may outlast the hover.
+        if self._hovered or self._menu_open or not self.details.isHidden():
+            if self.timer.isActive():
+                self._paused_ms = self.timer.remainingTime()
+                self.timer.stop()
+        elif self._paused_ms is not None:
+            self.timer.start(self._paused_ms)
+            self._paused_ms = None
+        if self.timer.isActive():
             self._countdown_tick.start(33 if motion.enabled() else 150)
         else:
-            self.timer.stop()
+            self._countdown_tick.stop()
         self._sync_countdown()
 
     def _sync_countdown(self):
-        # The close timer owns the deadline, including when Qt delays a repaint.
-        remaining = self.timer.remainingTime()
-        if remaining < 0:
+        remaining = self._paused_ms if self._paused_ms is not None else self.timer.remainingTime()
+        if remaining < 0 or self._menu_open or not self.details.isHidden():
             self._countdown_tick.stop()
             self._countdown.hide()
             return
@@ -201,9 +225,7 @@ class UpdateNotice(QFrame):
         self.reposition()
         self.show()
         self.raise_()
-        self._set_auto_close(not persistent and self.details.isHidden())
-        if not self.details.isHidden():
-            self._resume_details_timer = not persistent
+        self._set_auto_close(0 if persistent else 10_000)
         if self._progress < 1.0:
             self._animate_to(1.0, motion_profile.value('notice'))
 
@@ -252,14 +274,10 @@ class UpdateNotice(QFrame):
             self.details.verticalScrollBar().setValue(0)
             self.details.show()
             self.details_action.setText('收起详情')
-            self._resume_details_timer = self.timer.isActive()
-            self._set_auto_close(False)
         else:
             self.details.hide()
             self.details_action.setText('查看详情')
-            if self._resume_details_timer:
-                self._set_auto_close(True)
-            self._resume_details_timer = False
+        self._update_auto_close()
         self._resize_to_content()
 
     def _resize_to_content(self):
@@ -367,10 +385,10 @@ class UpdateNotice(QFrame):
         self._reflow()
 
     def hideEvent(self, event):
-        self._set_auto_close(False)
+        self._hovered = False
+        self._set_auto_close(0)
         self.details.hide()
         self.details_action.setText('查看详情')
-        self._resume_details_timer = False
         self._close_timer.stop()
         parent = self.parentWidget()
         notices = getattr(parent, '_notices', [])
@@ -443,7 +461,7 @@ class UpdateNotice(QFrame):
                 entry.unread = False
                 center._sync()
             self._history_entries.clear()
-        self._set_auto_close(False)
+        self._set_auto_close(0)
         if (animate and self.isVisible() and self.parentWidget().isVisible()
                 and not getattr(self.parentWidget(), '_closing', False) and motion.enabled()):
             self._leaving = True
@@ -531,6 +549,7 @@ class UpdateNotice(QFrame):
         self.details_action.setVisible(bool(entries))
         if not entries:
             self.details.hide()
+            self._update_auto_close()
             self.details_action.setText('查看详情')
         self.action.setText('全部下载')
         self.action.setVisible(len(entries) > 1)
@@ -577,8 +596,7 @@ class UpdateNotice(QFrame):
                 action.setEnabled(not downloading)
                 action.setToolTip('其他更新完成后可重启' if downloading else '')
         if phase in ('downloading', 'verifying'):
-            self._set_auto_close(False)
-            self._resume_details_timer = False
+            self._set_auto_close(0)
         if len(self._update_rows) == 1 and phase != previous_phase:
             self._layout_update_rows((key,))
         self._resize_to_content()

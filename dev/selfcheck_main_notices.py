@@ -17,8 +17,8 @@ sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 runpy.run_path(str(ROOT / 'main.py'), run_name='bootstrap')
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, Qt
-from PySide6.QtGui import QContextMenuEvent, QKeySequence, QPixmap, QColor
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QContextMenuEvent, QEnterEvent, QKeySequence, QPixmap, QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMenu, QPushButton, QWidget, QLineEdit
 from ddm import motion, theme
@@ -2685,6 +2685,53 @@ class MainNoticesTests(unittest.TestCase):
         self.assertTrue(bar.isHidden())
         self.assertFalse(notice._countdown_tick.isActive())
 
+    def test_hover_freezes_countdown_and_resumes_only_remaining_time(self):
+        from ddm.online_ui import ResultNotice
+        owner = QWidget()
+        owner.move(-10000, -10000)
+        owner.show()
+        self.addCleanup(owner.close)
+        notice = ResultNotice(owner)
+        notice.show_message('文件', file_path='example.mp4')
+        bar = notice._countdown
+
+        def enter():
+            point = QPointF(notice.rect().center())
+            self.app.sendEvent(notice, QEnterEvent(point, point, notice.mapToGlobal(point)))
+
+        def leave():
+            self.app.sendEvent(notice, QEvent(QEvent.Leave))
+
+        for remaining in (1600, 700):
+            with patch.object(notice.timer, 'remainingTime', return_value=remaining):
+                enter()
+            self.assertFalse(notice.timer.isActive())
+            self.assertFalse(notice._countdown_tick.isActive())
+            self.assertTrue(bar.isVisible())
+            self.assertEqual(bar.value(), remaining)
+            menu = QMenu(notice)
+            with patch('ddm.online_ui.QMenu', return_value=menu), patch.object(menu, 'exec'):
+                self.app.sendEvent(notice, QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+            self.assertFalse(notice.timer.isActive())
+            self.assertEqual(bar.value(), remaining)
+            leave()
+            self.assertTrue(notice.timer.isActive())
+            self.assertEqual(notice.timer.interval(), remaining)
+            self.assertEqual(bar.maximum(), 3000)
+            self.assertTrue(notice._countdown_tick.isActive())
+
+        enter()
+        notice.show_message('新通知', kind='warning')
+        self.assertFalse(notice.timer.isActive())
+        self.assertEqual(bar.value(), 6000)
+        leave()
+        self.assertEqual(notice.timer.interval(), 6000)
+        enter()
+        notice.show_message('常驻通知', persistent=True)
+        leave()
+        self.assertFalse(notice.timer.isActive())
+        self.assertTrue(bar.isHidden())
+
     def test_update_countdown_stops_for_details_and_transfer(self):
         owner = QWidget()
         owner.show()
@@ -2694,14 +2741,23 @@ class MainNoticesTests(unittest.TestCase):
         notice.show_offer({'version': '1.0'})
         self.assertEqual(notice._countdown.maximum(), 10000)
         self.assertTrue(notice._countdown.isVisible())
+        point = QPointF(notice.rect().center())
+        with patch.object(notice.timer, 'remainingTime', return_value=4200):
+            self.app.sendEvent(notice, QEnterEvent(point, point, notice.mapToGlobal(point)))
         notice._toggle_details()
         self.assertTrue(notice._countdown.isHidden())
+        self.app.sendEvent(notice, QEvent(QEvent.Leave))
+        self.assertFalse(notice.timer.isActive())
         notice._toggle_details()
         self.assertTrue(notice._countdown.isVisible())
+        self.assertEqual(notice.timer.interval(), 4200)
+        self.app.sendEvent(notice, QEnterEvent(point, point, notice.mapToGlobal(point)))
         notice.set_transfer('app', {'phase': 'downloading', 'percent': 25})
         self.assertTrue(notice._countdown.isHidden())
         self.assertFalse(notice._countdown_tick.isActive())
         self.assertTrue(notice._update_rows['app'][1].bar.isVisible())
+        self.app.sendEvent(notice, QEvent(QEvent.Leave))
+        self.assertFalse(notice.timer.isActive())
 
     def test_cards_follow_theme_and_resize_without_clipping(self):
         owner = QWidget()

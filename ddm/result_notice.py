@@ -29,7 +29,6 @@ class ResultNotice(UpdateNotice):
         self.text_column.layout().insertWidget(1, self.description)
         self.description.hide()
         self.action.hide()
-        self.timer.setInterval(3000)
         self.avatar_strip = QWidget(self)
         self.avatar_layout = QHBoxLayout(self.avatar_strip)
         self.avatar_layout.setContentsMargins(0, 0, 0, 0)
@@ -68,14 +67,14 @@ class ResultNotice(UpdateNotice):
         menu.addAction('打开文件位置', self._open_file_location)
         menu.addAction('复制完整路径', lambda _checked=False, path=self._file_path:
                        QApplication.clipboard().setText(path))
-        active = self.timer.isActive()
-        self._set_auto_close(False)
+        self._menu_open = True
+        self._update_auto_close()
         try:
             menu.exec(event.globalPos())
         finally:
             menu.deleteLater()
-            if active and self.isVisible():
-                self._set_auto_close(True)
+            self._menu_open = False
+            self._update_auto_close()
         event.accept()
 
     def _open_secondary(self):
@@ -223,9 +222,10 @@ class ResultNotice(UpdateNotice):
         self.indicator.setText(symbol)
         self.indicator.setStyleSheet('color: ' + colour + '; font-weight: 600;')
         self.indicator.setVisible(not bool(self._avatars))
-        self.timer.setInterval({'live': 5000, 'warning': 6000}.get(kind, 3000))
+        duration = {'live': 5000, 'warning': 6000}.get(kind, 3000)
         if self._card:
             self._apply_card()
+            duration = self._card.duration_ms or duration
         self._resize_to_content()
         self._progress = self._progress if self.isVisible() else 0.0
         if not motion.enabled():
@@ -234,7 +234,7 @@ class ResultNotice(UpdateNotice):
         self.reposition()
         self.show()
         self.raise_()
-        self._set_auto_close(not persistent)
+        self._set_auto_close(0 if persistent else duration)
         if self._progress < 1.0:
             self._animate_to(1.0, 240 if self._live_notice else 160)
 
@@ -248,8 +248,6 @@ class ResultNotice(UpdateNotice):
         self.description.setVisible(bool(card.subtitle))
         if card.set_icon(self.indicator):
             self.indicator.show()
-        if card.duration_ms:
-            self.timer.setInterval(card.duration_ms)
         # A keyed redraw can land between mouse down and mouse up.
         self.action.setDown(False)
         self._pressed_card = None
