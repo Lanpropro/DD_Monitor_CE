@@ -23,7 +23,8 @@ class SettingsProgressBar(QProgressBar):
         from ..settings_material_paint import glass_control_tint
         painter.setBrush(glass_control_tint(self, hovered=True) or theme.qcolor(theme.CONTENT_HOVER))
         painter.drawPath(continuous_path(rect, 4))
-        portion = max(0, min(1, self.value() / 100))
+        span = self.maximum() - self.minimum()
+        portion = max(0, min(1, (self.value() - self.minimum()) / span)) if span else 0
         if portion:
             painter.setClipPath(continuous_path(rect, 4))
             rect.setWidth(rect.width() * portion)

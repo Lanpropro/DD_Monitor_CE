@@ -2652,6 +2652,57 @@ class MainNoticesTests(unittest.TestCase):
         self.assertTrue(owner._result_notice.action.isHidden())
         self.assertEqual(owner._result_notice.category.text(), '操作提示')
 
+    def test_banner_countdown_tracks_close_timer_and_reuse(self):
+        from ddm.online_ui import ResultNotice
+        owner = QWidget()
+        owner.resize(1000, 700)
+        owner.show()
+        self.addCleanup(owner.close)
+        notice = ResultNotice(owner)
+        notice.show_message('通知内容')
+        bar = notice._countdown
+        self.assertTrue(bar.isVisible())
+        self.assertTrue(bar.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertEqual(bar.maximum(), 3000)
+        self.assertGreater(bar.value(), 2500)
+        self.assertEqual(bar.y() + bar.height(), notice.height() - 5)
+        with patch.object(notice.timer, 'remainingTime', return_value=1500):
+            notice._countdown_tick.timeout.emit()
+            image = bar.grab().toImage()
+            y = image.height() // 2
+            accent = theme.qcolor(theme.ACCENT).name()
+            self.assertEqual(image.pixelColor(image.width() // 4, y).name(), accent)
+            self.assertNotEqual(image.pixelColor(3 * image.width() // 4, y).name(), accent)
+        size = notice.size()
+        notice.show_message('通知内容', persistent=True)
+        self.assertEqual(notice.size(), size)
+        self.assertTrue(bar.isHidden())
+        self.assertFalse(notice._countdown_tick.isActive())
+        notice.show_message('提醒', kind='warning')
+        self.assertEqual(bar.maximum(), 6000)
+        self.assertGreater(bar.value(), 5500)
+        notice.timer.timeout.emit()
+        self.assertTrue(bar.isHidden())
+        self.assertFalse(notice._countdown_tick.isActive())
+
+    def test_update_countdown_stops_for_details_and_transfer(self):
+        owner = QWidget()
+        owner.show()
+        self.addCleanup(owner.close)
+        notice = UpdateNotice(owner)
+        notice.set_updates([{'key': 'app', 'title': '本体'}])
+        notice.show_offer({'version': '1.0'})
+        self.assertEqual(notice._countdown.maximum(), 10000)
+        self.assertTrue(notice._countdown.isVisible())
+        notice._toggle_details()
+        self.assertTrue(notice._countdown.isHidden())
+        notice._toggle_details()
+        self.assertTrue(notice._countdown.isVisible())
+        notice.set_transfer('app', {'phase': 'downloading', 'percent': 25})
+        self.assertTrue(notice._countdown.isHidden())
+        self.assertFalse(notice._countdown_tick.isActive())
+        self.assertTrue(notice._update_rows['app'][1].bar.isVisible())
+
     def test_cards_follow_theme_and_resize_without_clipping(self):
         owner = QWidget()
         owner.resize(1000, 700)

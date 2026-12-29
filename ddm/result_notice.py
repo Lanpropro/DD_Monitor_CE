@@ -69,13 +69,13 @@ class ResultNotice(UpdateNotice):
         menu.addAction('复制完整路径', lambda _checked=False, path=self._file_path:
                        QApplication.clipboard().setText(path))
         active = self.timer.isActive()
-        self.timer.stop()
+        self._set_auto_close(False)
         try:
             menu.exec(event.globalPos())
         finally:
             menu.deleteLater()
             if active and self.isVisible():
-                self.timer.start()
+                self._set_auto_close(True)
         event.accept()
 
     def _open_secondary(self):
@@ -234,9 +234,7 @@ class ResultNotice(UpdateNotice):
         self.reposition()
         self.show()
         self.raise_()
-        self.timer.stop()
-        if not persistent:
-            self.timer.start()
+        self._set_auto_close(not persistent)
         if self._progress < 1.0:
             self._animate_to(1.0, 240 if self._live_notice else 160)
 
