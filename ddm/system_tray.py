@@ -69,7 +69,7 @@ class SystemTray(QObject):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.icon = QSystemTrayIcon(self._window_tray_icon(), window)
-        self.icon.setToolTip(f"{version.DISPLAY_NAME}：双击显示或隐藏窗口")
+        self.icon.setToolTip(f"{version.DISPLAY_NAME}：双击将窗口置于前台")
         self.menu = QMenu(window)
         from .tray_preview import TrayLayoutPreview, TrayPreviewAudio
         self.layout_preview = TrayLayoutPreview(self.menu)
@@ -291,8 +291,12 @@ class SystemTray(QObject):
                 host._stop_tile(tile)
 
     def activate(self, reason):
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
-            self.toggle()
+        if reason != QSystemTrayIcon.ActivationReason.DoubleClick or self.window._closing:
+            return
+        if not self.window.isVisible() or self.window.isMinimized():
+            self.restore()
+        elif not self.window.isActiveWindow():
+            self._bring_to_front()
 
     def toggle(self):
         if self.window.isVisible() and not self.window.isMinimized():
@@ -366,6 +370,10 @@ class SystemTray(QObject):
             tile.set_paused(paused)
             if not paused and tile.isVisible() and tile.room.get("live"):
                 self.window.start_tile(tile)
+        self._bring_to_front()
+        watchdog.WATCHDOG.note("tray-end")
+
+    def _bring_to_front(self):
         self.window.raise_()
         self.window.activateWindow()
         if self.window._fullscreen_tile is not None:
@@ -373,7 +381,6 @@ class SystemTray(QObject):
             owner.raise_()
             owner.activateWindow()
             self.window._fullscreen_cursor.start()
-        watchdog.WATCHDOG.note("tray-end")
 
     def request_exit(self):
         self.exit_requested = True
