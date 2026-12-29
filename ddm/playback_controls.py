@@ -786,18 +786,37 @@ class ReconnectButton(TileButton):
             animation.setEasingCurve(curve)
         for animation in (self._zoom, self._tint, self._spin):
             animation.valueChanged.connect(self.update)
+        self._click_curve = self._spin.easingCurve()
         self.clicked.connect(self._rotate)
 
     def _rotate(self):
         if self.isVisible() and motion.enabled():
             self._spin.stop()
+            self._spin.setLoopCount(1)
+            self._spin.setEasingCurve(self._click_curve)
             self._spin.start()
 
     def set_refreshing(self, busy):
-        if busy and not self.property('refreshing') and self._spin.state() != QAbstractAnimation.Running:
-            self._rotate()
         self.setProperty('refreshing', busy)
-        self.update()
+        spin = self._spin
+        if not busy:
+            # Finish the current turn without snapping the arrow back to the top.
+            if spin.loopCount() < 0:
+                spin.setLoopCount(spin.currentLoop() + 1)
+        elif self.isVisible() and motion.enabled():
+            if spin.loopCount() != -1:
+                # Keep the current angle when a click becomes a pending request.
+                angle = spin.currentValue()
+                spin.setLoopCount(-1)
+                spin.setEasingCurve(QEasingCurve.Linear)
+                spin.setCurrentTime(round(angle * spin.duration() / 360))
+            if spin.state() != QAbstractAnimation.Running:
+                spin.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.property('refreshing'):
+            self.set_refreshing(True)
 
     def _press_feedback(self):
         self._feedback()
