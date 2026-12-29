@@ -384,19 +384,37 @@ assert not any(name in sys.modules for name in (
                     backing = render(bar, scale, bar._render_badge)
                     # This pixel is inside the top backplate and outside a capsule.
                     sample = QPoint(round(5 * scale), round(scale))
-                    button_edges = {}
                     for button in buttons:
                         with self.subTest(fullscreen=fullscreen, mode=mode, scale=scale,
                                           button=button.toolTip()):
                             button.setAttribute(Qt.WA_UnderMouse, False)
                             tile._set_control_hover(None)
                             base = backing.pixelColor(sample + QPoint(round(button.x() * scale), 0))
-                            self.assertGreater(base.alpha(), 90)
 
                             def paint(painter):
                                 button.render(painter, QPoint(), QRegion(), QWidget.DrawChildren)
 
                             idle = render(button, scale, paint)
+                            if button is tile.reload_button:
+                                # The floating circle owns its glass surface, with no second bar backing.
+                                self.assertEqual(backing.pixelColor(button.geometry().center() * scale).alpha(), 0)
+                                self.assertEqual(idle.pixelColor(sample).alpha(), 0)
+                                self.assertAlmostEqual(idle.pixelColor(idle.rect().center()).alpha(), 173, delta=2)
+                                tile._set_control_hover(button)
+                                button._zoom.setCurrentTime(300)
+                                button._tint.setCurrentTime(300)
+                                hovered = render(button, scale, paint)
+                                self.assertGreater(hovered.pixelColor(hovered.width() // 2, round(scale)).alpha(),
+                                                   idle.pixelColor(idle.width() // 2, round(scale)).alpha())
+                                for x in range(hovered.width()):
+                                    edge = hovered.pixelColor(x, round(scale))
+                                    if edge.alpha() > 50:
+                                        self.assertLess(abs(edge.blue() - edge.red()), 35)
+                                tile._set_control_hover(None)
+                                button._zoom.setCurrentTime(300)
+                                button._tint.setCurrentTime(300)
+                                continue
+                            self.assertGreater(base.alpha(), 90)
                             self.assertEqual(idle.pixelColor(sample).alpha(), 0)
                             tile._sync_control_hover(button.mapToGlobal(button.rect().center()))
                             hovered = render(button, scale, paint)
@@ -404,10 +422,6 @@ assert not any(name in sys.modules for name in (
                             pressed = render(button, scale, paint)
                             button.setDown(False)
                             tile._set_control_hover(None)
-                            if button in (tile.reload_button, tile.close_button):
-                                # The reconnect glyph must not add its own ring around the common surface.
-                                button_edges[button] = [image.copy(0, 0, image.width(), round(2 * scale))
-                                                        for image in (idle, hovered, pressed)]
                             states = [(hovered, .15), (pressed, .27)]
                             if button is tile.quality_button:
                                 button.set_popup_open(True)
@@ -417,7 +431,6 @@ assert not any(name in sys.modules for name in (
                                 expected = base.alpha() * 255 * opacity / theme.VIDEO_CONTROL_BACKING[3]
                                 self.assertAlmostEqual(image.pixelColor(sample).alpha(), expected, delta=2)
                                 self.assertEqual(image.pixelColor(QPoint()).alpha(), 0)
-                    self.assertEqual(button_edges[tile.reload_button], button_edges[tile.close_button])
 
 
     def test_offline_grid_tile_hides_both_transparent_bars_when_replaced_by_chat(self):
@@ -1122,6 +1135,52 @@ assert not any(name in sys.modules for name in (
             QTest.mouseClick(tile.danmaku_settings_button, Qt.LeftButton)
         opened.assert_called_once()
 
+    def test_reconnect_floating_feedback_keeps_target_and_finishes_one_turn(self):
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': '1000', 'live': True}, self.owner)
+        self.owner.setAttribute(Qt.WA_DontShowOnScreen)
+        self.owner.layout().addWidget(tile)
+        self.owner.resize(720, 320)
+        self.owner.show()
+        tile.set_controls_visible(True)
+        tile._control_hover_timer.stop()
+        button = tile.reload_button
+        original = button.geometry()
+        calls = []
+        tile.reloadRequested.connect(calls.append)
+        with patch.object(motion, 'enabled', return_value=True):
+            tile._set_control_hover(button)
+            self.assertEqual(button._zoom.duration(), 300)
+            button._zoom.setCurrentTime(300)
+            self.assertAlmostEqual(button._zoom.currentValue(), 1.1)
+            QTest.mousePress(button, Qt.LeftButton)
+            button._zoom.setCurrentTime(300)
+            self.assertAlmostEqual(button._zoom.currentValue(), .9)
+            QTest.mouseRelease(button, Qt.LeftButton)
+            self.assertEqual(calls, [tile.room])
+            button.set_refreshing(True)
+            button.setEnabled(False)
+            spin = button._spin
+            self.assertEqual(spin.duration(), 600)
+            self.assertEqual(spin.loopCount(), 1)
+            self.assertEqual(spin.state(), QAbstractAnimation.Running)
+            spin.setCurrentTime(300)
+            self.assertAlmostEqual(spin.currentValue(), 180, delta=.1)
+            button.set_refreshing(False)
+            button.setEnabled(True)
+            spin.setCurrentTime(600)
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            self.assertEqual(button.geometry(), original)
+            button.click()
+            button.hide()
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+        with patch.object(motion, 'enabled', return_value=False):
+            button.show()
+            button.click()
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            self.assertEqual(len(calls), 3)
+
     def test_refresh_animation_hides_resumes_and_dies_with_owner(self):
         button = ui.RefreshButton(self.owner)
         self.owner.layout().addWidget(button)
@@ -1249,6 +1308,9 @@ assert not any(name in sys.modules for name in (
         sizes = [button.geometry() for button in buttons]
         idle = [button.grab().toImage() for button in buttons]
         for button, before in zip(buttons, idle):
+            if button is tile.reload_button:
+                self.assertTrue(button.property('customControlSurface'))
+                continue
             scale = before.devicePixelRatio()
             x, y = before.width() // 2, round(3 * scale)
             self.assertEqual(before.pixelColor(x, y).name(), '#15171c')

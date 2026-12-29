@@ -27,7 +27,7 @@ from .fullscreen_cursor import set_native_cursor
 from .playback_badges import LoadingIndicator, PauseIndicator, StreamBadge, TimeBadge, TitleBadge
 from .playback_volume_feedback import VolumeFeedback
 from .playback_controls import (
-    DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, RefreshButton, ReplayButton, SaveClipButton, TileButton,
+    DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, ReconnectButton, ReplayButton, SaveClipButton, TileButton,
     VolumeButton, VolumePopup, VolumeSlider
 )
 from .sidebar_drag import ROOM_MIME
@@ -317,7 +317,7 @@ class Tile(QFrame):
         self.controls.setAttribute(Qt.WA_StyledBackground, False)
         self.quality_button = self._make_control(self._quality_text(), "选择这一路的画质")
         self.quality_button.clicked.connect(self._open_quality_menu)
-        self.reload_button = RefreshButton(object_name="TileCtrl")
+        self.reload_button = ReconnectButton()
         self.reload_button.setToolTip("重新连接这一路")
         self.reload_button.clicked.connect(lambda: self.reloadRequested.emit(self.room))
         self.close_button = self._make_control("×", "关闭这一路")
@@ -326,7 +326,7 @@ class Tile(QFrame):
         self.close_button.clicked.connect(self.controls_control.close_from_button)
         for button in (self.quality_button, self.reload_button, self.close_button):
             button.setParent(self.controls)
-        self.controls.contrast_groups = ((self.quality_button,), (self.reload_button,), (self.close_button,))
+        self.controls.contrast_groups = ((self.quality_button,), (self.close_button,))
         for button in (self.quality_button, self.reload_button, self.close_button,
                        self.pause_button, self.volume_button, self.fullscreen_button,
                        self.replay_button, self.danmaku_button, self.danmaku_settings_button,
