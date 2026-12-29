@@ -241,6 +241,16 @@ class AppUpdatesTests(unittest.TestCase):
                 self.assertEqual(host._available_update, {'version': '9.0'})
             notice.assert_not_called()
 
+    def test_background_check_refreshes_the_source_for_an_idle_offer(self):
+        host = self.host
+        original = {'version': '9.0'}
+        page = host._app_update_page = SimpleNamespace(jobs=[], plan_path='', offer=original)
+        with patch.object(host, '_show_update_notice'):
+            for offer in (dict(original, _prefer_mirror=True), original):
+                host._startup_update_ready((None, offer))
+                self.assertIs(page.offer, offer)
+                self.assertIs(host._available_update, offer)
+
     def test_reminders_are_saved_once_per_version_without_starting_downloads(self):
         host = self.host
         offer = {'version': '9.0'}
