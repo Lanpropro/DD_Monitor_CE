@@ -581,8 +581,34 @@ class SystemTrayTests(unittest.TestCase):
         window.showMaximized()
         tray.icon.activated.emit(FakeTray.ActivationReason.Trigger)
         self.assertTrue(window.isVisible(), 'Single-click before double-click must not toggle twice')
-        tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+        with (patch.object(window, '_stop_tile') as stop, patch.object(window, 'start_tile') as start,
+              patch.object(tray, 'restore') as restore, patch.object(window, 'raise_') as raise_window,
+              patch.object(window, 'activateWindow') as activate):
+            with patch.object(window, 'isActiveWindow', return_value=True):
+                tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+                self.assertTrue(window.isVisible())
+                raise_window.assert_not_called()
+                activate.assert_not_called()
+            with patch.object(window, 'isActiveWindow', return_value=False):
+                tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+                raise_window.assert_called_once()
+                activate.assert_called_once()
+            restore.assert_not_called()
+            stop.assert_not_called()
+            start.assert_not_called()
+            self.assertFalse(tray.playback_suspended)
+        tray.update_menu()
+        tray.toggle_action.trigger()
         self.assertFalse(window.isVisible())
+        tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+        self.assertTrue(window.isVisible())
+        self.assertTrue(window.isMaximized())
+        window.showMinimized()
+        tray.icon.activated.emit(FakeTray.ActivationReason.DoubleClick)
+        self.assertFalse(window.isMinimized())
+        self.assertTrue(window.isMaximized())
+        tray.update_menu()
+        tray.toggle_action.trigger()
         tray.update_menu()
         self.assertEqual(tray.toggle_action.text(), '显示窗口')
         tray.toggle_action.trigger()
@@ -742,9 +768,9 @@ class TrayMenuChoicesTests(unittest.TestCase):
         tray.menu.aboutToShow.emit()
         self.assertEqual(self.visible_ids(tray), [])
         self.assertFalse(any(action.isSeparator() for action in tray.menu.actions()))
-        with patch.object(tray, 'toggle') as toggle:
+        with patch.object(tray, 'restore') as restore:
             tray.icon.activated.emit(QSystemTrayIcon.ActivationReason.DoubleClick)
-            toggle.assert_called_once()
+            restore.assert_called_once()
         window.settings['tray_context_menu'] = []
         tray.menu.aboutToShow.emit()
         self.assertEqual(len(self.visible_ids(tray)), 4)

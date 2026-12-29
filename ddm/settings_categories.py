@@ -46,7 +46,7 @@ class WindowPreferences(SettingsSection):
         label.setBuddy(self.close_behavior)
         self.grid.addWidget(label, 0, 0)
         self.grid.addWidget(self.close_behavior, 0, 1, Qt.AlignRight)
-        self.close_behavior.buttons['tray'].setToolTip('右键打开托盘菜单，双击显示或隐藏窗口。')
+        self.close_behavior.buttons['tray'].setToolTip('右键打开托盘菜单，双击将窗口置于前台。')
         self.pause_playback = ToggleSwitch("隐藏到托盘后暂停播放")
         self.pause_playback.setChecked(bool(settings.get("tray_pause_playback", True)))
         self.pause_playback.setToolTip('仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。')

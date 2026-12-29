@@ -2192,7 +2192,7 @@ class SettingsLayoutTests(unittest.TestCase):
         header = page.layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['菜单管理'])
         close_card = self.dialog.general_page.window_options
-        self.assertEqual(close_card.close_behavior.buttons['tray'].toolTip(), '右键打开托盘菜单，双击显示或隐藏窗口。')
+        self.assertEqual(close_card.close_behavior.buttons['tray'].toolTip(), '右键打开托盘菜单，双击将窗口置于前台。')
         self.assertTrue(close_card.isAncestorOf(self.dialog.general_page._checks['keep_screen_awake']))
         pause_hint = '仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。'
         self.assertEqual(close_card.pause_playback.toolTip(), pause_hint)
