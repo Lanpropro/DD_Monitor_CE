@@ -56,6 +56,32 @@ class AutoSaveTests(unittest.TestCase):
         QTest.qWait(300)
         self.assertEqual(len(self.requests), 1)
 
+    def test_replay_speed_presets_edit_reopen_reset_and_close(self):
+        from ddm.wall_replay_settings import DEFAULT_SPEEDS, replay_speeds
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['playback'])
+        page = self.dialog.general_page
+        edit = page.replay_speeds
+        self.assertEqual(edit.text(), DEFAULT_SPEEDS)
+        edit.setText('2.5，0.25 1.50, 4 2.5')
+        edit.editingFinished.emit()
+        saved = '0.25, 1, 1.5, 2.5, 4'
+        self.assertEqual(edit.text(), saved)
+        self.assertEqual(self.requests, [{'settings': {'replay_speeds': saved}}])
+        for invalid in ('', '1', '0.24', '4.01', '1.001', '2, abc', '0.5 1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9'):
+            self.assertFalse(replay_speeds(invalid))
+            edit.setText(invalid)
+            edit.editingFinished.emit()
+            self.assertEqual(edit.text(), saved)
+        self.assertEqual(len(self.requests), 1)
+        reopened = type(page)(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertEqual(reopened.replay_speeds.text(), saved)
+        reopened.reset('playback')
+        self.assertEqual(reopened.values()['replay_speeds'], DEFAULT_SPEEDS)
+        edit.setText('1.33')
+        self.dialog.window_header.close_button.click()
+        self.assertEqual(self.requests[-1], {'settings': {'replay_speeds': '1, 1.33'}})
+
     def test_slider_release_coalesces_changes_and_unchanged_controls_do_not_save(self):
         page = self.dialog.general_page
         self.dialog.auto_save.flush()
@@ -279,6 +305,10 @@ class AutoSaveTests(unittest.TestCase):
                 dialog.general_page.volume_slider.setValue(17)
                 dialog.auto_save.flush()
                 self.assertEqual(window.settings['default_volume'], 17)
+                dialog.general_page.replay_speeds.setText('1.2 2.5')
+                dialog.general_page.replay_speeds.editingFinished.emit()
+                self.assertEqual(window.settings['replay_speeds'], '1, 1.2, 2.5')
+                self.assertEqual(config.load()['settings']['replay_speeds'], '1, 1.2, 2.5')
                 self.assertTrue(dialog.isVisible())
                 self.assertEqual(dialog.save_status.text(), '已保存')
                 entry = dict(id='fixture', name='Fixture', version='1', description='', enabled=True,
@@ -332,6 +362,7 @@ app.shutdown()
 
                 reopened = window._create_settings_dialog()
                 self.assertEqual(reopened.general_page.volume_slider.value(), 17)
+                self.assertEqual(reopened.general_page.replay_speeds.text(), '1, 1.2, 2.5')
                 self.assertEqual(reopened.property('settings_glass_opacity'), 55)
                 self.assertTrue(reopened.property('settings_no_shadows'))
                 self.assertTrue(reopened.property('settings_glass_enabled'))
@@ -416,7 +447,7 @@ app.shutdown()
                     QTest.qWait(10)
                 self.assertTrue(any(message['kind'] == 'result' for message in messages), messages)
                 self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b',
-                                                           'feature_marks': dict(marks, read=['appearance'])}}])
+                                                           'feature_marks': dict(marks, read=['replay_speeds', 'smooth_switch'])}}])
                 icon_states = [(message['style'], message['matches']) for message in messages
                                if message['kind'] == 'worker-icon']
                 self.assertEqual(icon_states, [('f', True), ('b', True)])
@@ -452,10 +483,11 @@ if __name__ == '__main__':
                 report('f')
                 self.auto_save.statusChanged.connect(
                     lambda state, _error: report('b') if state == 'saved' else None)
-                self.nav.setCurrentRow(PAGE_INDEX['appearance'])
+                self.nav.setCurrentRow(PAGE_INDEX['playback'])
                 QTimer.singleShot(2300, self.finish_after_dwell)
 
             def finish_after_dwell(self):
+                self.nav.setCurrentRow(PAGE_INDEX['appearance'])
                 icon = self.appearance_page.app_icon_control
                 icon.setCurrentIndex(icon.findData('b'))
                 self.general_page.volume_slider.setValue(17)

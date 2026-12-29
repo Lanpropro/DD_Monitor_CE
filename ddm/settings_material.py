@@ -33,6 +33,7 @@ def base_color(widget, role, fallback):
 
 
 def control_stylesheet():
+    from .settings_material_paint import control_wash
     rules = []
     for light, colors in BASE_COLORS.items():
         scopes = [f'QWidget[{flag}="true"][appearanceLight="{str(light).lower()}"]'
@@ -45,6 +46,19 @@ def control_stylesheet():
         # Explicit zero radius lets the continuous-corner painter own flat list fills too.
         rules.append(', '.join(f'{scope} QAbstractItemView' for scope in scopes)
                      + f' {{background: {colors["card"]}; border-radius: 0px;}}')
+
+        # Target inline fields only. Popup views need an opaque surface of their own.
+        glass = f'QWidget[settingsLiveGlass="true"][appearanceLight="{str(light).lower()}"]'
+        fields = controls + ('#Search', '#ShortcutEdit', 'QListWidget', 'QListWidget#BlockedUsersList',
+                             'QTimeEdit', 'QDateEdit')
+        for hover in (False, True):
+            color = control_wash(light, hover)
+            suffix = ':hover' if hover else ''
+            selectors = ', '.join(f'{glass} {field}{suffix}' for field in fields)
+            rules.append(f'{selectors} {{background: rgba{color.getRgb()};}}')
+        # Native shortcut and spin editors already sit on their parent's fill.
+        rules.append(', '.join(f'{glass} {kind} QLineEdit' for kind in ('QKeySequenceEdit', 'QAbstractSpinBox'))
+                     + ' {background: transparent;}')
     return '\n'.join(rules)
 
 

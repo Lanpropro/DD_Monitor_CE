@@ -324,7 +324,7 @@ class AddRoomEntryTests(unittest.TestCase):
         host = SimpleNamespace(sidebar=sidebar, wall=SimpleNamespace(tiles=[]), settings={},
                                hover_preview=Mock(**{'_room_id.return_value': ''}), _startup_status_complete=True,
                                _load_room_banners=Mock(), _sync_replay_scope=Mock(), sync_danmaku=Mock(),
-                               _show_notice=Mock())
+                               _show_notice=Mock(), _save_timer=Mock())
         status = RoomStatus(host)
         item = sidebar.items_control.items()[1]
         self.assertEqual(item.room['room_id'], room_id)

@@ -204,6 +204,13 @@ def following(key):
         folder = FollowFolderButton(folder_sidebar, FOLDER['id'])
         folder.setText('默认分组')
         return surface(folder, folder_sidebar, width=235, height=42)
+    if key == 'folder-name':
+        dialog = FolderIconDialog(dict(FOLDER, name=''), create=True)
+        field = dialog.name_edit
+        field.setParent(None)
+        field.setFixedWidth(280)
+        field._gallery_owner = dialog
+        return field
     if key == 'folder-edit':
         return surface(FolderIconDialog(FOLDER), width=430, height=360)
     if key == 'function-hub':
@@ -302,7 +309,7 @@ def settings_sample(key):
     if key == 'settings-caption':
         return surface(window.window_header, window, width=window.width(), height=window.height())
     category = {
-        'shortcut-edit': 'shortcuts', 'blocked-users': 'danmaku', 'audio-response': 'playback',
+        'shortcut-edit': 'shortcuts', 'reset-action': 'shortcuts', 'blocked-users': 'danmaku', 'audio-response': 'playback',
         'menu-order': 'tray', 'appearance-page': 'appearance', 'theme-editor': 'appearance',
         'settings-material': 'appearance',
     }[key]
@@ -316,14 +323,16 @@ def settings_sample(key):
     settle_page_columns(page)
     if key == 'appearance-page':
         return surface(window, width=window.width(), height=window.height())
-    if key == 'shortcut-edit':
+    if key in ('shortcut-edit', 'reset-action'):
         widget = page._rows['mute']
+        if key == 'reset-action':
+            widget = widget.findChild(QWidget, 'ShortcutAction')
     elif key == 'blocked-users':
         widget = page.blocked_users
     elif key == 'audio-response':
         widget = window.general_page.normalization_editor.preview_panel
     elif key == 'menu-order':
-        widget = page.tile_menu.items
+        widget = page.tile_menu.preview
     elif key == 'theme-editor':
         widget = page.theme_editor
         widget.changed.disconnect(page._preferences_changed)

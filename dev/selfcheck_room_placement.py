@@ -53,6 +53,8 @@ class Host:
                                          if str(tile.room.get('room_id') or '') == str(rid)), None)
         self._prepare_room = Mock()
         self._stop_tile = Mock()
+        self._wire_tile = Mock()
+        self.plugins = Mock()
         self.start_tile = Mock()
         self._refresh_meta = Mock()
         self.placement = RoomPlacement(self)
@@ -123,6 +125,38 @@ class RoomPlacementTests(unittest.TestCase):
         host.placement.drop_room(main, '1006', room=dict(room_id='1006', live=True))
         self.assertEqual(main.room['_entry_pending_height'], 1080)
         self.assertEqual([call.args[0] for call in host.wall.entry_quality_role.call_args_list], [0, 1, 2, 1])
+
+    def test_sidebar_entry_uses_actual_slot_and_preserves_streamer_priority(self):
+        occupied, secondary, main = Tile('1000'), Tile(), Tile()
+        host = Host(occupied, secondary, main)
+        host.wall.snap_grid = Mock(size=0)
+        host.wall.video_slots = lambda: [secondary, main]
+        host.wall.entry_quality_role.return_value = 'secondary_entry_quality'
+        host.settings.update(secondary_entry_quality=480, streamer_defaults={'1002': {'playback': 720}})
+        host.placement.add_to_wall(dict(room_id='1001'), max_tiles=4)
+        self.assertEqual(secondary.room.get('_entry_pending_height'), 480)
+        host.wall.entry_quality_role.assert_called_once_with(1)
+        host.placement.add_to_wall(dict(room_id='1002'), max_tiles=4)
+        self.assertEqual(main.room['_streamer_pending_height'], 720)
+        self.assertNotIn('_entry_pending_height', main.room)
+        host.start_tile.assert_called_with(main)
+
+    def test_sidebar_append_inherits_default_but_restore_keeps_saved_quality(self):
+        host = Host(Tile('1000'))
+        host.wall.snap_grid = Mock(size=0)
+        host.wall.video_slots = lambda: host.wall.tiles
+        host.wall._capacity = lambda: 0
+        host.wall.free_page = None
+        host.wall.add_room = Mock(return_value=Tile('1001'))
+        host.settings.update(entry_quality=1080, secondary_entry_quality='inherit')
+        host.wall.entry_quality_role.return_value = 'secondary_entry_quality'
+        room = dict(room_id='1001', quality=250)
+        host.placement.add_to_wall(room, max_tiles=4)
+        self.assertEqual(host.wall.add_room.call_args.args[0].get('_entry_pending_height'), 1080)
+        host.wall.entry_quality_role.assert_called_once_with(1)
+        restored = host.placement.prepare_wall_entry(room)
+        self.assertNotIn('_entry_pending_height', restored)
+        self.assertEqual(restored['quality'], 250)
 
     def test_streamer_overrides_apply_on_entry_without_changing_catalog_or_swap(self):
         target, other = Tile('old'), Tile('other')

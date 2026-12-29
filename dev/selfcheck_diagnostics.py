@@ -16,6 +16,261 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class FollowReportTests(unittest.TestCase):
+    def setUp(self):
+        import shutil
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.script = self.base / 'follow_report.py'
+        shutil.copyfile(ROOT / 'tools/diagnostics/follow_report.py', self.script)
+        self.home = self.base / 'DDMonitorCE'
+        self.logs = self.base / '迁移后的数据' / 'logs'
+        self.logs.mkdir(parents=True)
+        self.log = self.logs / 'ddm-2026-12-27.log'
+        self.key = 'af' * 8
+        locations = self.home / 'locations'
+        locations.mkdir(parents=True)
+        (locations / (self.key + '.json')).write_text(
+            json.dumps(dict(root=str(self.logs.parent), pending=dict(target='PRIVATE'))), encoding='utf8')
+
+    def report(self, *args):
+        import sys
+        previous = set(self.base.glob('DDM-Follow-*.txt'))
+        env = dict(os.environ, LOCALAPPDATA=str(self.base), TEMP=str(self.base),
+                   HTTPS_PROXY='http://PRIVATE:SECRET@localhost:12345')
+        result = subprocess.run([sys.executable, '-I', str(self.script), *args], cwd=self.base,
+                                input=b'', env=env, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report, = set(self.base.glob('DDM-Follow-*.txt')) - previous
+        text = report.read_text(encoding='utf-8-sig')
+        for secret in ('PRIVATE', 'SECRET', str(self.base), self.key, '1234567890', 'https://', '迁移后的数据'):
+            self.assertNotIn(secret, text)
+        return text
+
+    def test_legacy_rotated_cross_midnight_and_challenge(self):
+        first = '2026-12-27 23:59:59,002 WARNING ddm.bili: [关注导入] '
+        Path(str(self.log)+'.1').write_text(
+            first+'B 站关注列表第 24 页 异常=ReadTimeout 尝试=2\n'+
+            first+'B 站直播间信息 暂停=HTTP 412\n', encoding='utf8')
+        self.log.write_text('2026-12-28 00:01:00,123 WARNING ddm.bili: [关注导入] B 站直播间信息第 1 批 暂停=HTTP 412\n'
+                            '2026-12-28 00:02:10,321 WARNING ddm.bili_request_policy: [B站网页验证] '
+                            '首次触发时间=2026-12-28T00:02:10 分组=following 接口=/x/relation/followings\n'
+                            +first+'B 站关注列表第 2 页 异常=PRIVATE 尝试=1\n'
+                            +first+'B 站直播间信息第 1 批 暂停=HTTP 412 Cookie=PRIVATE\n'
+                            +'2026-12-28 00:02:11,321 INFO ddm.output: https://PRIVATE/SECRET\n', encoding='utf8')
+        text = self.report()
+        self.assertLess(text.index('23:59:59'), text.index('00:01:00'))
+        for term in ('第 24 页', 'ReadTimeout', '第 1 批', 'HTTP 412', '网页验证', '来源未记录', '无批号'):
+            self.assertIn(term, text)
+
+    def test_streamlink_lowercase_levels_across_two_sources(self):
+        other = self.home / 'data' / ('b' * 16) / 'logs'
+        other.mkdir(parents=True)
+        for folder in (other, self.logs):
+            for day in range(1, 14):
+                (folder / f'ddm-2026-12-{day:02d}.log').touch()
+            (folder / self.log.name).write_text(
+                '2026-12-27 19:00:00,000 info ddm.bili_follow_trace: [关注诊断] event=begin follows=0 queried=0 rooms=0\n'
+                '2026-12-27 19:00:01,000 info ddm.bili_follow_trace: [关注诊断] stage=batch n=1 size=100 try=1 '
+                'source=response http=412 code=na type=html voucher=0 retry=-1 wait=60 ms=75 result=paused limit=HTTP412 active=1\n'
+                '2026-12-27 19:00:02,000 warning ddm.bili: [关注导入] B 站直播间信息第 1 批 暂停=HTTP 412\n'
+                '2026-12-27 19:00:03,000 warning ddm.bili_request_policy: [B站网页验证] '
+                '首次触发时间=2026-12-27T19:00:03 分组=following 接口=/x/relation/followings\n'
+                '2026-12-27 19:00:04,000 warning ddm.bili: [关注导入] B 站直播间信息第 2 批 暂停=HTTP 412 PRIVATE\n',
+                encoding='utf8')
+        text = self.report()
+        for expected in ('读取日志 28 份，命中 2 个来源', '开始读取', '收到 HTTP 412', '来源未记录', '首次触发网页验证'):
+            self.assertIn(expected, text)
+        self.assertNotIn('第 2 批', text)
+
+    def test_trace_source_and_recovery(self):
+        def row(t, detail):
+            return f'2026-12-27 18:{t},000 INFO ddm.bili_follow_trace: [关注诊断] {detail}\n'
+        self.log.write_text(row('00:00', 'event=begin follows=0 queried=0 rooms=0')
+            + row('00:10', 'stage=batch n=1 size=100 try=1 source=response http=412 code=na type=html '
+                  'voucher=0 retry=-1 wait=60 ms=350 result=paused limit=HTTP412 active=3')
+            + row('01:10', 'stage=preflight n=0 size=0 try=1 source=local http=0 code=na type=unknown '
+                  'voucher=0 retry=-1 wait=20 ms=0 result=paused limit=HTTP412')
+            + row('02:00', 'event=success follows=1186 queried=1186 rooms=1080')
+            + row('02:10', 'stage=batch n=1 size=100 try=1 source=response http=412 code=na type=html '
+                  'voucher=0 retry=-1 wait=60 ms=350 result=PRIVATE limit=HTTP412'), encoding='utf8')
+        text = self.report(self.logs)
+        for term in ('收到 HTTP 412', '本地拦截', '读取完成', '1186', '1080', 'html', '350 ms', '默认', '在途 3'):
+            self.assertIn(term, text)
+
+    def test_summary_separates_network_and_non_import_activity(self):
+        prefix = '2026-12-27 18:10:00,200 INFO ddm.bili_follow_trace: [关注诊断] '
+        self.log.write_text(prefix+'event=begin follows=0 queried=0 rooms=0\n'
+            + prefix+'stage=page n=24 size=50 try=2 source=network http=0 code=na type=unknown '
+              'voucher=0 retry=-1 wait=0 ms=108 result=ProxyError limit=na active=1\n'
+            + prefix+'event=failed follows=1150 queried=0 rooms=0\n'
+            + prefix+'stage=background n=0 size=100 try=1 source=response http=412 code=na type=html '
+              'voucher=0 retry=-1 wait=60 ms=350 result=paused limit=HTTP412 active=1\n'
+            + '2026-12-27 18:15:00,000 WARNING ddm.bili_request_policy: [B站网页验证] '
+              '首次触发时间=2026-12-27T18:15:00 分组=other 接口=/PRIVATE\n', encoding='utf8')
+        text = self.report()
+        self.assertIn('代理连接异常', text)
+        self.assertIn('其他接口', text)
+        self.assertNotIn('导入期间实际收到 HTTP 412', text)
+        self.assertIn('读取失败', text)
+
+    def test_no_data_invalid_location_and_separate_profiles(self):
+        other = self.home / 'data' / self.key / 'logs'
+        other.mkdir(parents=True)
+        line = '2026-12-27 00:02:10,321 WARNING ddm.bili: [关注导入] B 站关注列表第 3 页 暂停=HTTP 429\n'
+        (other / self.log.name).write_text(line, encoding='utf8')
+        (self.home / 'locations' / ('b'*16 + '.json')).write_text('[]', encoding='utf8')
+        self.assertIn('未找到', self.report())
+        self.assertIn('HTTP 429', self.report(other))
+        self.log.write_bytes(b'\xffPRIVATE\n' + b'A' * 60000 + b'\n')
+        self.assertIn('未找到', self.report(self.log))
+        self.assertEqual(len(self.log.read_bytes()), 60010)
+
+
+class FollowProbeTests(unittest.TestCase):
+    UID = 2094031249
+    ROOM = 22748536
+
+    def reply(self, data, *, code=0, status=200):
+        import requests
+        response = requests.Response()
+        response.status_code = status
+        response.headers['Content-Type'] = 'application/json'
+        response.headers['Set-Cookie'] = 'sid=PRIVATE'
+        if status == 302:
+            response.headers['Location'] = 'https://PRIVATE.invalid/'
+        response._content = json.dumps(dict(code=code, data=data, message='SECRET')).encode()
+        response._content_consumed = True
+        return response
+
+    def setUp(self):
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, 'path', [str(ROOT / 'tools/diagnostics'), *sys.path]):
+            self.script = runpy.run_path(str(ROOT / 'tools/diagnostics/follow_probe.py'))
+
+    def probe(self, *responses, json_only=False):
+        from unittest.mock import call, patch
+        with (patch('requests.Session.send', autospec=True, side_effect=responses) as send,
+              patch('requests.utils.get_netrc_auth', side_effect=AssertionError),
+              patch('requests.sessions.get_netrc_auth', side_effect=AssertionError),
+              patch.dict(os.environ, NO_PROXY='api.live.bilibili.com'),
+              patch('time.sleep') as sleep):
+            report = self.script['diagnose'](json_only=json_only)
+        self.assertEqual(send.call_count, len(responses))
+        self.assertEqual(len({id(c.args[0]) for c in send.call_args_list}), len(responses))
+        self.assertEqual(sleep.call_args_list, [call(2)] * (len(responses) - 1))
+        for c in send.call_args_list:
+            self.assertIs(c.kwargs['allow_redirects'], False)
+            self.assertTrue(c.kwargs['verify'])
+            self.assertNotIn('Cookie', c.args[1].headers)
+            self.assertNotIn('Authorization', c.args[1].headers)
+        for value in ('PRIVATE', 'SECRET', '12345678'):
+            self.assertNotIn(value, report)
+        return report, [c.args[1] for c in send.call_args_list]
+
+    def test_three_independent_anonymous_requests(self):
+        room = {str(self.UID): dict(room_id=self.ROOM, uname='PRIVATE')}
+        report, (lookup, raw, typed) = self.probe(self.reply(dict(roomid=self.ROOM, roomStatus=1)),
+                                                 self.reply(room), self.reply(room))
+        self.assertIn('通过 3/3', report)
+        base = 'https://api.live.bilibili.com/room/v1/Room/'
+        self.assertEqual((lookup.method, lookup.url), ('GET', base + f'getRoomInfoOld?mid={self.UID}'))
+        for request in (raw, typed):
+            self.assertEqual((request.method, request.url), ('POST', base + 'get_status_info_by_uids'))
+            self.assertEqual(json.loads(request.body), {'uids': [self.UID]})
+        self.assertNotIn('Content-Type', raw.headers)
+        self.assertEqual(typed.headers['Content-Type'], 'application/json')
+        self.assertEqual(raw.body.encode('utf-8'), typed.body)
+
+    def test_v2_only_sends_the_same_json_as_v1_step_three(self):
+        room = {str(self.UID): dict(room_id=self.ROOM, live_status=0, face='PRIVATE')}
+        _, original = self.probe(self.reply(dict(roomid=self.ROOM)), self.reply(room), self.reply(room))
+        report, (req,) = self.probe(self.reply(room), json_only=True)
+        for field in ('method', 'url', 'headers', 'body'):
+            self.assertEqual(getattr(req, field), getattr(original[2], field))
+        for text in ('2.0', '通过 1/1', 'Content-Type application/json', '房间匹配', '直播状态字段 有', '头像地址 有'):
+            self.assertIn(text, report)
+        self.assertNotIn('getRoomInfoOld', report)
+
+    def test_v2_reports_failure_without_retry_or_follow_up(self):
+        import requests
+        limited = self.reply({}, status=412)
+        limited.headers.update({'Content-Type': 'text/html', 'Retry-After': 'PRIVATE'})
+        limited._content = b'<html>SECRET</html>'
+        for response, expected in ((limited, 'HTTP 412'), (self.reply({}, status=429), 'HTTP 429'),
+                                   (self.reply({}, status=302), '重定向'), (self.reply({}, code=-352), '限制'),
+                                   (self.reply(dict(v_voucher='PRIVATE')), '要求网页验证'),
+                                   (self.reply({}), '房间不匹配'), (requests.Timeout('SECRET'), '请求超时')):
+            with self.subTest(expected=expected):
+                report, (req,) = self.probe(response, json_only=True)
+                self.assertEqual(req.headers['Content-Type'], 'application/json')
+                self.assertIn(expected, report)
+                self.assertIn('通过 0/1', report)
+                self.assertNotIn('跳过', report)
+
+    def test_v2_double_click_entry_saves_report_on_network_failure(self):
+        import sys
+        import requests
+        from unittest.mock import patch
+        folder = ROOT / 'tools/diagnostics'
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'home', return_value=Path(tmp)),
+              patch.object(sys, 'path', [str(folder), *sys.path]),
+              patch.object(sys, 'executable', str(Path(tmp) / '检测V2.exe')),
+              patch.object(sys, 'frozen', True, create=True),
+              patch.dict(os.environ, DDM_NO_SAVE='1', NO_PROXY='api.live.bilibili.com'),
+              patch('requests.Session.send', side_effect=requests.ConnectionError('PRIVATE')) as send):
+            with self.assertRaises(SystemExit) as result:
+                runpy.run_path(str(folder / 'follow_probe_v2.py'), run_name='__main__')
+            self.assertEqual(result.exception.code, 0)
+            send.assert_called_once()
+            path, = Path(tmp).glob('DDM-Bili-Probe-V2-*.txt')
+            report = path.read_text('utf-8-sig')
+            self.assertIn('网络连接失败', report)
+            self.assertNotIn('PRIVATE', report)
+
+    def test_stop_after_first_failed_post(self):
+        import requests
+        for failure, label in ((self.reply({}, status=412), 'HTTP 412'),
+                               (self.reply(dict(v_voucher='PRIVATE')), '验证票据'),
+                               (self.reply({str(self.UID): dict(room_id=12345678)}), '房间不匹配'),
+                               (requests.exceptions.SSLError('PRIVATE'), 'TLS')):
+            with self.subTest(label=label):
+                report, _ = self.probe(self.reply(dict(roomid=self.ROOM, roomStatus=1)), failure)
+                for expected in ('通过 1/3', '跳过', label):
+                    self.assertIn(expected, report)
+
+    def test_redirect_or_business_error_stops_before_post(self):
+        for status, code in ((302, 0), (200, -412), (200, -352), (200, -509), (200, 1)):
+            with self.subTest(status=status, code=code):
+                report, _ = self.probe(self.reply(dict(roomid=self.ROOM, roomStatus=1), code=code, status=status))
+                self.assertIn('跳过', report)
+
+    def test_html_limit_and_retry_after_are_sanitized(self):
+        response = self.reply({}, status=412)
+        response.headers.update({'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '60'})
+        response._content = b'<html>SECRET</html>'
+        report, _ = self.probe(self.reply(dict(roomid=self.ROOM)), response)
+        for text in ('HTTP 412', '类型 HTML', 'Retry-After 60 秒', '未完成两种 POST'):
+            self.assertIn(text, report)
+
+    def test_save_next_to_exe_and_outside_temporary_extraction(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'home', return_value=Path(tmp)):
+            home = Path(tmp)
+            for folder in ('桌面工具', 'Desktop', 'Temp'):
+                (home / folder).mkdir()
+            with patch.dict(os.environ, TEMP=str(home / 'Temp')):
+                save = self.script['save_report']
+                path = save('报告', home / '桌面工具')
+                self.assertEqual(path.parent, home / '桌面工具')
+                self.assertTrue(path.name.startswith('DDM-Bili-Probe-'))
+                self.assertEqual(path.read_text('utf-8-sig'), '报告')
+                self.assertEqual(save('报告', home / 'Temp').parent, home / 'Desktop')
+                self.assertEqual(save('报告', home / 'missing').parent, home / 'Desktop')
+
+
 @unittest.skipUnless(os.name == 'nt', 'Windows .NET Framework diagnostic tool')
 class DiagnosticTests(unittest.TestCase):
     @classmethod

@@ -117,6 +117,20 @@ class BrowserAccountDialog(QDialog):
         saved = [] if fresh_login else self._cookies
         worker = BrowserAccountLoader(self.platform, saved, self._owner or self,
                                       login_only=self.login_only)
+        if self.guide and self.remember.isChecked() and os.environ.get('DDM_NO_SAVE') != '1':
+            if not saved:
+                worker.profile_root = self.account_store.path.parent
+            else:
+                try:
+                    worker.profile, uid = self.account_store.youtube_profile(saved)
+                    if worker.profile:
+                        if not uid:
+                            raise ValueError('Missing account identity')
+                        worker.expected_uid = uid
+                except (OSError, RuntimeError, ValueError):
+                    self._failed('无法确认保存的 YouTube 账号，请重新网页登录')
+                    worker.deleteLater()
+                    return
         self._worker = worker
         if hasattr(self._owner, '_wait_background'):
             self._owner._follow_loader = worker
@@ -151,10 +165,18 @@ class BrowserAccountDialog(QDialog):
         try:
             if os.environ.get('DDM_NO_SAVE') != '1':
                 if self.remember.isChecked():
-                    self.account_store.save(cookies, account)
+                    if self.guide and self._worker and self._worker.profile:
+                        if self._worker.saved:
+                            current, uid = self.account_store.youtube_profile(self._worker.saved)
+                            if current != self._worker.profile or uid != account['uid']:
+                                raise RuntimeError('Session changed')
+                        self.account_store.save(cookies, account, youtube_profile=self._worker.profile)
+                        self._worker.profile_root = None
+                    else:
+                        self.account_store.save(cookies, account)
                 else:
                     self.account_store.clear()
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             if trace := getattr(self._worker, 'trace', None):
                 trace.mark('save_failed')
             self._save_failed = True
@@ -169,6 +191,9 @@ class BrowserAccountDialog(QDialog):
             self._owner._platform_login_sessions[self.platform.kind] = {
                 'cookies': list(cookies), 'remember': self.remember.isChecked()}
             self._owner._accounts[self.platform.kind] = dict(account)
+            if self.platform.kind == 'youtube' and getattr(self._worker, 'fresh_login', False):
+                # A fresh login can keep the same UID after a verification challenge.
+                self._owner._youtube_playback_identity = None
             self._owner._render_account()
 
     def _loaded(self, rooms):
@@ -191,6 +216,12 @@ class BrowserAccountDialog(QDialog):
             self.status.setText('正在停止读取并关闭本次登录窗口…')
 
     def _finished(self, worker):
+        if worker.profile_root and worker.profile:
+            from .youtube_browser import discard_profile
+            try:
+                discard_profile(worker.profile)
+            except OSError:
+                self.status.setText('本次浏览器数据清理失败，请关闭独立登录窗口后重试')
         if getattr(self._owner, '_follow_loader', None) is worker:
             self._owner._follow_loader = None
         self._worker = None

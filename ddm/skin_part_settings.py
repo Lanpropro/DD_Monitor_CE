@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabBar, QVBoxLayout, QWidget
 from .settings_layout import SettingsColumns, SettingsSection
 from .skin_controls import _background_name, SkinAssetDropArea
-from .ui import SegmentedControl
+from .ui import SegmentedControl, SelectControl
 from .settings_performance import measure
 
 
@@ -144,7 +144,8 @@ class PartSettings(QDialog):
         self.asset_status.setWordWrap(True)
         self.asset_status.setVisible(not professional)
         parameters.addWidget(self.asset_status)
-        self.variant = QComboBox()
+        self.variant = SelectControl(settings_popup=True)
+        self.variant.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         for key, label in (('', '通用'), ('dark', '深色'), ('light', '浅色'),
                 ('hover', '悬停'), ('pressed', '按下'), ('checked', '选中'),
                 ('disabled', '禁用'), ('muted', '静音'), ('paused', '暂停')):

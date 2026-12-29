@@ -1,4 +1,4 @@
-"""A short-lived, application-owned Chrome/Edge profile for explicit website login."""
+"""Isolated Chrome/Edge processes for explicit login and remembered sessions."""
 import asyncio
 import json
 import os
@@ -24,7 +24,7 @@ def default_https_browser():
         return ''
 
 
-def find_browser(*, prefer_default=False):
+def find_browser(*, prefer_default=False, required=None):
     candidates = []
     for base in (os.environ.get('PROGRAMFILES', r'C:\Program Files'),
                  os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)'),
@@ -33,7 +33,7 @@ def find_browser(*, prefer_default=False):
             continue
         for relative in ('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'):
             path = Path(base) / relative
-            if path.is_file():
+            if path.is_file() and (not required or path.stem.lower() == required):
                 candidates.append(path)
     if candidates:
         if prefer_default:
@@ -58,8 +58,10 @@ def browser_proxy():
 
 
 class AccountBrowser:
-    def __init__(self, url, domains, cancelled):
+    def __init__(self, url, domains, cancelled, *, profile=None, background=False):
         self.url, self.domains, self.cancelled = url, tuple(domains), cancelled
+        self.profile, self.background = profile, background
+        self.profile_lock = None
         self.directory = None
         self.process = None
         self.socket_url = ''
@@ -67,31 +69,46 @@ class AccountBrowser:
         self.on_login_closed = None
 
     def __enter__(self):
-        self.executable = find_browser(prefer_default=urlsplit(self.url).hostname == 'www.youtube.com')
+        self.executable = find_browser(prefer_default=urlsplit(self.url).hostname == 'www.youtube.com',
+                                       required=self.profile.name.split('-')[1] if self.profile else None)
         self.proxy = browser_proxy()
-        self.directory = tempfile.TemporaryDirectory(prefix='ddm-account-')
+        if self.profile is None:
+            self.directory = tempfile.TemporaryDirectory(prefix='ddm-account-')
+        else:
+            from .youtube_browser import lock_profile
+            try:
+                self.profile_lock = lock_profile(self.profile)
+            except OSError:
+                raise RuntimeError('专用浏览器正在使用中，请稍后重试') from None
         try:
-            self._launch(headless=False)
+            self.login_closed = self.background
+            self._launch(headless=self.background)
+            if self.background and not self.cancelled.is_set():
+                asyncio.run(self._wait_for_page())
             return self
         except Exception:
             self.__exit__(None, None, None)
             raise
 
     def _launch(self, *, headless):
-        args = [self.executable, '--user-data-dir=' + self.directory.name,
+        directory = self.profile or Path(self.directory.name)
+        args = [self.executable, '--user-data-dir=' + str(directory),
                 '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-mode']
+        if self.profile:
+            args.extend(['--disable-extensions', '--disk-cache-size=10485760'])
         if self.proxy:
             # The built-in proxy changes process environment, rather than system browser settings.
             args.extend(['--proxy-server=' + self.proxy, '--proxy-bypass-list=localhost;127.0.0.1;[::1]'])
         if headless:
+            active = directory / 'DevToolsActivePort'
+            active.unlink(missing_ok=True)
             args.extend(['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
-                         'about:blank'])
+                         self.url if self.background else 'about:blank'])
         else:
             # User login happens in a normal browser. Read the dedicated profile only after it closes.
             args.extend(['--new-window', self.url])
         self.process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if headless:
-            active = Path(self.directory.name) / 'DevToolsActivePort'
             deadline = time.monotonic() + 15
             while not self.cancelled.wait(.1):
                 if self.process.poll() is not None:
@@ -105,11 +122,32 @@ class AccountBrowser:
                 if time.monotonic() >= deadline:
                     raise RuntimeError('登录窗口启动超时，请重试或使用 OAuth 授权')
 
-    async def _command(self, method):
+    async def _wait_for_page(self):
+        # Wait for a normal navigation to complete before reading updated cookies.
+        port = urlsplit(self.socket_url).port
+        host = urlsplit(self.url).hostname
+        ready = f'location.hostname === {json.dumps(host)} && document.readyState === "complete"'
+        deadline = time.monotonic() + 12
+        async with aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=3)) as client:
+            while not self.cancelled.is_set() and time.monotonic() < deadline:
+                async with client.get(f'http://127.0.0.1:{port}/json/list', allow_redirects=False) as reply:
+                    pages = await reply.json()
+                for page in pages:
+                    if page.get('type') != 'page' or urlsplit(page['url']).hostname != host:
+                        continue
+                    socket = f'ws://127.0.0.1:{port}/devtools/page/{page["id"]}'
+                    result = await self._command('Runtime.evaluate', socket, {'expression': ready})
+                    if result.get('result', {}).get('value') is True:
+                        return
+                await asyncio.sleep(.25)
+        if not self.cancelled.is_set():
+            raise RuntimeError('后台未能确认网页状态，请重试或选择「重新网页登录」')
+
+    async def _command(self, method, socket_url=None, params=None):
         # This control connection must remain local, even when HTTP(S)_PROXY is enabled.
         async with aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=3)) as client:
-            async with client.ws_connect(self.socket_url, max_msg_size=4 * 1024 * 1024) as socket:
-                await socket.send_json({'id': 1, 'method': method})
+            async with client.ws_connect(socket_url or self.socket_url, max_msg_size=4 * 1024 * 1024) as socket:
+                await socket.send_json({'id': 1, 'method': method, 'params': params or {}})
                 async for message in socket:
                     if message.type == aiohttp.WSMsgType.TEXT:
                         data = json.loads(message.data)
@@ -142,6 +180,13 @@ class AccountBrowser:
                 and (cookie.get('expires', -1) <= 0 or cookie['expires'] > time.time())]
 
     def __exit__(self, *_args):
+        try:
+            self._close()
+        finally:
+            if self.profile_lock:
+                self.profile_lock.unlock()
+
+    def _close(self):
         if self.process is not None and self.process.poll() is None:
             if self.socket_url:
                 try:

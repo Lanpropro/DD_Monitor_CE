@@ -1,13 +1,37 @@
 """Inline accent and installed-font choices using the shared settings controls."""
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFontDatabase
-from PySide6.QtWidgets import QGridLayout, QLabel, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFontDatabase, QPainter
+from PySide6.QtWidgets import QGraphicsEffect, QGridLayout, QLabel, QLayout, QSpinBox, QVBoxLayout, QWidget
 
-from . import theme
+from . import motion, theme
 from .appearance_preferences import normalize
 from .settings_material import segment_motion_enabled
 from .ui import ActionButton, SelectControl, StepperControl
 from .ui.color_dialog import ColorBoard, ColorPalette
+
+
+class _BoardEffect(QGraphicsEffect):
+    progress = 0.
+
+    def draw(self, painter):
+        t = self.progress
+        right = self.sourceBoundingRect().right()
+        painter.save()
+        painter.setOpacity(t)
+        painter.translate(right, -4 * (1 - t))
+        painter.scale(.96 + .04*t, .96 + .04*t)
+        painter.translate(-right, 0)
+        offset = QPoint()
+        image = self.sourcePixmap(Qt.LogicalCoordinates, offset)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.drawPixmap(offset, image)
+        painter.restore()
+
+
+class _BoardClip(QWidget):
+    def minimumSizeHint(self):
+        # Let the board shrink to zero before the outer settings card catches up.
+        return QSize(0, 0)
 
 
 class SettingsThemeEditor(QWidget):
@@ -19,18 +43,40 @@ class SettingsThemeEditor(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setVerticalSpacing(14)
         grid.setColumnStretch(1, 1)
-        grid.addWidget(QLabel('主题色'), 0, 0)
+        palette = QGridLayout()
+        palette.setAlignment(Qt.AlignTop)
+        grid.setAlignment(Qt.AlignTop)
+        palette.setVerticalSpacing(0)
+        palette.setColumnStretch(1, 1)
+        grid.addLayout(palette, 0, 0, 1, 2)
+        palette.addWidget(QLabel('主题色'), 0, 0)
         self.swatch_palette = ColorPalette((
             ('', '默认蓝色', lambda: '#007ba8' if theme.is_light() else '#00a1d6'),
             ('#20b976', '绿色', '#20b976'), ('#8866ee', '紫色', '#8866ee'),
             ('#ef638e', '粉色', '#ef638e'), ('#f58b32', '橙色', '#f58b32'),
             ('custom', '自定义主题色', None)), self)
         self.swatch_palette.selected.connect(self._choose_accent)
-        grid.addWidget(self.swatch_palette, 0, 1, Qt.AlignRight)
+        palette.addWidget(self.swatch_palette, 0, 1, Qt.AlignRight)
 
-        self.custom_controls = QWidget(self)
-        custom_layout = QVBoxLayout(self.custom_controls)
-        custom_layout.setContentsMargins(0, 0, 0, 0)
+        self.custom_controls = _BoardClip(self)
+        # Clip a full-size board so the colour field never changes shape mid-transition.
+        clip = QVBoxLayout(self.custom_controls)
+        clip.setSizeConstraint(QLayout.SetNoConstraint)
+        clip.setContentsMargins(0, 0, 0, 0)
+        self._board = QWidget()
+        clip.addWidget(self._board, 0, Qt.AlignTop)
+        self._effect = _BoardEffect(self._board)
+        self._board.setGraphicsEffect(self._effect)
+        self._expanded = False
+        self._reveal = QVariantAnimation(self)
+        self._reveal.setDuration(150)
+        curve = QEasingCurve(QEasingCurve.BezierSpline)
+        curve.addCubicBezierSegment(QPointF(.22, .61), QPointF(.36, 1), QPointF(1, 1))
+        self._reveal.setEasingCurve(curve)
+        self._reveal.valueChanged.connect(self._frame)
+        self._reveal.finished.connect(self._settle)
+        custom_layout = QVBoxLayout(self._board)
+        custom_layout.setContentsMargins(0, 14, 0, 0)
         custom_layout.setSpacing(9)
         self.color_board = ColorBoard(QColor(theme.ACCENT), self.custom_controls, compact=True)
         custom_layout.addWidget(self.color_board)
@@ -39,7 +85,7 @@ class SettingsThemeEditor(QWidget):
         self.apply_color.clicked.connect(self._apply_custom_accent)
         self.color_board.validityChanged.connect(self.apply_color.setEnabled)
         custom_layout.addWidget(self.apply_color, 0, Qt.AlignRight)
-        grid.addWidget(self.custom_controls, 1, 0, 1, 2)
+        palette.addWidget(self.custom_controls, 1, 0, 1, 2)
         if font_grid is not None:
             grid = font_grid
         grid.addWidget(QLabel('界面字体'), 2, 0)
@@ -66,7 +112,9 @@ class SettingsThemeEditor(QWidget):
 
     def set_values(self, settings):
         self._values = normalize(settings)
-        self.custom_controls.hide()
+        self._expanded = False
+        self._reveal.stop()
+        self._settle()
         index = self.font.findData(self._values['appearance_font'])
         previous = self.font.blockSignals(True)
         self.font.setCurrentIndex(max(0, index))
@@ -80,21 +128,47 @@ class SettingsThemeEditor(QWidget):
         return {**self._values, 'appearance_font': self.font.currentData() or '',
                 'appearance_font_size': self.font_size.value()}
 
+    def _frame(self, progress):
+        self._effect.progress = progress
+        self._effect.update()
+        self.custom_controls.setMaximumHeight(round(self._board.sizeHint().height() * progress))
+
+    def _settle(self):
+        self._effect.setEnabled(False)
+        self._board.setMinimumHeight(0)
+        self._effect.progress = float(self._expanded)
+        self.custom_controls.setVisible(self._expanded)
+        self.custom_controls.setMaximumHeight(16777215 if self._expanded else 0)
+
+    def _show_board(self, expanded):
+        if self._expanded == expanded:
+            return
+        self._expanded = expanded
+        self._reveal.stop()
+        self.custom_controls.setAttribute(Qt.WA_TransparentForMouseEvents, not expanded)
+        if not self.isVisible() or not motion.enabled():
+            self._settle()
+            return
+        self._board.setMinimumHeight(self._board.sizeHint().height())
+        self._effect.setEnabled(True)
+        self.custom_controls.show()
+        self._reveal.setStartValue(self._effect.progress)
+        self._reveal.setEndValue(float(expanded))
+        self._reveal.start()
+
     def _choose_accent(self, key, pointer):
         if key != 'custom':
-            self.custom_controls.hide()
+            self._show_board(False)
             self.set_accent(key, pointer)
             return
         if self.custom_controls.isHidden():
             color = self._values['appearance_accent'] or theme.ACCENT
             self.color_board.setCurrentColor(QColor(color))
-            self.custom_controls.show()
-        else:
-            self.custom_controls.hide()
+        self._show_board(not self._expanded)
         self._sync_swatch(pointer)
 
     def _apply_custom_accent(self):
-        self.custom_controls.hide()
+        self._show_board(False)
         self.set_accent(self.color_board.currentColor().name())
         self.swatch_palette.buttons['custom'].setFocus(Qt.OtherFocusReason)
 
@@ -105,7 +179,7 @@ class SettingsThemeEditor(QWidget):
 
     def _sync_swatch(self, pointer=False):
         color = self._values['appearance_accent']
-        key = color if self.custom_controls.isHidden() and color in self.swatch_palette.buttons else 'custom'
+        key = color if not self._expanded and color in self.swatch_palette.buttons else 'custom'
         self.swatch_palette.set_current(key, animate=pointer and segment_motion_enabled(self))
 
     def _font_changed(self, *_args):

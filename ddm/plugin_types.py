@@ -193,11 +193,96 @@ class PluginContext:
         self._manager = manager
         self.name = name
         self._active = not manager._unloaded
+        self._notice_owner = object()
+        self._notice_name = name
         self._local_activity = None
         self._recording = None
         self._caption_playbacks = set()
         self._caption_edits = weakref.WeakKeyDictionary()
+        self._subscriptions = {}
+        self._wall = None
+        self._rooms = None
+        self._ui = None
         manager._contexts.add(self)
+
+    api_version = 1
+    capabilities = frozenset({'events', 'post_gui', 'wall', 'replay', 'highlight', 'rooms', 'danmaku',
+                              'ui', 'shortcuts', 'tray', 'notice_groups', 'overlay'})
+
+    @property
+    def ui(self):
+        self._require_gui()
+        if self._ui is None:
+            from .plugin_ui import PluginUI
+            self._ui = PluginUI(self)
+        return self._ui
+
+    @property
+    def rooms(self):
+        self._require_gui()
+        if self._rooms is None:
+            from .plugin_rooms import PluginRooms
+            self._rooms = PluginRooms(self)
+        return self._rooms
+
+    @property
+    def wall(self):
+        self._require_gui()
+        if self._wall is None:
+            from .plugin_wall import PluginWall
+            self._wall = PluginWall(self)
+        return self._wall
+
+    def _clear_services(self):
+        self._subscriptions.clear()
+        if self._ui is not None:
+            self._ui.close()
+        if self._rooms is not None:
+            self._rooms.close()
+        if self._wall is not None:
+            self._wall.close()
+
+    def supports(self, capability):
+        return self._active and capability in self.capabilities and (
+            capability != 'post_gui' or self._manager._notices is not None)
+
+    def _require_gui(self):
+        from PySide6.QtCore import QCoreApplication, QThread
+        app = QCoreApplication.instance()
+        if (not self._active or getattr(self.window, '_closing', False)
+                or (app and app.thread() != QThread.currentThread())):
+            raise RuntimeError('Plugin context inactive or outside GUI thread')
+        return self.window
+
+    def subscribe(self, event, callback, *, room_id=None):
+        from .plugins import ALL_EVENTS
+        self._require_gui()
+        if event not in ALL_EVENTS or not callable(callback) or (
+                room_id is not None and (not isinstance(room_id, str) or not room_id)):
+            raise ValueError('Invalid event, callback or room filter')
+        if event in ('room.changed', 'follows.changed'):
+            _ = self.rooms  # Start observing the sidebar before the first update.
+        if event == 'theme.changed':
+            self._manager.watch_theme()
+        handlers = self._subscriptions.setdefault(event, {})
+        for token, pair in handlers.items():
+            if pair == (callback, room_id):
+                return token
+        token = object()
+        handlers[token] = (callback, room_id)
+        return token
+
+    def unsubscribe(self, token):
+        if not self._active:
+            return False
+        self._require_gui()
+        return any(handlers.pop(token, None) is not None for handlers in self._subscriptions.values())
+
+    def post_gui(self, callback):
+        if not callable(callback):
+            raise TypeError('Expected a callable')
+        bridge = self._manager._notices
+        return bool(bridge and bridge.post(self, callback))
 
     # ---- 注册 ----
     def register_platform(self, platform: Platform) -> None:
@@ -219,6 +304,16 @@ class PluginContext:
         if os.environ.get('DDM_NO_SAVE') == '1':
             return None
         return Path(config.data_root()) / 'utils' / 'accounts' / 'browser-profiles' / self.name
+
+    def youtube_playback_access(self, room_id):
+        """Resolve the active YouTube web session without opening login or UI."""
+        from .youtube_playback_access import playback_access
+        return playback_access(self, room_id)
+
+    def request_youtube_playback(self, room_id):
+        """Ask on the GUI thread for one room's non-persistent playback permission."""
+        from .youtube_playback_access import request_access
+        return request_access(self, room_id)
 
     def retain_media_source(self, factory, prepared) -> str:
         """Transfer a ready private reader to playback; factory creates recording readers."""
@@ -529,6 +624,23 @@ class PluginContext:
         bridge = self._manager._notices
         return bridge.notify(self, message, rooms=rooms, kind=kind, on_click=on_click) if bridge else False
 
+    def notify_card(self, message, *, title='', subtitle='', rooms=(), kind='info', actions=(),
+                    key=None, position='top_left', duration_ms=None, banner=True, history=True,
+                    max_visible=3, icon='', background_opacity=1.0, progress=None,
+                    group=None, merge=False, on_close=None) -> bool:
+        """Queue a native card. Actions are up to two (button text, no-argument callback) pairs."""
+        bridge = self._manager._notices
+        return bool(bridge and bridge.notify_card(
+            self, message, title=title, subtitle=subtitle, rooms=rooms, kind=kind, actions=actions,
+            key=key, position=position, duration_ms=duration_ms, banner=banner, history=history,
+            max_visible=max_visible, icon=icon, background_opacity=background_opacity,
+            progress=progress, group=group, merge=merge, on_close=on_close))
+
+    def dismiss_notification(self, key=None, *, history=True, group=None) -> bool:
+        """Withdraw one keyed card or all this plugin's cards, optionally leaving history intact."""
+        bridge = self._manager._notices
+        return bool(bridge and bridge.dismiss(self, key, history=history, group=group))
+
     def request_login(self, platform, *, reauthenticate=False) -> bool:
         """Open the host login flow on the GUI thread after the current callback."""
         bridge = self._manager._notices
@@ -657,7 +769,8 @@ class Plugin:
     def tile_actions(self, tile) -> list:
         """往这个格子的右键菜单加项。
 
-        每一项是 ``(显示文字, 回调)``；回调不带参数，被调用时可以从
-        ``tile.room`` 读这一路的房间信息。多个插件按装载顺序排列。
+        每一项是 ``(显示文字, 回调)``，可追加插件内唯一的稳定动作 ID。
+        回调不带参数，被调用时可以从 ``tile.room`` 读这一路的房间信息。
+        设置也会查询菜单项，实际操作应只在回调里执行。
         """
         return []

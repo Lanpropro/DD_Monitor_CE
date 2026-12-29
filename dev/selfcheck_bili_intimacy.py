@@ -577,8 +577,10 @@ class IntimacyServiceTests(unittest.TestCase):
                 self.finish()
             self.service.tick()
             view = tile.intimacy_bar.view
-            self.assertIn('免费亲密度已达上限', view.text)
-            self.assertIn('弹幕', view.text)
+            self.assertEqual(view.text, '免费亲密度已达上限 · 点赞 7/10 未完成')
+            self.assertEqual(view.short_text, '免费亲密度已达上限')
+            self.assertEqual(view.tight_text, view.short_text)
+            self.assertEqual(view.action, '点赞')
             self.assertTrue(view.action_enabled)
             self.now += 31
             self.assertEqual(self.service.watch_tasks(['101'], None, self.cookies)['101'], capped)
@@ -589,6 +591,29 @@ class IntimacyServiceTests(unittest.TestCase):
             self.assertTrue(self.service.watch_tasks(['101'], '101', self.cookies)['101'].reach_free_intimacy_limit)
             day.return_value = 2
             self.assertEqual(self.service.watch_tasks(['101'], '101', self.cookies), {})
+
+    def test_limit_without_pending_like_only_shows_the_limit_when_stop_is_enabled(self):
+        tile = self.add_tile()
+        self.host.settings = {'bili_viewing_stop_at_limit': True}
+        self.host.bili_viewing = SimpleNamespace(queue_status=lambda rid: '上报中',
+                                                 elapsed_seconds=lambda rid: 32)
+        progress = lit_progress(current=10, watch_current=0, danmaku_current=0)
+        capped = IntimacyProgress(True, progress.like, progress.watch, progress.danmaku,
+                                  reach_free_intimacy_limit=True)
+        self.service.configure(True)
+        with patch.object(service_module, 'fetch_progress', return_value=capped):
+            self.finish()
+        self.service.tick()
+        view = tile.intimacy_bar.view
+        self.assertEqual(view.text, '免费亲密度已达上限')
+        self.assertEqual(view.short_text, view.text)
+        self.assertEqual(view.tight_text, view.text)
+        self.assertEqual(view.tooltip, view.text)
+        self.assertFalse(view.action)
+
+        self.host.settings['bili_viewing_stop_at_limit'] = False
+        self.service.tick()
+        self.assertEqual(tile.intimacy_bar.view.text, '上报中 · 观看 0/10 · 计时 00:32 · 弹幕 0/10')
 
     def test_queue_reuses_hidden_progress_and_invalidates_old_account_and_day(self):
         tile = self.add_tile(overlay=False)

@@ -1,7 +1,7 @@
 """Motion primitives for isolated BewlyCat studies. No application settings are written."""
 from PySide6.QtCore import QEasingCurve, QPointF, Qt, QVariantAnimation, QRectF, QSize, QPoint
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient
-from PySide6.QtWidgets import QGraphicsEffect, QPushButton, QAbstractButton
+from PySide6.QtWidgets import QGraphicsBlurEffect, QPushButton, QAbstractButton
 from ddm import motion, theme
 from .bewly_inputs import fill
 
@@ -29,6 +29,10 @@ def foreground():
     return '#15181e' if theme.is_light() else '#f1f2f4'
 
 
+def selection_color():
+    return QColor(111, 189, 227, 173) if theme.is_light() else QColor(35, 119, 156, 173)
+
+
 def surface():
     return '#ffffff' if theme.is_light() else '#292b30'
 
@@ -43,6 +47,23 @@ def blend(first, second, t):
         return QColor(Qt.transparent)
     fraction = t*b.alphaF()/alpha
     return QColor.fromRgbF(*(x+(y-x)*fraction for x, y in zip(a.getRgbF()[:3], b.getRgbF()[:3])), alpha)
+
+
+def blend_oklab(start, end, t, opacity=1.):
+    """Interpolate CSS Oklab coordinates, then convert through linear RGB to sRGB."""
+    lightness, a, b = (lo+(hi-lo)*t for lo, hi in zip(start, end))
+    long_wave = (lightness+.39633778*a+.21580376*b)**3
+    medium_wave = (lightness-.10556135*a-.06385417*b)**3
+    short_wave = (lightness-.08948418*a-1.29148555*b)**3
+
+    def channel(value):
+        encoded = 12.92*value if value <= .0031308 else 1.055*value**(1/2.4)-.055
+        return round(255*encoded)
+
+    return QColor(channel(4.07674166*long_wave-3.30771159*medium_wave+.23096993*short_wave),
+                  channel(-1.268438*long_wave+2.6097574*medium_wave-.3413194*short_wave),
+                  channel(-.00419609*long_wave-.70341861*medium_wave+1.7076147*short_wave),
+                  round(255*opacity))
 
 
 def timing(curve, delay=0.):
@@ -117,20 +138,35 @@ def popover_shadow(p, rect, radius):
     p.restore()
 
 
-class Reveal(QGraphicsEffect):
+class Reveal(QGraphicsBlurEffect):
     """Transform one live panel, without resizing siblings or taking focus."""
     def __init__(self, widget, ms=150, scale=.9, dy=0, dx=0, curve='standard', *, origin=(.5, .5), delay=0):
         super().__init__(widget)
+        self.setBlurRadius(0.)
+        self.enter_blur = 0.
+        self.smooth = False
         self.widget = widget
         self.origin = origin
+        self.opacity = 1.
         self.scale, self.dy, self.dx = scale, dy, dx
-        self.animation = tween(self, ms, lambda _: self.update(), curve, delay=delay)
+        self.animation = tween(self, ms, self.frame, curve, delay=delay)
         if not self.animation.duration():
             self.animation.setEndValue(0.)
         self.animation.finished.connect(self.settle)
         self.open = False
         widget.setGraphicsEffect(self)
         widget.hide()
+
+    def frame(self, t):
+        if self.enter_blur:
+            # CSS specifies a logical standard deviation. Qt uses a device-pixel radius.
+            radius = self.enter_blur * 1.5 * self.widget.devicePixelRatioF() * (1-t)
+            self.setBlurRadius(radius if self.open and radius >= 1 else 0.)
+        self.update()
+
+    def boundingRectFor(self, rect):
+        # The blur effect otherwise pads even sharp frames and shifts them at fractional DPI.
+        return super().boundingRectFor(rect) if self.blurRadius() else rect
 
     def show_panel(self, visible):
         if self.open == visible:
@@ -143,12 +179,12 @@ class Reveal(QGraphicsEffect):
 
     def settle(self):
         self.widget.setVisible(self.open)
-        self.setEnabled(False)
+        self.setEnabled(self.open and self.opacity < 1.)
 
     def transform(self, painter):
         t = self.animation.currentValue()
         p = QPointF(self.origin[0]*self.widget.width(), self.origin[1]*self.widget.height())
-        painter.setOpacity(t)
+        painter.setOpacity(t*self.opacity)
         painter.translate(p.x()+self.dx*(1-t), p.y()+self.dy*(1-t))
         s = self.scale+(1-self.scale)*t
         painter.scale(s, s)
@@ -160,9 +196,14 @@ class Reveal(QGraphicsEffect):
             return
         painter.save()
         self.transform(painter)
-        offset = QPoint()
-        image = self.sourcePixmap(Qt.LogicalCoordinates, offset)
-        painter.drawPixmap(offset, image)
+        if self.smooth or self.enter_blur:
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        if self.blurRadius():
+            super().draw(painter)
+        else:
+            offset = QPoint()
+            image = self.sourcePixmap(Qt.LogicalCoordinates, offset)
+            painter.drawPixmap(offset, image)
         painter.restore()
 
 
@@ -191,7 +232,7 @@ class Action(QPushButton):
 
     def mousePressEvent(self, event):
         super().mousePressEvent(event)
-        self.held = self.isDown() and self.kind in ('button', 'secondary', 'dock')
+        self.held = self.isDown() and self.kind in ('button', 'secondary', 'dock', 'float')
 
     def mouseReleaseEvent(self, event):
         # CSS :active lasts until release even when dragging out of a pressed button.
@@ -230,15 +271,6 @@ class Action(QPushButton):
                 p.setOpacity(.5)
             p.setPen(Qt.NoPen)
             radius = {'chip': 6, 'pill': 17, 'row': 10, 'icon': 16}.get(self.kind, 8)
-            if self.kind == 'option':
-                bg = fill(2)
-                bg.setAlpha(round(bg.alpha()*hot))
-                p.setBrush(bg)
-                p.drawRoundedRect(rect, 7.5, 7.5)
-                p.setFont(ui_font())
-                p.setPen(QColor(foreground()))
-                p.drawText(rect.adjusted(8, 0, -8, 0), Qt.AlignVCenter, self.text())
-                return
             if self.swatch:
                 p.setBrush(QColor(self.swatch))
                 p.drawEllipse(rect)
@@ -288,6 +320,9 @@ class Action(QPushButton):
             p.setFont(font)
             p.setPen(QColor('white' if self.primary else BLUE if active > .5 or
                             (hot > .5 and self.kind in ('link', 'chip', 'tab')) else foreground()))
+            if self.primary and self.kind == 'button':
+                # Keep the scaled primary label from rounding down a full device pixel.
+                rect.translate(0, -.125)
             p.drawText(rect, Qt.AlignCenter, self.text())
 
 

@@ -5,7 +5,9 @@ from PySide6.QtWidgets import QAbstractButton, QDialog, QHBoxLayout, QLabel, QVB
 
 from . import theme
 from .corner_geometry import continuous_path
+from .panel_resize import WindowResize
 from .settings_backdrop import apply_blur, apply_frame
+from .settings_material_paint import glass_control_tint
 
 
 class SettingsCloseButton(QAbstractButton):
@@ -33,6 +35,8 @@ class SettingsCloseButton(QAbstractButton):
         painter.setBrush(theme.qcolor(theme.ACCENT if self.isDown() else
                                       theme.CONTENT_HOVER if self.underMouse() else theme.CONTENT))
         painter.setPen(QPen(theme.qcolor(theme.ACCENT if self.hasFocus() else theme.BORDER_STRONG), 1))
+        if not self.isDown():
+            painter.setBrush(glass_control_tint(self, hovered=self.underMouse()) or painter.brush())
         painter.drawEllipse(rect)
         painter.setPen(QPen(theme.qcolor(theme.TEXT1), 1.6, Qt.SolidLine, Qt.RoundCap))
         painter.drawLine(12, 12, 22, 22)
@@ -43,6 +47,7 @@ class SettingsTitleBar(QWidget):
     def __init__(self, window, *, close_action=None):
         super().__init__(window)
         self.setMinimumHeight(52)
+        self._chrome_resize = None
         self.row = QHBoxLayout(self)
         # Keep the close button's hit area clear of the vertical scrollbars below.
         self.row.setContentsMargins(20, 6, 40, 6)
@@ -54,6 +59,13 @@ class SettingsTitleBar(QWidget):
         self.close_button = SettingsCloseButton(self)
         self.close_button.clicked.connect(close_action if close_action is not None else window.reject)
         self.row.addWidget(self.close_button)
+
+    def showEvent(self, event):
+        # Let controls acquire their own cursors during polish before inheriting ours.
+        self.setCursor(Qt.SizeAllCursor)
+        if self._chrome_resize is None and self.window().property('appWindowChrome'):
+            self._chrome_resize = WindowResize(self.window(), chrome=True)
+        super().showEvent(event)
 
     def set_search(self, search):
         search.setProperty('inSettingsHeader', True)
@@ -90,6 +102,7 @@ class SettingsWindow(QDialog):
         self._native_glass = False
         from .settings_focus import SettingsInputFocus
         self.input_focus = SettingsInputFocus(self)
+        WindowResize(self)
         self.window_header = SettingsTitleBar(self)
         self.body_layout = QHBoxLayout()
         outer = QVBoxLayout(self)
@@ -170,23 +183,6 @@ class SettingsWindow(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         self._sync_frame()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and self.windowHandle() is not None:
-            point = event.position()
-            edges = Qt.Edge(0)
-            if point.x() < 8:
-                edges |= Qt.LeftEdge
-            if point.x() >= self.width() - 8:
-                edges |= Qt.RightEdge
-            if point.y() < 8:
-                edges |= Qt.TopEdge
-            if point.y() >= self.height() - 8:
-                edges |= Qt.BottomEdge
-            if edges and self.windowHandle().startSystemResize(edges):
-                event.accept()
-                return
-        super().mousePressEvent(event)
 
     def paintEvent(self, event):
         from .settings_material_paint import glass_tint, window_background_tint

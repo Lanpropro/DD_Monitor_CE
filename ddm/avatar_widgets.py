@@ -222,7 +222,9 @@ class RoomStrip(QFrame):
         super().__init__(parent)
         self.sidebar = parent
         self.setObjectName("RoomStrip")
-        self.setFixedHeight(self.AVATAR + 2)
+        self.setFixedHeight(self.AVATAR + 8)
+        self._selected_room = ''
+        self.roomClicked.connect(self._select_room)
         self._rooms: list[dict] = []
         self._faces: dict = {}                   # room_id -> 头像图
         self._on_wall_ids: set[str] = set()
@@ -235,12 +237,25 @@ class RoomStrip(QFrame):
         self._drag_started = False
         self.setMouseTracking(True)
         self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(2, 0, 2, 0)
+        self._layout.setContentsMargins(4, 0, 4, 0)
         self._layout.setSpacing(self.SPACING)
         self._layout.addStretch(1)
         self.setCursor(Qt.PointingHandCursor)
 
     # ---- 数据 ----
+    def _select_room(self, room_id):
+        self._selected_room = room_id
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        avatar = self._avatars.get(self._selected_room)
+        if avatar is not None:
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(QPen(theme.qcolor(theme.ACCENT), 2))
+                painter.drawEllipse(QRectF(avatar.geometry()).adjusted(-3, -3, 3, 3))
+
     def set_recording_states(self, states: dict[str, str]) -> None:
         self._recording_states = states
         for room_id, avatar in self._avatars.items():
@@ -371,6 +386,9 @@ class RoomStrip(QFrame):
             if room_id:
                 self._avatars[room_id] = avatar
                 self._avatar_signatures[room_id] = signature
+        if self._selected_room not in self._avatars:
+            self._selected_room = ''
+        self.update()
         for widget in previous.values():
             widget.hide()
             widget.setParent(None)

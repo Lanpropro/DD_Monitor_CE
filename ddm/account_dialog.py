@@ -1,5 +1,6 @@
 """在同一窗口内切换平台、登录和勾选关注。"""
 import sys
+import time
 from copy import deepcopy
 
 from PySide6.QtCore import QRectF, QThread, QTimer, QUrl, Qt, Signal
@@ -9,6 +10,8 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QLabel,
 
 from . import bili, bili_request_policy, theme
 from .bili import FollowLoader
+from .bili_follow import FollowRead
+from .bili_follow_cache import FollowCache
 from .legacy_follow_preview import LegacyFollowPreview
 from .youtube_follow_preview import YouTubeFollowPreview
 from .room_configuration import read_legacy_follows
@@ -16,7 +19,9 @@ from .room_dialogs import FollowImportDialog
 from .account_widgets import AccountRow
 from .settings_backdrop import apply_frame
 from .corner_geometry import continuous_path
+from .panel_resize import WindowResize
 from .ui.basics import ActionButton
+from .ui.progress import SettingsProgressBar
 
 
 from .account_workers import (FollowAccountResolver)
@@ -27,6 +32,8 @@ _LEGACY_SOURCE = "legacy_config"
 
 
 class AccountPlatformDialog(QDialog):
+    read_only_preview = False
+
     def __init__(self, owner, providers, *, import_follows=False, platform_kind="bilibili", reauthenticate=False):
         super().__init__(owner)
         self.owner = owner
@@ -36,6 +43,7 @@ class AccountPlatformDialog(QDialog):
         # A transparent Windows dialog can pass clicks through WebEngine to the window behind it.
         self._opaque_login = sys.platform == "win32"
         self.setWindowFlag(Qt.FramelessWindowHint, True)
+        WindowResize(self)
         if not self._opaque_login:
             self.setAttribute(Qt.WA_TranslucentBackground)
         self.setProperty("customControlSurface", True)
@@ -51,7 +59,9 @@ class AccountPlatformDialog(QDialog):
         # 保留浏览器的控件树，避免切换时销毁或迁移窗口的图形渲染层。
         self._platform_pages = {}
         self._follow_pages = {}
+        self._bili_selection = None
         self._bili_loader = None
+        self._bili_read = None
         self._verification_dialog = None
         self._bili_verification = None
         self._bili_login_expired = False
@@ -186,23 +196,6 @@ class AccountPlatformDialog(QDialog):
         y = max(screen.top(), min(frame.top(), screen.bottom() - frame.height() + 1))
         self.move(x, y)
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and self.windowHandle() is not None:
-            point = event.position()
-            edges = Qt.Edge(0)
-            if point.x() < 8:
-                edges |= Qt.LeftEdge
-            if point.x() >= self.width() - 8:
-                edges |= Qt.RightEdge
-            if point.y() < 8:
-                edges |= Qt.TopEdge
-            if point.y() >= self.height() - 8:
-                edges |= Qt.BottomEdge
-            if edges and self.windowHandle().startSystemResize(edges):
-                event.accept()
-                return
-        super().mousePressEvent(event)
-
     def paintEvent(self, event):
         paint_import_surface(self, native_corners=self._native_corners)
 
@@ -244,6 +237,10 @@ class AccountPlatformDialog(QDialog):
             self._account_resolver = None
         if reread:
             self._follow_pages.pop(kind, None)
+        if self.kind == "bilibili":
+            self._bili_read = None
+            self._bili_verification = None
+            self._bili_login_expired = False
         self._clear_page()
         self.kind = kind
         self._select_platform_control(kind)
@@ -396,6 +393,23 @@ class AccountPlatformDialog(QDialog):
             if page.folder_changed:
                 for room in self.rooms:
                     room.pop("pending_folder_id", None)
+            if self.kind == "bilibili" and hasattr(page, "bili_read"):
+                read = page.bili_read
+                if read.revision not in (None, bili._LOGIN_REVISION) or read.preview:
+                    self.reject()
+                    return
+                pending = [item for item in selected if not item.get("room_id")]
+                if pending or read.cache.pending:
+                    try:
+                        read.cache.confirm(selected, page.folder_id)
+                    except (OSError, RuntimeError, ValueError):
+                        from PySide6.QtWidgets import QMessageBox
+                        QMessageBox.warning(self, "保存失败", "未能保存待识别账号，请检查数据目录后重试。")
+                        page.show()
+                        return
+                    self.pending_count = len(pending)
+                for room in self.rooms:
+                    room.pop("pending_import", None)
             if self.kind == "douyin" and callable(getattr(self.owner, "_cache_douyin_follows", None)):
                 cache = getattr(self.owner, "_douyin_follow_cache", None) or {}
                 uid = str(self.owner._accounts.get("douyin", {}).get("uid") or "")
@@ -445,6 +459,12 @@ class AccountPlatformDialog(QDialog):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+        if self.kind == "bilibili":
+            self.bili_progress = SettingsProgressBar()
+            self.bili_progress.setAccessibleName("B 站关注读取进度")
+            self.bili_progress.setFixedWidth(240)
+            self.bili_progress.hide()
+            layout.addWidget(self.bili_progress, 0, Qt.AlignHCenter)
         self.verify_button = ActionButton("前往 B 站验证")
         self.verify_button.setObjectName("PrimaryButton")
         self.verify_button.clicked.connect(self._open_bili_verification)
@@ -488,7 +508,7 @@ class AccountPlatformDialog(QDialog):
                 or not bili_request_policy.policy.resume_verified(self._bili_verification)):
             self.status.setText("验证请求已更新，请手动重新读取关注。")
             return
-        self._load_bili(verified=dialog.verified)
+        self._load_bili(verified=dialog.verified, read=self._bili_read)
 
     def _retry_bili(self):
         if self._verification_dialog is not None:
@@ -500,17 +520,26 @@ class AccountPlatformDialog(QDialog):
             return
         if self._bili_verification is not None:
             bili_request_policy.policy.resume_verified(self._bili_verification)
-        self._load_bili()
+        self._load_bili(read=self._bili_read)
 
-    def _load_bili(self, *, verified=None):
+    def _load_bili(self, *, verified=None, read=None):
+        if read is None:
+            self._bili_selection = None
+            known = {int(str(r["uid"])): str(r["room_id"]) for r in self.owner.sidebar.rooms()
+                     if str(r.get("uid", "")).isascii() and str(r.get("uid", "")).isdigit()
+                     and str(r.get("room_id", "")).isascii() and str(r.get("room_id", "")).isdigit()}
+            read = (FollowRead(preview=True) if self.read_only_preview else
+                    FollowRead(cache=FollowCache.for_user(), known=known))
+        self._bili_read = read
         self._bili_verification = None
         self._bili_login_expired = False
         self._show_loading("读取 B 站关注")
         self._busy(True)
         self._pending_rooms = None
-        loader = FollowLoader(self.owner, verified=verified)
+        loader = FollowLoader(self.owner, verified=verified, read=self._bili_read)
         self._bili_loader = loader
         self.owner._follow_loader = loader
+        loader.progress.connect(self._bili_progress)
         loader.loaded.connect(self._bili_loaded)
         loader.failed.connect(self._bili_failed)
         loader.verification_required.connect(self._bili_needs_verification)
@@ -518,6 +547,15 @@ class AccountPlatformDialog(QDialog):
         loader.finished.connect(self._bili_finished)
         loader.finished.connect(loader.deleteLater)
         loader.start()
+
+    def _bili_progress(self, message, percent):
+        if (self._bili_loader is None or self.sender() is not self._bili_loader
+                or self._closing_result is not None or self.owner._closing or self.kind != "bilibili"):
+            return
+        self.status.setText(message)
+        if percent >= 0:
+            self.bili_progress.setValue(percent)
+        self.bili_progress.setVisible(percent >= 0)
 
     def _bili_loaded(self, rooms):
         if self._closing_result is None and not self.owner._closing:
@@ -536,6 +574,7 @@ class AccountPlatformDialog(QDialog):
     def _bili_needs_login(self):
         if self._closing_result is not None or self.owner._closing:
             return
+        self._bili_read = None
         self._bili_login_expired = True
         self.page.header.setText("需要重新登录")
         self.status.setText("B 站登录已失效，请重新登录后读取关注。")
@@ -543,7 +582,7 @@ class AccountPlatformDialog(QDialog):
         self.retry_button.show()
 
     def _bili_failed(self, reason):
-        if self._closing_result is None:
+        if self._closing_result is None and not self.owner._closing:
             self.page.header.setText("关注读取失败")
             self.status.setText("读取关注失败：" + reason)
             self.retry_button.show()
@@ -554,11 +593,59 @@ class AccountPlatformDialog(QDialog):
         self._bili_loader = None
         if self._closing_result is not None or self.owner._closing:
             return
+        self.bili_progress.hide()
         self._busy(False)
         self.verify_button.setEnabled(True)
         self.retry_button.setEnabled(True)
         if self._pending_rooms is not None:
+            if self._bili_read.revision not in (None, bili._LOGIN_REVISION):
+                self._pending_rooms = None
+                self._bili_read = None
+                self._bili_failed("B 站账号已切换，请重新读取关注")
+                return
+            read, self._bili_read = self._bili_read, None
             self._show_rooms(self._pending_rooms)
+            page = self.page
+            page.bili_read = read
+            if self._bili_selection:
+                text, folder, label, changed, hidden, sort = self._bili_selection
+                page.search_edit.setText(text)
+                page.folder_id, page.folder_changed = folder, changed
+                page.folder_button.setText(label)
+                page.hide_existing.setChecked(hidden)
+                page.sort_control.setCurrentIndex(sort)
+            if read.partial or read.cache_error:
+                count = sum(not item["room_id"] for item in self._pending_rooms)
+                message = (f"已识别 {len(self._pending_rooms)-count} 个直播间，{count} 个待识别。可先勾选保存，下次导入优先识别。"
+                           if count else "已保留房间，部分直播状态暂不可用。")
+                if read.partial:
+                    message = f"{read.partial}。{message}"
+                if read.cache_error:
+                    message += " 无法保存房间缓存，本次结果仍可使用。"
+                if count and not read.preview and not read.resumed and read.retry_until:
+                    message += " 留在此页，冷却结束后自动继续一次。"
+                    timer = QTimer(page)
+                    timer.setTimerType(Qt.PreciseTimer)
+                    timer.setSingleShot(True)
+                    timer.timeout.connect(lambda: self._resume_partial(page, read))
+                    delay = max(0, read.retry_until - time.monotonic())
+                    timer.start(min(2147483647, int(delay * 1000) + 200))
+                notice = QLabel(message, page)
+                notice.setObjectName("SettingsHint")
+                notice.setWordWrap(True)
+                page.layout().insertWidget(1, notice)
+
+    def _resume_partial(self, page, read):
+        if (self.page is not page or self._closing_result is not None or self.owner._closing
+                or self._bili_loader is not None or read.revision != bili._LOGIN_REVISION
+                or not page.isVisible() or time.monotonic() < read.retry_until):
+            return
+        read.resumed = True
+        read.checked = {item["uid"] for item in page.selected()}
+        self._bili_selection = (page.search_edit.text(), page.folder_id, page.folder_button.text(),
+                                page.folder_changed, page.hide_existing.isChecked(), page.sort_control.currentIndex())
+        self._follow_pages.pop("bilibili", None)
+        self._load_bili(read=read)
 
     def _legacy_file_button(self, message):
         button = ActionButton("选择旧版配置文件…")
@@ -728,6 +815,9 @@ class AccountPlatformDialog(QDialog):
         if self._closing_result is not None:
             return
         self._closing_result = result
+        self._bili_read = None
+        if self._bili_loader is not None:
+            self._bili_loader.requestInterruption()
         if self._verification_dialog is not None:
             self._verification_dialog.reject()
         legacy = self._follow_pages.get(_LEGACY_SOURCE)

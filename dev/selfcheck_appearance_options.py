@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QPushButton, QVBoxLayout, QWidget
@@ -47,6 +47,268 @@ def dispose(widget):
 
 
 class AppearanceOptionsTests(unittest.TestCase):
+    def test_glass_popup_reveals_from_the_field_without_fading(self):
+        from ddm.ui import SelectControl, SearchSelectControl
+
+        window = SettingsWindow()
+        self.addCleanup(dispose, window)
+        window.setAttribute(Qt.WA_DontShowOnScreen)
+        window.set_material({'settings_glass_enabled': True})
+        window.setStyleSheet(theme.qss())
+        combo = SelectControl(window)
+        search = SearchSelectControl(window)
+        for field in (combo, search):
+            field.addItems(['A', 'B', 'C', 'D'])
+            field.view().window().setAttribute(Qt.WA_DontShowOnScreen)
+            window.body_layout.addWidget(field)
+        with patch('ddm.settings_window.apply_blur', return_value=True), \
+                patch('ddm.settings_backdrop.apply_blur', return_value=True), \
+                patch('ddm.motion.enabled', return_value=True):
+            window.show()
+            settle()
+            popup = combo.view().window()
+            for above in (False, True):
+                combo.showPopup()
+                combo._reveal.pause()
+                full, minimum = combo._reveal_geometry
+                full.moveTop(combo.mapToGlobal(QPoint(0, -full.height() if above else combo.height())).y())
+                combo._reveal.setCurrentTime(30)
+                settle()
+                height = popup.height()
+                self.assertTrue(0 < height < full.height())
+                self.assertEqual(popup.y(), full.bottom() + 1 - height if above else full.top())
+                combo._reveal.setCurrentTime(80)
+                self.assertGreater(popup.height(), height)
+                self.assertEqual(popup.windowOpacity(), 1.)
+                if above:
+                    combo._reveal.setCurrentTime(combo._reveal.duration())
+                    self.assertEqual(popup.geometry(), full)
+                combo.hidePopup()
+                self.assertTrue(popup.layout().isEnabled())
+                self.assertEqual(popup.minimumHeight(), minimum)
+                self.assertEqual(popup.size(), full.size())
+            with patch('ddm.motion.enabled', return_value=False):
+                combo.showPopup()
+                self.assertEqual(popup.size(), full.size())
+                combo.hidePopup()
+            search.showPopup()
+            search._reveal.pause()
+            settle()
+            search.search.setText('B')
+            filtered = search.view().window()
+            self.assertTrue(filtered.layout().isEnabled())
+            self.assertEqual(search.view().currentIndex().row(), 1)
+            self.assertGreaterEqual(filtered.height(), search.search.height() + search.view().height())
+            search.hidePopup()
+
+    def test_glass_popup_collapses_after_native_dismissal(self):
+        from ddm.ui import SelectControl
+
+        window = SettingsWindow()
+        self.addCleanup(dispose, window)
+        window.setAttribute(Qt.WA_DontShowOnScreen)
+        window.set_material({'settings_glass_enabled': True})
+        window.setStyleSheet(theme.qss())
+        combo = SelectControl(window)
+        combo.addItems(['A', 'B', 'C'])
+        window.body_layout.addWidget(combo)
+        view = combo.view()
+        popup = view.window()
+        popup.setAttribute(Qt.WA_DontShowOnScreen)
+        with patch('ddm.settings_window.apply_blur', return_value=True), \
+                patch('ddm.settings_backdrop.apply_blur', return_value=True), \
+                patch('ddm.motion.enabled', return_value=True):
+            window.show()
+            settle()
+            for above in (False, True):
+                combo.showPopup()
+                combo._reveal.setCurrentTime(combo._reveal.duration())
+                popup.move(combo.mapToGlobal(QPoint(0, -popup.height() if above else combo.height())))
+                full = popup.geometry()
+                if above:
+                    QTest.keyClick(view, Qt.Key_Down)
+                    QTest.keyClick(view, Qt.Key_Return)
+                else:
+                    QTest.keyClick(view, Qt.Key_Escape)
+                self.assertFalse(popup.isVisible())
+                self.assertEqual(combo.currentIndex(), int(above))
+                closing = combo._closing
+                self.assertTrue(closing.isVisible())
+                self.assertTrue(closing.windowFlags() & Qt.WindowTransparentForInput)
+                self.assertEqual(closing.windowOpacity(), 1.)
+                self.assertEqual(closing.geometry(), full)
+                combo._reveal.setCurrentTime(100)
+                edge = closing.geometry().bottom() if above else closing.y()
+                self.assertEqual(edge, full.bottom() if above else full.top())
+                self.assertTrue(0 < closing.height() < full.height() / 2)
+                combo._reveal.setCurrentTime(0)
+                self.assertIsNone(combo._closing)
+            combo.showPopup()
+            combo._reveal.setCurrentTime(combo._reveal.duration())
+            QTest.mouseClick(popup, Qt.LeftButton, Qt.NoModifier, QPoint(-30, -10))
+            self.assertFalse(popup.isVisible())
+            self.assertTrue(combo._closing.isVisible())
+            combo._reveal.setCurrentTime(0)
+            combo.showPopup()
+            combo._reveal.setCurrentTime(40)
+            partial = popup.height()
+            combo.hidePopup()
+            self.assertEqual(combo._closing.height(), partial)
+            combo.showPopup()
+            self.assertIsNone(combo._closing)
+            self.assertEqual(popup.height(), partial)
+            with patch('ddm.motion.enabled', return_value=False):
+                combo.hidePopup()
+                self.assertIsNone(combo._closing)
+
+    def test_settings_lists_reveal_and_collapse_without_native_blur(self):
+        from ddm.settings_categories import InterfacePreferences
+        from ddm.settings_general import CodecSettingsDialog
+        from ddm.ui import SearchSelectControl, SelectControl
+
+        window = SettingsWindow()
+        dialog = CodecSettingsDialog(dict(config.DEFAULT_SETTINGS))
+        embedded = QWidget()
+        embedded.setProperty('settingsGlassContent', True)
+        search = SearchSelectControl(embedded)
+        search.addItems(['A', 'B', 'C'])
+        QVBoxLayout(embedded).addWidget(search)
+        section = InterfacePreferences(config.DEFAULT_SETTINGS)
+        window.body_layout.addWidget(section)
+        for host in (window, embedded, dialog):
+            self.addCleanup(dispose, host)
+            host.setAttribute(Qt.WA_DontShowOnScreen)
+            host.show()
+        settle()
+        with patch('ddm.motion.enabled', return_value=True), \
+                patch('ddm.settings_backdrop.apply_blur', return_value=False):
+            for field in (section.wheel_speed, search, dialog.controls.bili_codec, dialog.controls.decode_mode):
+                with self.subTest(name=field.accessibleName()):
+                    self.assertIsInstance(field, SelectControl)
+                    popup = field.view().window()
+                    popup.setAttribute(Qt.WA_DontShowOnScreen)
+                    original = field.currentIndex()
+                    field.showPopup()
+                    field._reveal.pause()
+                    settle()
+                    field._reveal.setCurrentTime(30)
+                    partial = popup.height()
+                    field._reveal.setCurrentTime(150)
+                    self.assertLess(partial, popup.height())
+                    self.assertEqual(popup.windowOpacity(), 1.)
+                    if field is search:
+                        search.search.setText('B')
+                        self.assertEqual(field.view().currentIndex().row(), 1)
+                    full = popup.height()
+                    field.hidePopup()
+                    self.assertFalse(popup.isVisible())
+                    self.assertEqual(field.currentIndex(), original)
+                    self.assertEqual(field._closing.height(), full)
+                    field._reveal.setCurrentTime(100)
+                    self.assertLess(field._closing.height(), full)
+                    field._reveal.setCurrentTime(0)
+                    self.assertIsNone(field._closing)
+
+    def test_settings_dropdown_replaces_only_the_native_roll_during_open(self):
+        from PySide6.QtWidgets import QComboBox
+        from ddm.ui import SelectControl
+
+        window = SettingsWindow()
+        self.addCleanup(dispose, window)
+        window.set_material({'settings_glass_enabled': True})
+        window._native_glass = True
+        combo = SelectControl(window)
+        combo.addItem('A')
+        combo.view().window().setAttribute(Qt.WA_DontShowOnScreen)
+        # The offscreen platform disables all effects by default.
+        self.addCleanup(APP.setEffectEnabled, Qt.UI_General, APP.isEffectEnabled(Qt.UI_General))
+        APP.setEffectEnabled(Qt.UI_General, True)
+        effect = Qt.UI_AnimateCombo
+        previous = APP.isEffectEnabled(effect)
+        self.addCleanup(APP.setEffectEnabled, effect, previous)
+        for glass, roll in ((True, True), (True, False), (False, True)):
+            with self.subTest(glass=glass, roll=roll), \
+                    patch('ddm.settings_backdrop.apply_blur', return_value=glass):
+                APP.setEffectEnabled(effect, roll)
+                observed = []
+                with patch.object(QComboBox, 'showPopup', side_effect=lambda: observed.append(APP.isEffectEnabled(effect))):
+                    combo.showPopup()
+                self.assertEqual(observed, [False])
+                self.assertEqual(APP.isEffectEnabled(effect), roll)
+
+    def test_delayed_windows_popup_and_glass_rows_never_start_faded(self):
+        from PySide6.QtWidgets import QComboBox
+        from ddm.ui import SelectControl
+
+        window = SettingsWindow()
+        self.addCleanup(dispose, window)
+        combo = SelectControl(window)
+        combo.addItems(['A', 'B'])
+        popup = combo.view().window()
+        with patch('ddm.ui.select.QApplication') as app, patch('ddm.motion.enabled', return_value=True), \
+                patch('ddm.settings_backdrop.apply_blur', return_value=True), patch.object(QComboBox, 'showPopup'):
+            app.platformName.return_value = 'windows'
+            # Windows can finish QComboBox.showPopup before the native list becomes visible.
+            for glass, visible in ((False, False), (True, False), (True, True)):
+                window.set_material({'settings_glass_enabled': glass})
+                window._native_glass = glass
+                with self.subTest(glass=glass, visible=visible), patch.object(popup, 'isVisible', return_value=visible):
+                    combo.showPopup()
+                    try:
+                        self.assertEqual(popup.windowOpacity(), 1.)
+                        if visible:
+                            combo._reveal.setCurrentTime(60)
+                            self.assertEqual(popup.windowOpacity(), 1.)
+                    finally:
+                        combo.hidePopup()
+
+    def test_open_settings_lists_use_their_own_blur_and_keep_text_opaque(self):
+        from ddm.settings_appearance import AppearanceSettingsPage
+
+        self.addCleanup(theme.apply, theme.mode())
+        window = SettingsWindow()
+        self.addCleanup(dispose, window)
+        window.setAttribute(Qt.WA_DontShowOnScreen)
+        window.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 50})
+        page = AppearanceSettingsPage(deepcopy(config.DEFAULT_SETTINGS))
+        window.body_layout.addWidget(page)
+        window.resize(1200, 800)
+        window.setStyleSheet(theme.qss())
+        with patch('ddm.settings_window.apply_blur', return_value=True):
+            window.show()
+            for mode in ('dark', 'light'):
+                theme.apply(mode)
+                settle()
+                for combo in (page.app_icon_control, page.theme_editor.font):
+                    original = combo.currentData()
+                    view = combo.view()
+                    popup = view.window()
+                    popup.setAttribute(Qt.WA_DontShowOnScreen)
+                    for enabled, available in ((True, True), (False, False), (True, False)):
+                        window.set_material({'settings_glass_enabled': enabled, 'settings_glass_opacity': 50})
+                        with self.subTest(mode=mode, combo=combo.accessibleName(), enabled=enabled, blur=available), \
+                                patch('ddm.settings_backdrop.apply_blur', return_value=available) as blur:
+                            combo.showPopup()
+                            try:
+                                settle()
+                                self.assertTrue(popup.isVisible())
+                                combo._reveal.setCurrentTime(combo._reveal.duration())
+                                image = popup.grab().toImage()
+                                scale = image.devicePixelRatio()
+                                for row in (0, 1):
+                                    rect = view.visualRect(combo.model().index(row, 0))
+                                    point = view.viewport().mapTo(popup, rect.topRight() + QPoint(-10, rect.height()//2))
+                                    alpha = image.pixelColor(round(point.x()*scale), round(point.y()*scale)).alpha()
+                                    if available:
+                                        self.assertTrue(120 <= alpha < 255, alpha)
+                                    else:
+                                        self.assertEqual(alpha, 255)
+                                self.assertEqual(popup.windowOpacity(), 1.)
+                                blur.assert_called_with(popup, enabled)
+                            finally:
+                                combo.hidePopup()
+                            self.assertEqual(combo.currentData(), original)
+
     def test_app_icon_popup_tracks_text_and_selection_across_theme_changes(self):
         from PySide6.QtGui import QPalette
         from ddm.settings_appearance import AppearanceSettingsPage
@@ -213,6 +475,68 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertIn('"Segoe UI"', theme.FONT_FAMILY)
             self.assertTrue(QColor(theme.ACCENT).isValid())
 
+    def test_palette_header_stays_in_place_during_layout_and_reversal(self):
+        from ddm.settings_appearance import AppearanceSettingsPage
+
+        page = AppearanceSettingsPage(deepcopy(config.DEFAULT_SETTINGS))
+        self.addCleanup(dispose, page)
+        editor = page.theme_editor
+        label = next(w for w in editor.findChildren(QLabel) if w.text() == '主题色')
+        button = editor.swatch_palette.buttons['custom']
+
+        class Watch(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() in (QEvent.Move, QEvent.Resize, QEvent.Paint):
+                    centers.add(tuple(w.mapTo(page, w.rect().center()).y() for w in (label, button)))
+                return False
+
+        watch = Watch()
+        page.show()
+        for width in (520, 1040):
+            page.resize(width, 650)
+            settle()
+            centers = {tuple(w.mapTo(page, w.rect().center()).y() for w in (label, button))}
+            for widget in (label, button):
+                widget.installEventFilter(watch)
+            with patch('ddm.motion.enabled', return_value=True):
+                for duration in (150, 150, 42, 38, 150, 150):
+                    button.click()
+                    editor._reveal.setCurrentTime(duration)
+                    settle()
+            for widget in (label, button):
+                widget.removeEventFilter(watch)
+            self.assertEqual(len(centers), 1, (width, centers))
+
+    def test_palette_reverses_without_resizing_the_color_field(self):
+        from ddm.settings_theme_editor import SettingsThemeEditor
+
+        editor = SettingsThemeEditor({})
+        self.addCleanup(dispose, editor)
+        editor.show()
+        settle()
+        button = editor.swatch_palette.buttons['custom']
+        with patch('ddm.motion.enabled', return_value=True):
+            button.click()
+            editor._reveal.setCurrentTime(42)
+            settle()
+            height = editor.custom_controls.maximumHeight()
+            self.assertGreater(height, 0)
+            self.assertLess(height, editor._board.height())
+            self.assertEqual(editor._board.height(), editor._board.sizeHint().height())
+            self.assertAlmostEqual(editor._effect.progress, .643, places=2)
+            button.click()
+            self.assertEqual(editor.custom_controls.maximumHeight(), height)
+            editor._reveal.setCurrentTime(42)
+            self.assertLess(editor.custom_controls.maximumHeight(), height)
+            editor._reveal.setCurrentTime(150)
+            self.assertTrue(editor.custom_controls.isHidden())
+        with patch('ddm.motion.enabled', return_value=False):
+            button.click()
+            self.assertFalse(editor.custom_controls.isHidden())
+            self.assertFalse(editor._effect.isEnabled())
+            button.click()
+            self.assertTrue(editor.custom_controls.isHidden())
+
     def test_rainbow_accent_swatch_applies_valid_color_and_restores_saved_selection(self):
         from ddm.settings_search import reveal_setting
 
@@ -255,6 +579,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertEqual(editor.values()['appearance_accent'], '')
 
             editor.apply_color.click()
+            QTest.qWait(190)
             dialog.auto_save.flush()
             self.assertEqual(settings['appearance_accent'], '#3582c4')
             self.assertTrue(editor.custom_controls.isHidden())

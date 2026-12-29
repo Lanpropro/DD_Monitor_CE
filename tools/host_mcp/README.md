@@ -12,12 +12,18 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 
 | 工具 | 用途 |
 | --- | --- |
+| `open_bili_follow_import` | 使用宿主已有登录状态打开 B 站关注只读预览。未登录返回 `bili-login-required`，不会弹出登录窗口。 |
+| `get_bili_follow_import_state` | 查询 MCP 发起的预览状态和数量，不返回账号、主播、房间明细或验证信息。 |
+| `retry_bili_follow_import` | 在预览允许重试时，从上次保留的进度继续读取。 |
+| `cancel_bili_follow_import` | 取消读取并关闭 MCP 发起的预览，保留用户自行打开的窗口。 |
 | `get_setting_switches` | 返回本体已生效的布尔开关。可传 `keys` 名称列表，省略时读取所有已声明的布尔项，不读取账号或未保存的设置页草稿。 |
 | `get_wall_chat_state` | 查看格位、行列、弹幕栏绑定格、实际来源格和连接标识。来源在本进程内匿名化。所有编号从 1 开始。 |
 | `save_wall_chat_state`、`restore_wall_chat_state` | 在当前自定义网格保存一次内存快照，结束时用返回的 `token` 恢复格位、弹幕关联和跟随开关。恢复前需回到原布局且房间集合不变，成功后令牌失效。 |
 | `set_wall_chat_follow` | 在自定义网格用 `enabled` 设置独立弹幕栏跟随主播。关闭设置窗口后操作。 |
 | `bind_wall_chat` | 将自定义网格中空白格或已有弹幕格 `cell` 关联到画面 `slot`。 |
 | `drag_wall_video` | 将自定义网格中的画面 `slot` 拖到第 `row` 行、第 `column` 列中央，返回操作前后状态及同步耗时。 |
+| `get_wall_playback_status` | 按主墙画面格 `slot`（从 1 开始）读取本机已有的取流、播放器和失败分类。无网络请求。 |
+| `reconnect_wall_slot` | 对单个主墙画面格 `slot` 请求重新取流和重连。沿用该格的刷新操作，不激活窗口，不接受房间号或外部地址。 |
 | `list_settings_pages` | 返回当前本体的设置分类 ID 和名称。 |
 | `get_settings_state` | 返回设置窗口类型（local、worker 或 closed）、可见性和实际选中的分类。 |
 | `open_settings_page` | 按分类 ID 打开或切页。默认走侧栏设置入口。传入 `entry="monitor", page="streamer_defaults"` 可走主播监控面板的设置请求。 |
@@ -47,6 +53,8 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 
 设置打开和关闭返回 `accepted` 后，轮询 `get_settings_state` 可确认完成。分类回读反映导航选中状态，首帧耗时需结合绘制采样。画面墙修改工具返回操作后的状态和同步处理毫秒数。手动选择布局后也可以从 `get_state.last_layout_change` 读取最近一次布局回调的起止布局、完成时间和耗时。画面呈现、异步播放恢复仍需对照实机。请求超时后先重新读取本体状态。
 
+B 站关注预览的四个工具只使用整数 `pid`，不会向宿主转发额外参数。工具不能添加关注、提交验证或操作用户自行打开的导入窗口。打开、重试和取消返回 `accepted`，随后用 `get_bili_follow_import_state(pid)` 确认结果。状态 `status` 可为 `closed`、`loading`、`cooldown`、`verification`、`failed`、`login_required` 或 `ready`。遇到冷却时等待倒计时，遇到验证时由用户手动完成。进度字段 `pages`、`total`、`follows`、`queried`、`rooms`、`percent` 和 `retry_seconds` 返回整数或 `null`。
+
 弹幕浮窗使用从 1 开始的画面格号和 Qt 逻辑像素。先用 `list_danmaku_floats(pid)` 查看 `floats`。每个窗口的 `slots` 按标签顺序列出主来源格号，未绑定时记为 `null`，`active_slot` 表示当前标签。多个标签指向同一格时，操作会返回 `ambiguous-float`。操作结果中的 `sync_ms` 只计同步处理耗时。
 
 排查拖动卡顿时，调用 `measure_danmaku_float_interactions(pid, seconds=30)`，在采集期间分别移动浮窗、拖右边、拖下边和斜拉右下角。采集覆盖已打开和中途打开的浮窗，不记录弹幕内容。返回的 `motion` 按 `move`、`horizontal`、`vertical`、`both` 分类。每个窗口连续同类几何变化的间隔以毫秒计，达到 100 毫秒的间隔单列为 `idle_breaks`。这些间隔反映 Qt 处理几何变化的节奏，不能据此推算屏幕帧率。`phases` 记录浮窗、正文视口、标题布局和毛玻璃等阶段耗时，嵌套调用的耗时不能相加。
@@ -69,6 +77,18 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 斗鱼、全屏和通知默认 30 秒，与播放模式都支持 1–60 秒。在结果的 `specialty-start` 中可以找到日志名和会话标识；通用播放的记录在结果里，也可按会话查 `logs/on-demand.jsonl`。
 
 `overlay-motion` 记录中的 `timings_ms` 按类别给出总次数与最近 4096 次的中位数、P95 和最大值（毫秒）。`heartbeat` 是 GUI 线程 16 毫秒定时器的实际间隔，`sc.drag`、`sc.sync`、`sc.paint` 与 `quick.occlusion` 是各方法耗时。`notice.first_paint` 从开始显示到首次绘制完成，`notice.entry`、`notice.exit` 和 `notice.reflow` 分别跟踪入场、退场与补位，`.gap` 是同一对象连续回调的间隔。没有观测到的类别不返回。这些数据不能代替屏幕实际呈现帧率，也不能证明 GPU 负载水平。
+
+## 单格取流与播放诊断
+
+先从 `get_state.slots` 确认目标格，再调用 `get_wall_playback_status(pid, slot)`。读取结果不含房间标识、地址、账号资料、凭据或原始错误。格子为空时返回 `slot-unavailable`。
+
+- `resolving` 表示该格正在取流，`has_stream` 表示持有播放地址。结合 `state`、`paused` 和 `mpv.active` 判断是否已经交给播放器。间隔几秒比对 `mpv.position_seconds` 的变化。该值来自播放器现有采样，尚无有效样本时为 `null`。
+- `mpv.route` 区分插件媒体源（`media-source`）、本地转发（`relay`）、直连（`direct`）和无来源（`none`）。`failure` 仅返回固定错误类别或 HTTP 错误码，`retry_pending` 表示已有重试计时器。需要连续观察缓存和帧进度时可用 `capture_wall_buffers`。
+- 仅 YouTube 格子返回插件最近一次取流的 `youtube.mode`（`account`、`anonymous`）和 `youtube.stage`（`resolving`、`ready`、`failed`、`verification_required`）。插件未提供或返回值无法识别时对应项为 `unknown`。取流就绪后仍需核对播放器进度。
+
+需要重新取流时调用 `reconnect_wall_slot(pid, slot)`。主窗口可保持最小化。操作沿用格子的刷新行为，可能恢复暂停的播放。支持该能力的 YouTube 插件会先清除该频道的取流缓存。返回 `accepted=true` 仅代表已启动新解析，随后查询同一格确认播放状态。超时后先查询再决定是否重试。
+
+录制或待录制、同一房间占多格、隐藏或不在当前布局、已知未开播、B 站状态未明、画中画或全屏等情形下拒绝重连。命令不会打开菜单或批量刷新房间。
 
 ## 发布版主窗口启动时间
 

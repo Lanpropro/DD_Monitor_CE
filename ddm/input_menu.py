@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QHBoxLayout, Q
 
 from . import theme
 from .corner_geometry import continuous_path
+from .settings_material_paint import draw_control_text, glass_control_tint
 
 
 INPUT_ITEMS = (
@@ -73,9 +74,9 @@ def _dimensions():
     return max(208, size*16), max(74, size*5+9)
 
 
-def _paint_pin(p, rect, key, shortcut, hot, enabled):
+def _paint_pin(p, rect, key, shortcut, hot, enabled, *, glass=False):
     p.save()
-    ink = theme.qcolor(theme.ACCENT if hot else theme.TEXT1 if enabled else theme.TEXT4)
+    ink = theme.qcolor(theme.ACCENT if hot and not glass else theme.TEXT1 if enabled else theme.TEXT4)
     if hot:
         p.fillPath(continuous_path(rect, theme.RADIUS_MD), theme.qcolor(theme.ACCENT_SOFT))
     x, y = rect.center().x(), rect.top()
@@ -90,13 +91,13 @@ def _paint_pin(p, rect, key, shortcut, hot, enabled):
     font.setPixelSize(size+1)
     p.setFont(font)
     p.setPen(ink)
-    p.drawText(QRectF(rect.left(), top+icon, rect.width(), size+10), Qt.AlignCenter, _LABELS[key])
+    draw_control_text(p, QRectF(rect.left(), top+icon, rect.width(), size+10), Qt.AlignCenter, _LABELS[key], glass)
     if shortcut:
         font.setPixelSize(max(10, size-2))
         p.setFont(font)
-        if enabled and not hot:
+        if enabled and not hot and not glass:
             p.setPen(theme.qcolor(theme.TEXT3))
-        p.drawText(QRectF(rect.left(), top+icon+size+8, rect.width(), size+6), Qt.AlignCenter, shortcut)
+        draw_control_text(p, QRectF(rect.left(), top+icon+size+8, rect.width(), size+6), Qt.AlignCenter, shortcut, glass)
     p.restore()
 
 
@@ -147,21 +148,22 @@ class InputMenuPreview(QWidget):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
-            p.setBrush(theme.qcolor(theme.ELEVATED))
+            tint = glass_control_tint(self)
+            p.setBrush(tint or theme.qcolor(theme.ELEVATED))
             p.drawPath(continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), theme.RADIUS_MD))
             for y in self.lines:
                 p.fillRect(QRectF(15, y, self.width()-30, 1), theme.qcolor(theme.BORDER))
             for key, rect in self.cells.items():
                 hot = self.selected == key
                 if key in self.pins:
-                    _paint_pin(p, rect, key, _SHORTCUTS[key], hot, True)
+                    _paint_pin(p, rect, key, _SHORTCUTS[key], hot, True, glass=bool(tint))
                     continue
                 if hot:
                     p.fillPath(continuous_path(rect, theme.RADIUS_MD), theme.qcolor(theme.ACCENT_SOFT))
                 area = rect.adjusted(12, 0, -14, 0)
-                p.setPen(theme.qcolor(theme.ACCENT if hot else theme.TEXT2))
-                p.drawText(area, Qt.AlignVCenter | Qt.AlignLeft, _LABELS[key])
-                p.drawText(area, Qt.AlignVCenter | Qt.AlignRight, _SHORTCUTS[key])
+                p.setPen(theme.qcolor(theme.TEXT1 if tint else theme.ACCENT if hot else theme.TEXT2))
+                draw_control_text(p, area, Qt.AlignVCenter | Qt.AlignLeft, _LABELS[key], tint)
+                draw_control_text(p, area, Qt.AlignVCenter | Qt.AlignRight, _SHORTCUTS[key], tint)
 
 
 class _Pin(QAbstractButton):

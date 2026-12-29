@@ -47,6 +47,7 @@ class TileState:
         host = self.host
         self.pending_grid_aspect = None
         host.volume_feedback.hide()
+        host.save_clip_button.set_export_state('idle')
         self.live_catchup_override = None
         host.room = dict(room or {})
         bar = getattr(host, 'intimacy_bar', None)
@@ -250,6 +251,8 @@ class TileState:
     def set_video_active(self, active: bool) -> None:
         host = self.host
         host._player_active = active
+        if not active and getattr(host, 'activity_badge', None) is not None:
+            host.activity_badge.display([])
         host.presentation_control.sync_video_fit()
         host.video_danmaku.set_active(active or self._showing_replay())
         host.cover.setVisible(not active)

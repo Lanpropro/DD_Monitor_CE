@@ -22,6 +22,11 @@ def isolate(app):
 def build(key):
     from . import surfaces, controls
     owner = SCENES[key][4]
+    if owner == 'candidate':
+        from .candidates import build_candidate
+        sample = build_candidate(key)
+        sample.setAccessibleName(SCENES[key][1])
+        return sample
     if owner == 'reference':
         from .bewly_catalog import preview
         return preview(key)

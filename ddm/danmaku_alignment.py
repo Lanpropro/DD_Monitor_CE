@@ -1,8 +1,13 @@
 """Vertical alignment shared by chat documents and single-line video comments."""
+from PySide6.QtCore import QPointF, QSizeF
 from PySide6.QtGui import (QFontMetricsF, QImage, QPixmap, QPyTextObject, QTextCharFormat,
                            QTextCursor, QTextFormat)
 
 from .danmaku_content import EMOJI_FONT
+
+
+HISTORY_LABEL = '以上为历史弹幕'
+HISTORY_LINES = ('history-divider:left', 'history-divider:right')
 
 
 def text_ink_center(font):
@@ -22,11 +27,28 @@ class InlineImageHandler(QPyTextObject):
         layout.registerHandler(QTextFormat.ImageObject, self)
 
     def intrinsicSize(self, document, position, fmt):
+        image_format = fmt.toImageFormat()
+        if image_format.name() in HISTORY_LINES:
+            # Qt recalculates inline sizes on reflow. Leave one pixel for rounding.
+            metrics = QFontMetricsF(image_format.font())
+            width = document.textWidth() - 2 * document.documentMargin()
+            side = (width - metrics.horizontalAdvance(HISTORY_LABEL)) / 2
+            return QSizeF(max(0, side - 0.5), metrics.ascent())
         return self._image_handler.intrinsicSize(document, position, fmt)
 
     def drawObject(self, painter, rect, document, position, fmt):
         image_format = fmt.toImageFormat()
         name = image_format.name()
+        if name in HISTORY_LINES:
+            if rect.width() > 6:
+                y = rect.bottom() + text_ink_center(image_format.font())
+                left = name == HISTORY_LINES[0]
+                painter.save()
+                painter.setPen(fmt.foreground().color())
+                painter.drawLine(QPointF(rect.left() + (0 if left else 6), y),
+                                 QPointF(rect.right() - (6 if left else 0), y))
+                painter.restore()
+            return
         if ((self._rolling or image_format.verticalAlignment() == QTextCharFormat.AlignMiddle)
                 and not name.startswith('chat-source:')):
             block = document.findBlock(position)

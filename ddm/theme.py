@@ -1338,6 +1338,24 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
     border: 1px solid {ACCENT};
     background: {CONTENT_HOVER};
 }}
+#Search[roomSearch="true"] {{
+    padding: 0 8px 0 32px;
+    border-radius: 17px;
+    background: {CONTENT};
+}}
+#Search[roomSearch="true"]:hover {{background: {CONTENT_HOVER};}}
+#Search[roomSearch="true"]:focus {{
+    border: 2px solid {ACCENT};
+    border-radius: 12px;
+    padding: 0 7px 0 31px;
+    background: {ELEVATED};
+}}
+#MenuPlacement {{
+    color: {TEXT2}; background: transparent; border: 1px solid {BORDER_STRONG};
+    border-radius: 7px; padding: 0; min-height: 0;
+}}
+#MenuPlacement:hover, #MenuPlacement:checked {{color: {ACCENT}; background: {ACCENT_SOFT}; border-color: {ACCENT};}}
+#MenuPlacement:disabled {{color: {TEXT3}; border-color: {BORDER};}}
 #Search[inSettingsHeader="true"]:hover {{background: {CONTENT_HOVER};}}
 #Search[inSettingsHeader="true"]:focus:hover {{background: {ACCENT_SOFT};}}
 /* 搜索没有匹配（或关注列表本来就空）时顶在列表位置上的提示 */
@@ -1635,12 +1653,6 @@ QPushButton#PrimaryButton:pressed {{
 }}
 /* 竖屏关心栏右侧那一块里，三个按钮之间的分割线 */
 #BarDivider {{
-    background: {BORDER};
-    border: none;
-}}
-#TileControls {{
-    background: transparent;
-    border: none;
 }}
 #LoadingIndicator {{
     background: transparent;         /* 圆角与半透明由逐像素浮层绘制 */
@@ -1715,7 +1727,7 @@ QLineEdit#ShortcutEdit[mouseShortcut="true"]:focus {{
     color: {TEXT1};
     min-height: {CONTROL_HEIGHT}px;
 }}
-#ShortcutAction {{ padding: 0 12px; font-weight: 600; }}
+#ShortcutAction {{ padding: 0; min-height: 0; background: transparent; border: none; }}
 #ShortcutIconButton {{ min-width: 30px; padding: 0; font-size: 16px; }}
 #ShortcutAction:hover, #ShortcutIconButton:hover {{
     background: {ACCENT_SOFT};
@@ -2152,20 +2164,22 @@ QListWidget#FollowList::indicator:checked {{
 }}
 
 QMenu {{
+    min-width: 188px;
     background: {ELEVATED};
     border: 1px solid {BORDER};
-    border-radius: {RADIUS_MD}px;
-    padding: 6px;
+    border-radius: 14px;
+    padding: 5px;
 }}
 QMenu::item {{
-    padding: 6px 20px 6px 12px;
-    border-radius: {RADIUS_SM + 2}px;
-    color: {TEXT2};
+    padding: 8px 24px 8px 16px;
+    border-radius: 8px;
+    color: {TEXT1};
 }}
 QMenu::item:selected {{
-    background: {ACCENT_SOFT};
-    color: {ACCENT};
+    background: rgba(131, 131, 145, 0.18);
+    color: {TEXT1};
 }}
+QMenu::item:disabled {{color: {TEXT4};}}
 QMenu[inputMenu="true"]::item {{
     padding: 8px 12px;
 }}

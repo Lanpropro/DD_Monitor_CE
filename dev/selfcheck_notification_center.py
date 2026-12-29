@@ -274,7 +274,9 @@ class NotificationTests(unittest.TestCase):
         self.assertIsNone(background.findChild(QLabel, 'SettingsHint'))
         reception = page.sections.section('live')
         self.assertEqual(reception.grid.itemAtPosition(2, 0).widget().text(), '全屏时隐藏弹窗')
-        self.assertEqual(reception.grid.itemAtPosition(4, 0).widget().text(),
+        self.assertEqual(reception.grid.itemAtPosition(3, 0).widget().text(), 'B 站天选与红包提醒')
+        self.assertEqual(reception.grid.itemAtPosition(4, 0).widget().text(), '使用 Windows 通知')
+        self.assertEqual(reception.grid.itemAtPosition(5, 0).widget().text(),
                          '在「主播监控」按主播设置开播和录制通知。')
         retention = page.sections.section('persistence')
         self.assertEqual(retention.grid.itemAtPosition(4, 0).widget().text(), '操作结果')
@@ -480,7 +482,7 @@ class NotificationTests(unittest.TestCase):
             self.assertEqual(row.width(), self.center.scroll.viewport().width())
 
     def test_unread_indicator_open_read_and_new_while_open(self):
-        self.assertEqual(self.center.title.text(), '通知')
+        self.assertEqual(self.center.tabs.value(), 'notices')
         self.center.add('新通知')
         self.assertEqual(self.button._unread, 1)
         self.assertIn('1 条未读', self.button.accessibleName())
@@ -493,6 +495,91 @@ class NotificationTests(unittest.TestCase):
         self.assertFalse(self.button.isChecked())
         self.center.add('收起后抵达')
         self.assertEqual(self.button._unread, 1)
+
+    def test_notice_tabs_keep_labels_and_center_the_short_underline(self):
+        self.open()
+        tabs = self.center.tabs
+        notices, announcements = tabs.buttons.values()
+        before = [button.geometry() for button in (notices, announcements)]
+        entry = self.center.add('维护公告', kind='announcement')
+        self.app.processEvents()
+        self.assertEqual(announcements.text(), '公告')
+        self.assertEqual(announcements.accessibleName(), '公告，有未读')
+        self.assertEqual([button.geometry() for button in (notices, announcements)], before)
+
+        def check_indicator(button):
+            image = tabs.grab().toImage()
+            scale = image.devicePixelRatio()
+            y = round((tabs.height() - 2) * scale)
+            xs = [x for x in range(image.width())
+                  if image.pixelColor(x, y).name() == theme.qcolor(theme.ACCENT).name()]
+            self.assertTrue(xs)
+            self.assertLess((max(xs) - min(xs)) / scale, button.fontMetrics().horizontalAdvance('公告'))
+            self.assertAlmostEqual((min(xs) + max(xs)) / (2 * scale), button.geometry().center().x(), delta=1)
+
+        check_indicator(notices)
+        QTest.keyClick(self.center, Qt.Key_Tab)
+        self.assertTrue(notices.hasFocus())
+        keyboard = notices.grab().toImage()
+        QTest.mouseClick(notices, Qt.LeftButton)
+        self.assertNotEqual(notices.grab().toImage(), keyboard)
+        QTest.keyClick(notices, Qt.Key_Right)
+        self.app.processEvents()
+        self.assertEqual(tabs.value(), 'announcements')
+        self.assertFalse(entry.unread)
+        self.assertEqual(announcements.accessibleName(), '公告')
+        check_indicator(announcements)
+        QTest.keyClick(announcements, Qt.Key_Left)
+        self.assertEqual(tabs.value(), 'notices')
+        check_indicator(notices)
+
+    def test_tabs_read_only_visible_entries_and_keep_announcements_when_clearing(self):
+        self.center.add('操作完成')
+        callback = Mock()
+        item = self.center.add('更新说明', kind='announcement', callback=callback)
+        self.open()
+        self.assertTrue(item.unread)
+        self.assertEqual(self.button._unread, 1)
+        self.assertEqual(self.center.summary.text(), '本次启动 · 1 条')
+        self.assertNotIn(item, self.center.rows)
+        QTest.mouseClick(self.center.tabs.buttons['announcements'], Qt.LeftButton)
+        self.assertFalse(self.center.clear_button.isVisible())
+        self.assertFalse(item.unread)
+        self.assertEqual(self.button._unread, 0)
+        later = self.center.add('新到的通知')
+        self.assertTrue(later.unread)
+        row = self.center.rows[item]
+        self.app.processEvents()
+        point = row.message.mapTo(self.center, row.message.rect().center())
+        QTest.mouseClick(self.center.windowHandle(), Qt.LeftButton, pos=point)
+        callback.assert_called_once_with()
+        self.assertFalse(self.center.isVisible())
+        self.open()
+        QTest.mouseClick(self.center.tabs.buttons['notices'], Qt.LeftButton)
+        self.assertEqual(self.button._unread, 0)
+        self.assertTrue(self.center.rows[later].isVisible())
+        self.assertFalse(row.isVisible())
+        QTest.mouseClick(self.center.clear_button, Qt.LeftButton)
+        self.assertEqual(self.center.entries, [item])
+        self.open()
+        self.assertTrue(self.center.empty.isVisible())
+        QTest.mouseClick(self.center.tabs.buttons['announcements'], Qt.LeftButton)
+        QTest.mouseClick(row.remove_button, Qt.LeftButton)
+        self.assertFalse(self.center.entries)
+        self.assertTrue(self.center.empty.isVisible())
+        callback.assert_called_once_with()
+
+    def test_switch_to_announcements_during_notification_clear(self):
+        notice = self.center.add('通知')
+        item = self.center.add('公告', kind='announcement')
+        self.open()
+        with patch.object(motion, 'enabled', return_value=True):
+            QTest.mouseClick(self.center.clear_button, Qt.LeftButton)
+            QTest.mouseClick(self.center.tabs.buttons['announcements'], Qt.LeftButton)
+            self.wait_until(lambda: notice not in self.center.entries, 500)
+        self.assertTrue(self.center.isVisible())
+        self.assertEqual(self.center.entries, [item])
+        self.assertTrue(self.center.rows[item].isVisible())
 
     def test_menu_header_and_card_metadata_follow_active_history(self):
         self.open()

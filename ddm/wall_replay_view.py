@@ -2,17 +2,19 @@
 from bisect import bisect_left, bisect_right
 import math
 
-from PySide6.QtCore import QEvent, QObject, QRect, QSignalBlocker, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStyle, QStyleOptionSlider, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
-from . import theme
-from .playback_controls import ReplayLatestButton
+from . import motion, theme
+from .playback_controls import ReplayLatestButton, TileButton
 from .player import TilePlayer
 from .ui import SettingsSlider
 from .video_surface import VideoSurface
+from .wall_replay_playlist import ReplayPlaylist
 from .wall_replay_preview import ReplayPreview
+from .wall_replay_settings import DEFAULT_SPEEDS, replay_speeds
 from .wall_replay_timeline import format_time
 
 
@@ -101,7 +103,9 @@ class TileReplayView(QObject):
         self._comment_through = -1
         self._limit = seconds
         self._recorder = recorder
+        self.cache_owner = None
         self._media = None
+        self._playlist = None
         self._lease = None
         self._pending_seek = None
         self._seek_started = False
@@ -139,11 +143,23 @@ class TileReplayView(QObject):
         self.status = QLabel(self.widget, objectName='TileTitle')
         self.status.setToolTip('当前可回看的缓存时长')
         self.status.setAccessibleName(self.status.toolTip())
+        self.speed_button = TileButton(self.widget)
+        self.speed_button.setObjectName('TileCtrl')
+        self.speed_button.setProperty('tileButton', True)
+        self.speed_button.setProperty('overVideo', bool(tile.bottom.property('overVideo')))
+        self.speed_button.setCursor(Qt.PointingHandCursor)
+        self.speed_button.setFixedSize(max(48, self.speed_button.fontMetrics().horizontalAdvance('1.75×') + 10), 26)
+        self.speed_menu = motion.AnimatedMenu(self.speed_button)
+        self.speed_menu.triggered.connect(lambda action: self._set_speed(action.data()))
+        self.speed_menu.aboutToHide.connect(lambda: self.speed_button.set_popup_open(False))
+        self.speed_button.clicked.connect(self._open_speed_menu)
+        self._set_speed(1)
         self.latest = ReplayLatestButton(self.widget)
         self.latest.setProperty('overVideo', bool(tile.bottom.property('overVideo')))
         self.latest.clicked.connect(self.go_latest)
         layout.addWidget(track, 1)
         layout.addWidget(self.status)
+        layout.addWidget(self.speed_button)
         layout.addWidget(self.latest)
         self.preview = ReplayPreview(self.slider, tile, lambda position: self.snapshot.frame_source(position), executable)
         self._timer = QTimer(self, interval=100)
@@ -151,9 +167,7 @@ class TileReplayView(QObject):
 
     def start(self):
         tile = self.tile
-        bar = tile.bottom.layout()
-        bar.insertWidget(bar.indexOf(tile.status_label) + 1, self.widget, 1)
-        tile.bottom.contrast_groups += ((self.widget,),)
+        tile.bottom.replay_progress = self.widget
         tile.roomChanged.connect(self._check_room)
         self.widget.show()
         tile._layout_bottom_controls()
@@ -192,11 +206,53 @@ class TileReplayView(QObject):
     def in_history(self):
         return self._media is not None
 
+    @property
+    def _media_end(self):
+        return self._playlist.timeline.end if self._playlist else self._media.end
+
     def update_timeline(self, snapshot, events):
         self.snapshot = snapshot
+        if (self._playlist and self._playlist.live and snapshot.clips
+                and snapshot.capture is self._playlist.capture):
+            try:
+                self._playlist.update(snapshot, bool(self.tile.room.get('live')))
+            except (OSError, RuntimeError):
+                self.failed.emit()
+                return
+            if self._recorder is not None:
+                previous = self._lease
+                self._lease = self._recorder.pin_parts([clip.path for clip in snapshot.clips])
+                self._recorder.release_parts(previous)
         self.comments = snapshot.comments(events)
         self._comment_times = [position for position, _ in self.comments]
         self._cursor = bisect_right(self._comment_times, self._comment_through)
+
+    def _open_speed_menu(self):
+        self.preview.hide()
+        button = self.speed_button
+        settings = self.parent().host.settings
+        rates = replay_speeds(settings.get('replay_speeds')) or replay_speeds(DEFAULT_SPEEDS)
+        self.speed_menu.clear()
+        for rate in rates:
+            action = self.speed_menu.addAction(f'{rate:g}×')
+            action.setData(rate)
+            action.setCheckable(True)
+            action.setChecked(rate == self._speed)
+        size = self.speed_menu.sizeHint()
+        target = button.mapToGlobal(QPoint((button.width() - size.width()) // 2, -size.height() - 5))
+        button.set_popup_open(True)
+        self.speed_menu.popup(target)
+
+    def _set_speed(self, rate):
+        if self.in_history:
+            self.player._set('speed', rate)
+        self._speed = rate
+        label = f'{rate:g}×'
+        self.speed_button.setText(label)
+        self.speed_button.setAccessibleName(f'回放倍速 {label}')
+        self.speed_button.setToolTip(f'回放倍速 {label}，仅对本格回放生效')
+        for action in self.speed_menu.actions():
+            action.setChecked(action.data() == rate)
 
     def toggle_pause(self):
         if self._pending_seek is not None:
@@ -204,7 +260,7 @@ class TileReplayView(QObject):
             self.tile.pause_button.set_paused(not self._resume_after_seek)
             return
         if (self.player._prop('eof-reached', False) and not self.tile.room.get('live')
-                and self.snapshot.end <= self._media.end):
+                and self.snapshot.end <= self._media_end):
             self.seek(self.slider.minimum())
             self._resume_after_seek = True
             return
@@ -240,22 +296,35 @@ class TileReplayView(QObject):
         self._pending_seek = position
         self._seek_started = False
         self._seek_landing = None
-        if media is not None and media.start <= position <= media.end - .15:
+        # Keep the original clock origin even as the retained window slides forward.
+        if (media is not None and media.start <= position <= self._media_end - .15
+                and (position <= media.end - .15 or
+                     position - media.start <= (self.player.playback_timing()[1] or 0) - .15)):
             self.player.set_paused(True)
             return
         self._media = self.snapshot
+        old_playlist, self._playlist = self._playlist, None
         old_lease = self._lease
         if self._recorder is not None:
             self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
         try:
             options = (f'start={position - self._media.start:.6f}',) if continuous else ()
-            self.player.play(self._media.media_url(), options=options)
+            if self.cache_owner is not None and self._media.capture is None:
+                # Instant recording parts are standalone files, not HLS fragments with an init segment.
+                url = self._media.media_url()
+            else:
+                self._playlist = ReplayPlaylist(self._media, live=bool(self.tile.room.get('live')))
+                url = self._playlist.url
+            self.player.play(url, profile='replay', options=options)
+            self.player._set('speed', self._speed)
             self.player.set_paused(True)
             self._seek_started = continuous
         except (OSError, RuntimeError):
             self.failed.emit()
             return
         finally:
+            if old_playlist:
+                old_playlist.close()
             if old_lease is not None:
                 self._recorder.release_parts(old_lease)
         if media is None:
@@ -276,9 +345,11 @@ class TileReplayView(QObject):
         end = max(start, math.ceil(self.snapshot.end))
         self.slider.setEnabled(end > start)
         self.latest.setEnabled(self.in_history or (bool(self.snapshot.clips) and not self.tile.room.get('live')))
-        self.status.setVisible(self.widget.width() >= 86)
+        width = self.widget.width()
+        self.speed_button.setVisible(width >= 100)
+        self.status.setVisible(width >= 220)
         retained = min(self._limit, self.snapshot.end - self.snapshot.start)
-        self.status.setText(('已缓存 ' if self.widget.width() >= 175 else '') + format_time(retained))
+        self.status.setText(('已缓存 ' if width >= 280 else '') + format_time(retained))
         if not self.slider.isSliderDown():
             with QSignalBlocker(self.slider):
                 self.slider.setRange(start, end)
@@ -286,6 +357,7 @@ class TileReplayView(QObject):
             self.scale.set_duration(end - start)
 
     def _return_to_live(self):
+        self._set_speed(1)
         if self.in_history:
             self.player.stop(keep_core=True)
             self.surface.hide()
@@ -301,6 +373,8 @@ class TileReplayView(QObject):
         if not self.in_history:
             self._sync_slider(None)
             return
+        if self._playlist and self._playlist.live and self.tile.room.get('live') is False:
+            self._playlist.update(self._playlist.timeline, False)
         capture = self._media.capture
         if capture is not None and capture.history_missed(self.player.url) and self.snapshot.clips:
             self._media = None
@@ -335,10 +409,15 @@ class TileReplayView(QObject):
             self._seek(max(self.snapshot.start, self.snapshot.end - self._limit))
             return
         self._sync_slider(position)
+        # A rolling playlist can stall at its live edge without reporting EOF.
+        if (not self.player.paused and self._speed > 1 and self.tile.room.get('live')
+                and not self.slider.isSliderDown() and self.snapshot.end - position <= .4):
+            self._return_to_live()
+            return
         eof = self.player._prop('eof-reached', False)
         if eof and not self.player.paused:
-            if self.snapshot.end > self._media.end + .15:
-                self._seek(self._media.end, continuous=True)
+            if self.snapshot.end > self._media_end + .15:
+                self._seek(self._media_end, continuous=True)
                 return
             if self.tile.room.get('live'):
                 self._return_to_live()
@@ -356,6 +435,9 @@ class TileReplayView(QObject):
             self._comment_through = max(self._comment_through, position)
 
     def _release_lease(self):
+        if self._playlist:
+            self._playlist.close()
+            self._playlist = None
         if self.snapshot.capture is not None:
             self.snapshot.capture.clear_history()
         if self._lease is not None:
@@ -373,6 +455,8 @@ class TileReplayView(QObject):
 
     def stop(self):
         self._timer.stop()
+        if isValid(self.speed_menu):
+            self.speed_menu.hide()
         if isValid(self.preview):
             self.preview.stop()
         if isValid(self.surface):
@@ -386,7 +470,7 @@ class TileReplayView(QObject):
         tile.removeEventFilter(self)
         tile.roomChanged.disconnect(self._check_room)
         self.surface.deleteLater()
-        tile.bottom.contrast_groups = tuple(group for group in tile.bottom.contrast_groups if self.widget not in group)
+        tile.bottom.replay_progress = None
         tile.bottom.layout().removeWidget(self.widget)
         self.widget.hide()
         self.widget.deleteLater()

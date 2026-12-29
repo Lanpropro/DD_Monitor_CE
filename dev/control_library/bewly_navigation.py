@@ -1,16 +1,17 @@
 """Original-sized navigation, settings rows and selection previews."""
 from math import pi, sin
 
-from PySide6.QtCore import QPoint, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QButtonGroup, QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QWidget
 
 from ddm import theme
 from ddm.settings_material import segment_motion_enabled
-from .bewly_buttons import Tool
+from .bewly_buttons import ButtonOutline, control_shadow, glass
 from .bewly_inputs import fill
 from .bewly_media import landscape
-from .bewly_motion import Action, BLUE, blend, foreground, move, secondary, tertiary, tween, ui_font
+from .bewly_motion import (Action, BLUE, Reveal, blend, foreground, move, popover_shadow, secondary,
+                           tertiary, timing, tween, ui_font)
 from .bewly_parts import HorizontalStrip, Item, Surface, fit_scroll, icon, label, popover_link
 from .bewly_surfaces import Switch
 
@@ -22,7 +23,7 @@ class HistoryTab(Action):
         self.setCheckable(True)
         self.setParent(parent)
         self.setFixedSize(43, 30)
-        self.setFocusPolicy(Qt.TabFocus)
+        self.setFocusPolicy(Qt.NoFocus)
         self.move(x, 14)
 
     def paintEvent(self, event):
@@ -31,21 +32,32 @@ class HistoryTab(Action):
             if self.isChecked():
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(0, 161, 214, 102))
-                p.drawRect(QRectF(9.5, 14.5, 24, 12))
+                p.drawRect(QRectF(9.5, 15, 24, 12))
             p.setPen(QColor(foreground() if self.isChecked() else secondary()))
             p.setFont(ui_font(15, QFont.DemiBold))
-            p.drawText(QRectF(self.rect()).translated(0, .75), Qt.AlignCenter, self.text())
+            p.drawText(QRectF(self.rect()).translated(0, 1.25), Qt.AlignCenter, self.text())
 
 
-def history():
-    bar = Surface(380, 60, 0)
-    bar.tabs = QButtonGroup(bar)
-    for i, title in enumerate(('视频', '直播', '专栏')):
-        b = HistoryTab(bar, title, 17+i*45)
-        bar.tabs.addButton(b, i)
-        b.setChecked(i == 0)
-    popover_link(bar, '查看更多', (304, 21, 54, 19))
-    return bar
+class HistoryHeader(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(380, 68)
+        self.tabs = QButtonGroup(self)
+        for i, title in enumerate(('视频', '直播', '专栏')):
+            b = HistoryTab(self, title, 17+i*45)
+            self.tabs.addButton(b, i)
+            b.setChecked(i == 0)
+        link = popover_link(self, '查看更多', (304, 21, 53, 19))
+        link.text_dy = -.5
+        ButtonOutline(link)
+
+    def paintEvent(self, event):
+        # The popover continues below the header without a bottom border.
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setBrush(glass())
+            p.setPen(QPen(QColor(255, 255, 255, 102 if theme.is_light() else 31), 1))
+            p.drawRect(QRectF(.5, .5, self.width()-1, self.height()))
 
 
 class Indicator(QWidget):
@@ -85,6 +97,27 @@ class Indicator(QWidget):
             p.drawRoundedRect(self.rect(), 8, 8)
 
 
+class SidebarBrand(QWidget):
+    """A small local drawing in the non-interactive brand slot."""
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor('#514d4b'), 1.5))
+            for x in (11, 21):
+                p.drawLine(x, 3, x, 8)
+            p.setPen(QPen(QColor('#d4d7de'), 1))
+            p.setBrush(Qt.white)
+            p.drawRoundedRect(QRectF(3, 6, 26, 18), 3, 3)
+            for side in (-1, 1):
+                p.setPen(QPen(QColor('#383838'), 1.7))
+                p.drawLine(16+side*3, 12, 16+side*8, 14)
+                p.setPen(QPen(QColor('#ecc1b2'), 2))
+                p.drawLine(16+side*5, 18, 16+side*8, 18)
+            p.setPen(QPen(QColor('#594338'), 1))
+            p.drawLine(14, 18, 16, 17)
+            p.drawLine(16, 17, 18, 18)
+
+
 class SidebarEntry(Action):
     def __init__(self, parent, title, name, child=False):
         super().__init__(title, kind='row', ms=200)
@@ -111,7 +144,9 @@ class SidebarEntry(Action):
             ink = secondary() if self.symbol == 'question' else foreground()
             icon(p, 'mingcute:'+self.symbol+('-fill' if active else '-line'), 22, self.height()/2,
                  20, BLUE if active else ink)
-            p.setFont(ui_font(15, QFont.DemiBold if self.current else QFont.Medium))
+            font = ui_font(15, QFont.DemiBold if self.current else QFont.Medium)
+            font.setHintingPreference(QFont.PreferFullHinting)
+            p.setFont(font)
             p.setPen(QColor(ink))
             p.drawText(self.rect().adjusted(40 if self.child else 44, 0, -8, 0), Qt.AlignVCenter, self.text())
 
@@ -159,9 +194,12 @@ class Sidebar(QWidget):
         self.body = QWidget()
         self.body.resize(229, 1264)
         self.scroll = fit_scroll(self, self.body, compact=True)
+        bar = self.scroll.verticalScrollBar()
+        self.key_scroll = tween(self, 150, lambda y: bar.setValue(round(y)), 'both')
+        self.key_scroll.setEndValue(0.)
+        bar.sliderPressed.connect(self.key_scroll.stop)
         label(self.body, 'BewlyCat', (64, 20, 154, 32), 24, weight=QFont.Bold)
-        mark = Item(self.body, '', (19, 18, 40, 36), symbol='tv', inset=10)
-        mark.setAccessibleName('BewlyCat')
+        SidebarBrand(self.body).setGeometry(24, 20, 32, 32)
         self.indicator = Indicator(self.body)
         self.indicator.hide()
         self.slide = self.indicator.slide
@@ -203,9 +241,29 @@ class Sidebar(QWidget):
                 toggle.toggled.connect(self.highlight)
             for b in [head, *subs]:
                 b.clicked.connect(lambda _, item=b: self.select(item))
+        for b in self.body.findChildren(Action):
+            b.installEventFilter(self)
         self.arrange()
         self.select(self.entries[0][0])
         self.selected.choice.setCurrentTime(self.selected.choice.duration())
+
+    def eventFilter(self, obj, event):
+        if event.type() != QEvent.KeyPress:
+            return False
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            obj.click()
+            return True
+        if event.key() in (Qt.Key_Up, Qt.Key_Down):
+            bar = self.scroll.verticalScrollBar()
+            animation = self.key_scroll
+            current = animation.endValue() if animation.state() == animation.State.Running else bar.value()
+            target = current + (40 if event.key() == Qt.Key_Down else -40)
+            animation.stop()
+            animation.setStartValue(float(bar.value()))
+            animation.setEndValue(float(max(0, min(bar.maximum(), target))))
+            animation.start()
+            return True
+        return event.key() in (Qt.Key_Left, Qt.Key_Right)
 
     def arrange(self):
         y = 68
@@ -261,31 +319,149 @@ class Sidebar(QWidget):
             p.fillRect(self.rect(), QColor('#fff' if theme.is_light() else '#2f3237'))
 
 
+class HeaderLogo(Action):
+    def __init__(self, header):
+        super().__init__('', kind='logo', ms=300)
+        self.header = header
+        self.setParent(header.layer)
+        self.setFixedSize(46, 46)
+        self.move(16, 9)
+        self.setAccessibleName('首页')
+        ButtonOutline(self, 23)
+
+    def leaveEvent(self, event):
+        if not self.header.categories.open:
+            super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            t = self.hover.currentValue()
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 161, 214, round(255*t)))
+            p.drawEllipse(self.rect())
+            p.translate(23, 22.5)
+            glow = QRadialGradient(QPointF(), 18)
+            glow.setColorAt(.4, QColor(0, 161, 214, round(48*(1-t))))
+            glow.setColorAt(1., QColor(0, 161, 214, 0))
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(), 18, 18)
+            ink = blend(BLUE, 'white', t)
+            p.setPen(QPen(ink, 2, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(-9.5, -5.5, 19, 13), 2, 2)
+            p.setPen(QPen(ink, 1.4, Qt.SolidLine, Qt.RoundCap))
+            for sign in (-1, 1):
+                p.drawLine(QPointF(sign*4.5, -9), QPointF(sign*1.5, -6))
+                p.drawLine(QPointF(sign*6, 0), QPointF(sign*3, -.7))
+                p.drawLine(QPointF(sign*6, 8), QPointF(sign*6, 9))
+            mouth = QPainterPath(QPointF(-2, 2.5))
+            mouth.quadTo(-1, 4, 0, 2.5)
+            mouth.quadTo(1, 4, 2, 2.5)
+            p.setPen(QPen(ink, .8))
+            p.drawPath(mouth)
+
+
+class HeaderSwitch(Item):
+    def leaveEvent(self, event):
+        if not self.isDown():
+            super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if not self.rect().contains(event.position().toPoint()):
+            move(self.hover, 0)
+        super().mouseReleaseEvent(event)
+
+
+class HeaderLayer(QWidget):
+    def paintEvent(self, event):
+        from .bewly_search import top_bar_background
+        with QPainter(self) as p:
+            top_bar_background(p, self.width())
+
+
 class Header(QWidget):
     def __init__(self):
+        from .bewly_lists import channels
         from .bewly_search import Search
         super().__init__()
         self.setFixedSize(960, 506)
-        self.brand = Item(self, '', (16, 9, 46, 46), symbol='tv', inset=13)
-        self.brand.ink = BLUE
-        self.brand.setAccessibleName('首页')
+        self.layer = HeaderLayer(self)
+        self.layer.setFixedSize(self.size())
+        self.brand = HeaderLogo(self)
         self.search = Search(18, embedded=True)
-        self.search.setParent(self)
+        self.search.setParent(self.layer)
         self.search.move(157, -3)
-        self.login = Item(self, '登录', (812, 15, 90, 34), symbol='streamer_defaults', radius=17)
-        self.login.ink = BLUE
+        self.login = Item(self.layer, '登录', (813, 15, 90, 34), symbol='solar:user-circle-bold-duotone',
+                          radius=17, ms=300, inset=15)
+        self.login.icon_gap, self.login.icon_size = 30, 22.5
+        self.login.ink, self.login.hover_ink = BLUE, 'white'
         self.login.normal = QColor(0, 161, 214, 26)
-        self.login.highlight = QColor(0, 161, 214, 51)
-        self.switch = Tool('mingcute:refresh-2-line', '切换到 Bilibili 顶栏')
-        self.switch.setParent(self)
-        self.switch.setFixedSize(34, 34)
-        self.switch.move(906, 15)
-        self.switch.setCheckable(True)
-        self.switch.toggled.connect(self.alternate)
-        self.brand.clicked.connect(self.search.clear)
+        self.login.highlight = QColor(BLUE)
+        self.login.hover.setEasingCurve(timing('ease'))
+        ButtonOutline(self.login, 17)
+        self.switch = HeaderSwitch(self.layer, '', (906, 15, 34, 34), symbol='mingcute:refresh-2-line',
+                                   ms=300, inset=7.5, radius=17)
+        self.switch.icon_size = 19.2
+        self.switch.highlight = fill(2)
+        self.switch.setAccessibleName('切换到 Bilibili 顶栏')
+        ButtonOutline(self.switch, 17)
+        tip = label(self.layer, self.switch.accessibleName(), (815, 56, 125, 26), 13, align=Qt.AlignCenter)
+        bg, ink = ('black', 'white') if theme.is_light() else ('white', 'black')
+        tip.setStyleSheet(f'background:{bg};color:{ink};border-radius:6px;font-size:13px;font-weight:500;')
+        self.tip = Reveal(tip, 300, 1, curve='ease')
+        self.menu = channels(embedded=True)
+        self.menu.setParent(self.layer)
+        self.menu.move(0, 43)
+        self.categories = Reveal(self.menu, 250, 1, dy=-10, delay=33)
+        self.brand.raise_()
+        self.delay = QTimer(self, singleShot=True)
+        self.delay.timeout.connect(self.toggle_categories)
+        for widget in (self.brand, self.menu, self.switch, self.search.edit):
+            widget.installEventFilter(self)
+        self.trigger = Action('重新演示')
+        self.trigger.setParent(self)
+        self.trigger.adjustSize()
+        self.trigger.move((self.width()-self.trigger.width())//2, 20)
+        self.trigger.hide()
+        self.effect = Reveal(self.layer, 300, 1, dy=-80, delay=33)
+        self.effect.open = True
+        self.effect.animation.setStartValue(1.)
+        self.effect.animation.setEndValue(1.)
+        self.effect.settle()
+        self.effect.animation.finished.connect(lambda: self.trigger.setVisible(not self.effect.open))
+        self.switch.clicked.connect(self.alternate)
+        self.trigger.clicked.connect(self.alternate)
         self.login.clicked.connect(self.preview_login)
 
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if obj == self.switch and kind in (QEvent.Enter, QEvent.Leave):
+            self.tip.show_panel(kind == QEvent.Enter)
+        elif obj in (self.brand, self.menu) and kind in (QEvent.Enter, QEvent.Leave):
+            self.delay.stop()
+            if kind == QEvent.Enter and obj == self.brand and not self.categories.open:
+                self.delay.start(320)
+            elif kind == QEvent.Leave and self.categories.open:
+                self.delay.start(520)
+        elif obj == self.search.edit and kind == QEvent.FocusIn:
+            self.hide_categories()
+        return False
+
+    def toggle_categories(self):
+        if self.categories.open:
+            self.hide_categories()
+        else:
+            self.categories.show_panel(True)
+
+    def hide_categories(self):
+        self.delay.stop()
+        if self.categories.open:
+            move(self.brand.hover, 0)
+            self.categories.show_panel(False)
+
     def preview_login(self):
+        self.hide_categories()
         from .bewly_panels import Dialog
         if not hasattr(self, 'dialog'):
             self.dialog = Dialog(51)
@@ -297,15 +473,13 @@ class Header(QWidget):
         self.dialog.open_panel()
         self.dialog.raise_()
 
-    def alternate(self, on):
-        self.switch.setAccessibleName('切换到 Bewly 顶栏' if on else '切换到 Bilibili 顶栏')
-        self.brand.setText('主页' if on else '')
-        self.brand.setFixedWidth(96 if on else 46)
-        self.brand.update()
-
-    def paintEvent(self, event):
-        with QPainter(self) as p:
-            p.fillRect(0, 0, self.width(), 64, QColor('#fff' if theme.is_light() else '#1b1d20'))
+    def alternate(self):
+        self.hide_categories()
+        self.trigger.hide()
+        if not self.effect.open:
+            self.tip.show_panel(False)
+            self.switch.clearFocus()
+        self.effect.show_panel(not self.effect.open)
 
 
 class ScrollStrip(HorizontalStrip):
@@ -322,11 +496,16 @@ class ScrollStrip(HorizontalStrip):
 
 
 class SortRow(Item):
+    options = QRectF(532.67, 7.5, 372.33, 24)
+
     def __init__(self, host, title, symbol):
         super().__init__(host, title, (0, 0, 920, 39), symbol=symbol, radius=12, inset=15, checkable=True)
-        self.icon_size, self.icon_gap = 18, 26
+        # The row itself is a div. Only the two checkboxes are tab stops.
+        self.setFocusPolicy(Qt.NoFocus)
+        self.choice.setDuration(0)
+        self.icon_size, self.icon_gap = 18, 25.5
+        self.text_dy = -.25
         self.checked_weight = QFont.Normal
-        self.normal = fill()
         self.shadow = QGraphicsDropShadowEffect(self)
         self.shadow.setBlurRadius(16)
         self.shadow.setOffset(0, 8)
@@ -337,22 +516,42 @@ class SortRow(Item):
         self.lift = tween(self, 200, self.raise_edge)
         self.lift.setEndValue(0.)
         self.origin = None
-        self.fields = []
-        for text, x, end in (('使用原版 Bilibili 网页', 533, 686), ('在新标签页打开', 745, 861)):
-            child = label(self, text, (x, 7, end-x, 24), 15, BLUE)
-            self.fields.append(child)
-            switch = Switch(text)
+        self.switches = []
+        for text, x, checked in (('使用原版 Bilibili 网页', 675, title == '动态'), ('在新标签页打开', 850, False)):
+            switch = Switch(text, checked=checked)
             switch.setParent(self)
-            switch.move(end-6, 2)
-        self.toggled.connect(self.change_color)
+            switch.setFixedHeight(self.height())
+            switch.setContentsMargins(0, 8, 6, 7)
+            switch.move(x, 0)
+            self.switches.append(switch)
 
-    def change_color(self, on):
-        for field in self.fields:
-            field.setStyleSheet(f'background:transparent;font-size:15px;color:{BLUE if on else foreground()};')
+    def hitButton(self, point):
+        # The whole options group stops click propagation, including the gap.
+        return not self.options.contains(QPointF(point)) and super().hitButton(point)
+
+    def nextCheckState(self):
+        if not self.isChecked() or any(r is not self and r.isChecked() for r in self.parentWidget().rows):
+            super().nextCheckState()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as p:
+            p.setFont(ui_font())
+            p.setPen(self.active_ink if self.isChecked() else self.ink)
+            for switch, x in zip(self.switches, (self.options.x(), 744.75)):
+                line = QRectF(x, self.text_dy, switch.x()+5-x, self.height())
+                p.drawText(line, Qt.AlignVCenter, switch.accessibleName())
 
     def raise_edge(self, t):
+        def bright(color):
+            c = QColor(color)
+            c.setRgb(*(min(255, round(v*(1+.08*t))) for v in c.getRgb()[:3]), c.alpha())
+            return c
+
         self.move(0, round(self.slot*47-2*t)+2)
-        self.checked_bg = QColor(0, round(161+13*t), round(214+17*t), 51)
+        self.ink, self.active_ink = bright(foreground()), bright(BLUE)
+        self.normal = self.highlight = bright(fill())
+        self.checked_bg = bright(QColor(0, 161, 214, 51))
         self.shadow.setColor(QColor(0, 0, 0, round(32*t)))
         self.update()
 
@@ -372,6 +571,9 @@ class SortRow(Item):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            focused = self.parentWidget().focusWidget()
+            if isinstance(focused, Switch) and focused.hasFocus():
+                focused.clearFocus()
             self.origin = event.globalPosition()
             self.dragging = False
             self.start_y = self.y()
@@ -412,13 +614,17 @@ class SortList(QWidget):
         self.rows = [SortRow(self, title, symbol) for title, symbol in zip(
             ('首页', '搜索', '番剧', '收藏', '观看历史', '稍后再看', '动态'),
             ('mingcute:home-5-line', 'mingcute:search-2-line', 'mingcute:bilibili-line', 'mingcute:star-line',
-             'mingcute:time-line', 'watch', 'tabler:windmill'))]
+             'mingcute:time-line', 'mingcute:carplay-line', 'tabler:windmill'))]
         self.setFixedSize(920, 47*len(self.rows)-4)
         self.reorder(self.rows[0], 0)
 
     def reorder(self, row, target):
-        self.rows.remove(row)
-        self.rows.insert(target, row)
+        if row.slot != target:
+            self.rows.remove(row)
+            self.rows.insert(target, row)
+            controls = [control for item in self.rows for control in item.switches]
+            for before, after in zip(controls, controls[1:]):
+                QWidget.setTabOrder(before, after)
         for i, item in enumerate(self.rows):
             item.slot = i
             item.raise_edge(item.lift.currentValue())
@@ -427,14 +633,69 @@ class SortList(QWidget):
                 item.set_lifted(i == self.drag_slot)
 
 
+class ShortcutHeading(Action):
+    def __init__(self, parent):
+        super().__init__('播放控制', kind='summary', ms=0)
+        self.setParent(parent)
+        self.setFixedSize(460, 24)
+        self.move(16, 4)
+        self.setCheckable(True)
+        self.setChecked(True)
+        ButtonOutline(self, 8, alpha=255)
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setFont(ui_font(15, QFont.Bold))
+            p.setPen(QColor(BLUE if self.hover.currentValue() else foreground()))
+            p.drawText(self.rect().adjusted(14, -1, 0, -1), Qt.AlignVCenter, self.text())
+            p.translate(5 if self.isChecked() else 3, 11)
+            if self.isChecked():
+                p.rotate(90)
+            p.drawText(QRectF(-6, -12, 12, 24), Qt.AlignCenter, '›')
+
+
+class ShortcutSection(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(492, 74)
+        self.heading = ShortcutHeading(self)
+        self.control = Action('播放 / 暂停')
+        self.control.setParent(self)
+        self.control.setFixedWidth(90)
+        self.control.move(16, 36)
+        ButtonOutline(self.control, 8)
+        self.heading.toggled.connect(self.toggle)
+
+    def toggle(self, opened):
+        self.control.setVisible(opened)
+        self.setFixedHeight(74 if opened else 32)
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.heading.isChecked():
+            return
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            rect = QRectF(1, 35.5, 490, 34)
+            control_shadow(p, rect, 12)
+            light = theme.is_light()
+            p.setBrush(QColor(255, 255, 255, 115) if light else fill())
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(rect, 12, 12)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 87 if light else 15), 1))
+            p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), 11.5, 11.5)
+
+
 class Preview(Action):
     def __init__(self, parent, title, artwork):
         super().__init__(title, kind='art', ms=200)
         self.setParent(parent)
         self.setCheckable(True)
-        self.setFocusPolicy(Qt.TabFocus)
+        self.setFocusPolicy(Qt.NoFocus)
         self.setFixedSize(172, 178)
         self.image = landscape(*artwork) if artwork else None
+        self.hover.valueChanged.connect(lambda _: parent.update())
         self.tip = tween(self, 300, lambda _: parent.update(), 'ease')
         self.tip.setEndValue(0.)
 
@@ -451,39 +712,47 @@ class Preview(Action):
             p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
             hot = self.hover.currentValue()
             p.translate(0, 3-2*hot)
-            edge = QColor(0, 161, 214, 153 if self.isChecked() else 0)
+            edge = QColor(0, round(161+13*hot), round(214+17*hot), 153 if self.isChecked() else 0)
             p.setPen(QPen(edge, 4))
-            p.setBrush(fill())
+            p.setBrush(fill().lighter(round(100+8*hot)))
             p.drawRoundedRect(QRectF(2, 2, 168, 168), 10, 10)
             if self.image:
                 r = QRectF(self.image.rect())
                 k = 164/max(r.width(), r.height())
                 s = r.size()*k
-                p.drawPixmap(QRectF(86-s.width()/2, 86-s.height()/2, s.width(), s.height()), self.image, r)
+                box = QRectF(86-s.width()/2, 86-s.height()/2, s.width(), s.height())
+                p.drawPixmap(box, self.image, r)
+                if hot:
+                    # brightness(1.08) adds a fraction of each original colour channel.
+                    p.setCompositionMode(QPainter.CompositionMode_Plus)
+                    p.setOpacity(.08*hot)
+                    p.drawPixmap(box, self.image, r)
             else:
-                icon(p, 'picture', 86, 86, 36, tertiary())
-                p.setPen(QPen(QColor(tertiary()), 3))
-                p.drawLine(70, 70, 102, 102)
+                icon(p, 'tabler:photo-off', 86, 86, 38.4, QColor(tertiary()).lighter(round(100+8*hot)))
 
 
 class SelectionCards(QWidget):
     def __init__(self):
         super().__init__()
-        self.setFixedSize(733, 235)
-        label(self, '选择搜索栏聚焦时出现的人物', (0, 18, 300, 24))
+        self.setFixedSize(765, 255)
+        label(self, '选择搜索栏聚焦时出现的人物', (16, 20, 300, 24))
         self.group = QButtonGroup(self)
         for i, (title, image) in enumerate((('无', None), ('山谷', (720, 420)),
                                             ('天光', (540, 720)), ('薄暮', (640, 480)))):
             b = Preview(self, title, image)
             self.group.addButton(b, i)
             b.setChecked(i == 0)
-            b.move(i*187, 57)
+            b.move(16+i*187, 57)
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            for b in self.group.buttons()[1:]:
-                if not b.tip.currentValue():
+            for b in self.group.buttons():
+                t = b.hover.currentValue()
+                if t:
+                    p.setOpacity(t)
+                    popover_shadow(p, QRectF(b.x(), b.y()+3-2*t, 172, 172), 12)
+                if not b.image or not b.tip.currentValue():
                     continue
                 p.setOpacity(b.tip.currentValue())
                 p.setPen(Qt.NoPen)
@@ -497,7 +766,7 @@ class SelectionCards(QWidget):
 
 def navigation(n):
     if n == 31:
-        return history()
+        return HistoryHeader()
     if n == 33:
         return Sidebar()
     if n == 34:
@@ -512,44 +781,29 @@ def navigation(n):
     if n == 39:
         body = QWidget()
         body.setFixedSize(542, 76)
-        label(body, '自动切换', (6, 15, 430, 24))
-        label(body, '跟随系统切换深浅主题', (6, 43, 430, 18), 13, secondary())
+        for line in (label(body, '自动切换', (6, 15, 430, 24)),
+                     label(body, '跟随系统切换深浅主题', (6, 43, 430, 18), 13, secondary())):
+            font = line.font()
+            font.setHintingPreference(QFont.PreferFullHinting)
+            line.setFont(font)
         switch = Switch('自动切换', checked=True)
         switch.setParent(body)
-        switch.move(486, 20)
+        switch.move(481, 20)
         return body
     if n == 40:
-        body = QWidget()
-        body.setFixedSize(490, 66)
-        head = Item(body, '播放控制', (15, 0, 460, 24), symbol='down', inset=0, weight=QFont.Bold, ms=0)
-        head.highlight = head.checked_bg = QColor(Qt.transparent)
-        head.active_ink = foreground()
-        head.hover_ink, head.icon_gap = BLUE, 20
-        head.setCheckable(True)
-        head.setChecked(True)
-        tint = 'rgba(255,255,255,115)' if theme.is_light() else fill().name(QColor.HexArgb)
-        strip = Surface(490, 34, 12, tint, False, body)
-        strip.move(0, 32)
-        control = Action('播放 / 暂停')
-        control.setParent(strip)
-        control.setFixedWidth(90)
-        control.move(15, 0)
-
-        def toggle(opened):
-            strip.setVisible(opened)
-            body.setFixedHeight(66 if opened else 24)
-            head.symbol = 'down' if opened else 'right'
-            head.update()
-
-        head.toggled.connect(toggle)
-        return body
+        return ShortcutSection()
     if n == 41:
         return SelectionCards()
     if n == 57:
         body = QWidget()
         body.setFixedSize(320, 155)
         for i, title in enumerate(('最近播放', '昨天', '本周', '更早')):
-            b = Item(body, title, (0, round(i*39.75), 320, 36), ms=300, inset=15)
+            y = i*39.75
+            b = Item(body, title, (0, round(y), 320, 36), ms=300, inset=15)
+            b.text_dy = y-round(y)-.25
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.ArrowCursor)
+            b.hover.setEasingCurve(timing('ease'))
             if i % 2 == 0:
                 b.normal = fill()
             b.highlight = fill(2)

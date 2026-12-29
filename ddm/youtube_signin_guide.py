@@ -38,6 +38,8 @@ class YouTubeSignInGuide:
         self.relogin = TextButton('重新网页登录', kind='text')
         layout.addWidget(self.relogin, 0, Qt.AlignLeft)
         layout.addStretch()
+        page.remember.setText('记住登录（保留专用浏览器数据）')
+        page.remember.setToolTip('仅供本软件使用。退出 YouTube 账号时清除，取消勾选后下次成功登录时清除。')
         layout.addWidget(page.remember)
         page.oauth_button = TextButton('OAuth 授权（高级）', kind='plain')
         page.forget_button = TextButton('退出账号', kind='plain')
@@ -70,7 +72,7 @@ class YouTubeSignInGuide:
         self.reading_subscriptions = False
         if page._cookies:
             self.show_step(2, '使用已保存的 YouTube 登录',
-                           '先确认本机的登录状态。如果登录已过期，将打开独立浏览器窗口。')
+                           '在后台确认登录状态。需要本人验证时，请选择「重新网页登录」。')
             page.read_button.setText('确认账号' if page.login_only else '读取订阅')
         else:
             self.show_step(0, '使用 Google 账号登录 YouTube',

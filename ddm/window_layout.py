@@ -61,6 +61,14 @@ class WindowLayout:
             return layouts.DEFAULT_LAYOUT
         return saved
 
+    def _remember_layout(self, *, save: bool) -> None:
+        host = self.host
+        orientation = host.orientation or 'landscape'
+        host._layout_by_orientation[orientation] = host.wall.layout_id
+        host.state.setdefault('ui', {})[f'layout_{orientation}'] = host.wall.layout_id
+        if save:
+            host._save_timer.start()
+
     def apply_orientation(self, orientation: str | None = None) -> None:
         """按窗口方向换排布（顶部横栏 / 左侧栏）和布局预设。"""
         host = self.host
@@ -132,8 +140,8 @@ class WindowLayout:
                     self.clear_layout_overflow()
                 host.wall.set_layout(layout_id, relayout=False)
                 host.sidebar.set_layout_name(layout_id)
-            if host.wall.free_page:
-                host.state.setdefault('ui', {})[f'layout_{orientation}'] = layout_id
+            # Restore in memory at startup. An explicit choice saves after the reshape.
+            self._remember_layout(save=changed and not first and not pending)
             self.clear_layout_overflow()
             # 换了排布/换了布局，画面墙的尺寸和格子可见性都要重算一次
             if host._settling_resize:
@@ -322,9 +330,7 @@ class WindowLayout:
         else:
             host.wall.relayout(force=True)
         host.sidebar.set_layout_name(host.wall.layout_id)
-        # 记在**当前方向**名下：横屏选的布局不该被竖屏覆盖，反之亦然
-        key = f"layout_{host.orientation or 'landscape'}"
-        host.state.setdefault("ui", {})[key] = layout_id
+        self._remember_layout(save=True)
         host._sync_tile_playback(start_visible=True)
         host._refresh_meta()
 

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from . import plugins as plugin_api
 from .bili_request_policy import policy
+from .bili_room_events import lock_status
 from .qt_lifecycle import delete_requested
 from .streamer_defaults import monitored_streamers
 
@@ -45,6 +46,63 @@ class RoomStatus:
         # stay set until the GUI has consumed all results and the finished signal.
         self._status_worker = None
         self._stats_worker = None
+        self._interruptions = {}
+        self._pending_checks = {}
+        self._checked_offline = set()
+        self._dismissed_locks = {}
+
+    def _clear_interruption_display(self, rid, replacement):
+        text = self.interruption_text(rid)
+        if not text:
+            return
+        parallel = getattr(getattr(self.host, 'picture_in_picture', None), 'parallel_tiles', ())
+        for tile in (*self.host.wall.tiles, *parallel):
+            if str(tile.room.get('room_id')) == rid and tile._status_text == text:
+                tile.set_status(replacement)
+
+    def playback_resumed(self, rid):
+        if rid in self._interruptions:
+            self._clear_interruption_display(rid, '')
+            self._interruptions.pop(rid)
+        self._checked_offline.discard(rid)
+        self._dismissed_locks.pop(rid, None)
+
+    def dismiss_lock(self, rid):
+        info, _ = self._interruptions.get(rid, ({}, ''))
+        if lock_status(info):
+            self._clear_interruption_display(rid, '未开播')
+            self._dismissed_locks[rid] = info.get('lock_till')
+
+    def check_interruption(self, rid, cmd):
+        if rid not in self._pending_checks:
+            self._pending_checks[rid] = cmd
+            self.host.refresh_status(force=True)
+
+    def interruption_text(self, rid):
+        info, hint = self._interruptions.get(rid, ({}, ''))
+        if rid in self._dismissed_locks and info.get('lock_till') == self._dismissed_locks[rid]:
+            return ''
+        return lock_status(info) or ('直播被管理员切断' if hint == 'CUT_OFF' else '')
+
+    def _interruption_result(self, rid, info, hint):
+        host = self.host
+        if host._closing or (not info and hint != 'CUT_OFF'):
+            return
+        parallel = getattr(getattr(host, 'picture_in_picture', None), 'parallel_tiles', ())
+        previous = self.interruption_text(rid)
+        for tile in (*host.wall.tiles, *parallel):
+            if str(tile.room.get('room_id')) != rid or tile._player_active or tile.room.get('live'):
+                continue
+            lock = {k: info.get(k) for k in ('is_locked', 'lock_till')}
+            if not lock_status(lock) or self._dismissed_locks.get(rid) != lock['lock_till']:
+                self._dismissed_locks.pop(rid, None)
+            self._interruptions[rid] = (lock, hint)
+            self._checked_offline.add(rid)
+            text = self.interruption_text(rid)
+            if text:
+                tile.set_status(text)
+            elif previous and tile._status_text == previous:
+                tile.set_status('未开播')
 
     def refresh_stats(self, poller_type) -> None:
         """取画面墙上各房间的"看过"人数（wbi 签名接口，和网页显示一致）。"""
@@ -59,6 +117,10 @@ class RoomStatus:
             host._stats_poller = None
         room_ids = [str(tile.room.get("room_id")) for tile in host.wall.tiles
                     if str(tile.room.get("room_id") or "").isdigit() and tile.room.get("live")]
+        feed = getattr(getattr(host, 'plugins', None), '_room_feed', None)
+        if feed is not None:
+            room_ids = list(dict.fromkeys(room_ids + [
+                rid for rid in feed.wanted('stats') if rid.isdigit() and feed.previous.get(rid, {}).get('live')]))
         if not room_ids:
             return
         poller = self._stats_worker
@@ -92,6 +154,9 @@ class RoomStatus:
             info = stats.get(str(tile.room.get("room_id") or ""))
             if info and info.get("online_text"):
                 tile.set_watched(info["online_text"])
+        feed = getattr(getattr(host, 'plugins', None), '_room_feed', None)
+        if feed is not None:
+            feed.update_stats(stats)
 
     def refresh_status(self, poller_type, *, force: bool = False) -> None:
         host = self.host
@@ -111,7 +176,9 @@ class RoomStatus:
         auto_recording = getattr(host, 'auto_recording', None)
         watched = (auto_recording.watched_rooms() if auto_recording is not None
                    else monitored_streamers(host.settings))
-        room_ids = list(dict.fromkeys((*room_ids, *watched)))
+        feed = getattr(getattr(host, 'plugins', None), '_room_feed', None)
+        extra = feed.wanted('stats') if feed is not None else ()
+        room_ids = list(dict.fromkeys((*room_ids, *watched, *extra)))
         if not room_ids:
             return
         options = {'platforms': dict(host.plugins.platforms)} if any(':' in rid for rid in room_ids) else {}
@@ -119,6 +186,8 @@ class RoomStatus:
         if poller is None:
             poller = poller_type(room_ids, host, **options)
             poller.updated.connect(host._on_status_updated)
+            if hasattr(poller, 'interruption'):
+                poller.interruption.connect(self._interruption_result)
             if hasattr(poller, "failed"):
                 poller.failed.connect(host._on_status_failed)
             if hasattr(poller, "status_ready"):
@@ -128,6 +197,14 @@ class RoomStatus:
                 self._status_worker = poller
         else:
             poller.prepare_poll(room_ids, **options)
+        if hasattr(poller, 'interruption'):
+            assigned = {str(t.room.get('room_id')) for t in (*host.wall.tiles, *parallel)
+                        if str(t.room.get('room_id')).isdigit()}
+            self._checked_offline.intersection_update(assigned)
+            self._interruptions = {k: v for k, v in self._interruptions.items() if k in assigned}
+            poller.check_rooms = {rid: self._pending_checks.get(rid, '') for rid in assigned
+                                  if rid not in self._checked_offline or rid in self._pending_checks}
+            self._pending_checks.clear()
         host._poller = poller
         poller.start()
 
@@ -255,6 +332,9 @@ class RoomStatus:
             if not info or (tile.room.get("live_from_playback") and not info.get("live_known", True)):
                 continue
             was_live = tile_was_live[tile]
+            rid = str(tile.room.get('room_id'))
+            if info["live"]:
+                self.playback_resumed(rid)
             _apply_live_metadata(tile.room, info)
             if info.get("uid"):
                 tile.room["uid"] = info["uid"]
@@ -267,15 +347,17 @@ class RoomStatus:
             elif not info["live"] and info.get("live_known", True):
                 tile.room.pop("live_start_ts", None)
             if not info["live"] and tile.room["live_known"]:
+                interruption = self.interruption_text(rid)
                 if (was_live or tile in host.players or tile in host._resolvers
-                        or tile in host._retry_timers or tile._status_text not in ("未开播", "已下播")):
+                        or tile in host._retry_timers or (tile._status_text not in ("未开播", "已下播")
+                        and (not interruption or tile._status_text != interruption))):
                     host._offline_tile(tile)
                 if was_live:
                     if tile not in parallel:
                         host.plugins.emit(plugin_api.EVENT_ROOM_OFFLINE, tile=tile,
                                           room=dict(tile.room or {}))
-                else:
-                    tile.set_status("未开播")
+                if interruption or not was_live:
+                    tile.set_status(interruption or "未开播")
             elif not was_live and info["live"]:
                 print(f"[开播] {tile.room.get('uname')} 自动开始播放",
                       file=sys.stderr, flush=True)
@@ -383,3 +465,6 @@ class RoomStatus:
             faces.update(auto_recording.apply_status(status))
         if faces:
             host._status_avatar_loader = host._start_avatar_loader(faces, host._on_room_avatar)
+        feed = getattr(getattr(host, 'plugins', None), '_room_feed', None)
+        if feed is not None:
+            feed.refresh(status=status)

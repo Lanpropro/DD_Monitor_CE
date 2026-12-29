@@ -17,6 +17,7 @@ class NoticeDialog(SettingsWindow):
         super().__init__(parent)
         self.setWindowTitle(f"{category} · {DISPLAY_NAME}")
         self.window_header.breadcrumb.setText(category)
+        self.window_header.row.setContentsMargins(20, 6, 16, 6)
         self.window_header.close_button.setAccessibleName("关闭" + category)
         self.window_header.close_button.setToolTip("关闭" + category)
         if link is not None and not link.isEmpty():

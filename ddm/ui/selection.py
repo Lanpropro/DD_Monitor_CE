@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QCheckBox, QHBoxLayout, QSizePolicy, QWidget
 
 from .. import motion_profile, motion, theme
+from ..settings_material_paint import draw_control_text, glass_control_tint
 
 
 class ToggleSwitch(QCheckBox):
@@ -97,12 +98,14 @@ class ToggleSwitch(QCheckBox):
                        self.width() - 2, theme.SWITCH_TRACK_HEIGHT)
         from ..settings_material import base_color
         progress = max(0., min(1., self._position))
-        off = theme.qcolor(base_color(self, 'control', theme.CONTENT_HOVER)).name()
-        color = theme.qcolor(theme.mix(off, theme.ACCENT, progress))
+        accent = theme.qcolor(theme.ACCENT)
+        off = glass_control_tint(self, hovered=self.underMouse()) or theme.qcolor(
+            base_color(self, 'control', theme.CONTENT_HOVER))
+        color = QColor.fromRgbF(*(a + (b - a) * progress
+                                  for a, b in zip(off.getRgbF(), accent.getRgbF())))
         if self.isEnabled() and self.underMouse():
             color = color.darker(110) if self.isDown() else color.lighter(110)
         border = theme.qcolor(theme.BORDER_STRONG)
-        accent = theme.qcolor(theme.ACCENT)
         painter.setPen(QPen(QColor.fromRgbF(*(a + (b - a) * progress
                           for a, b in zip(border.getRgbF(), accent.getRgbF()))), 1))
         painter.setBrush(color)
@@ -333,7 +336,8 @@ class _SegmentButton(QAbstractButton):
             for offset, alpha in (((2, 12), (1, 26)) if shadows_enabled(self) else ()):
                 painter.setBrush(QColor(0, 0, 0, alpha))
                 painter.drawRoundedRect(rect.translated(0, offset), rect.height() / 2, rect.height() / 2)
-            color = theme.qcolor(theme.mix(base_color(self, 'card', theme.CONTENT), theme.ACCENT, .20))
+            color = glass_control_tint(self.parentWidget(), selected=True) or theme.qcolor(
+                theme.mix(base_color(self, 'card', theme.CONTENT), theme.ACCENT, .20))
             if self.isDown():
                 color = color.darker(110)
             fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
@@ -361,8 +365,10 @@ class _SegmentButton(QAbstractButton):
             painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight,
                                             max(0, self.width() - 2 * self.parentWidget().item_padding))
-        painter.setPen(theme.qcolor(theme.ACCENT if self.isChecked() and not sliding else theme.TEXT2))
-        painter.drawText(rect, Qt.AlignCenter, text)
+        glass = glass_control_tint(self.parentWidget())
+        normal = theme.TEXT1 if glass else theme.TEXT2
+        painter.setPen(theme.qcolor(theme.ACCENT if self.isChecked() and not sliding else normal))
+        draw_control_text(painter, rect, Qt.AlignCenter, text, glass)
         if sliding:
             indicator = self.parentWidget()._selection.rect.translated(-self.x(), -self.y())
             clip = QPainterPath()
@@ -373,6 +379,7 @@ class _SegmentButton(QAbstractButton):
 
 
 class SegmentedControl(QWidget):
+    _button_type = _SegmentButton
     valueChanged = Signal(str)
 
     def __init__(self, options, value=None, parent=None, *, item_padding=theme.SEGMENT_ITEM_PADDING):
@@ -387,7 +394,7 @@ class SegmentedControl(QWidget):
         self.group = QButtonGroup(self)
         self.buttons = {}
         for key, label in options:
-            button = _SegmentButton(label, self)
+            button = self._button_type(label, self)
             button.pressed.connect(self.update)
             button.released.connect(self.update)
             self.buttons[key] = button
@@ -462,8 +469,9 @@ class SegmentedControl(QWidget):
         fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
         from ..settings_material import base_color
         background = base_color(self, 'control', None)
-        fill.setColorAt(0, theme.qcolor(background) if background else theme.qcolor(theme.BG).darker(112))
-        fill.setColorAt(1, theme.qcolor(background or theme.BG))
+        tint = glass_control_tint(self)
+        fill.setColorAt(0, tint or (theme.qcolor(background) if background else theme.qcolor(theme.BG).darker(112)))
+        fill.setColorAt(1, tint or theme.qcolor(background or theme.BG))
         edge = QLinearGradient(rect.topLeft(), rect.bottomLeft())
         edge.setColorAt(0, QColor(0, 0, 0, 45))
         edge.setColorAt(1, theme.qcolor(theme.BORDER))
@@ -472,7 +480,7 @@ class SegmentedControl(QWidget):
         painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         # Keep hover underneath the moving indicator while child buttons paint their labels above it.
         painter.setPen(Qt.NoPen)
-        painter.setBrush(theme.qcolor(theme.CONTENT_HOVER))
+        painter.setBrush(glass_control_tint(self, hovered=True) or theme.qcolor(theme.CONTENT_HOVER))
         for button in self.buttons.values():
             if button.isVisible() and not button.isChecked() and (button.underMouse() or button.isDown()):
                 rect = QRectF(button.geometry()).adjusted(1, 1, -1, -2)
@@ -488,10 +496,62 @@ class SegmentedControl(QWidget):
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(QColor(0, 0, 0, 28))
                 painter.drawRoundedRect(rect.translated(0, 2), rect.height() / 2, rect.height() / 2)
-            color = theme.qcolor(theme.mix(base_color(self, 'card', theme.CONTENT), theme.ACCENT, .20))
+            color = glass_control_tint(self, selected=True) or theme.qcolor(
+                theme.mix(base_color(self, 'card', theme.CONTENT), theme.ACCENT, .20))
             fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
             fill.setColorAt(0, color.lighter(108))
             fill.setColorAt(1, color.darker(108))
             painter.setBrush(fill)
             painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
             painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+
+
+class _ContentTab(_SegmentButton):
+    _unread = False
+
+    def set_unread(self, unread):
+        if self._unread != unread:
+            self._unread = unread
+            self.setAccessibleName(self.text() + ('，有未读' if unread else ''))
+            self.update()
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            if not self.isEnabled():
+                painter.setOpacity(.45)
+            pressed = self.isDown() or self.parentWidget()._selection.pressed_inside(self.geometry())
+            font = self.font()
+            font.setBold(self.isChecked())
+            painter.setFont(font)
+            accent = self.isChecked() or self.underMouse() or pressed
+            painter.setPen(theme.qcolor(theme.ACCENT if accent else theme.TEXT2))
+            text = QRectF(self.rect()).adjusted(0, 0, 0, -3)
+            if pressed:
+                text.translate(0, 1)
+            painter.drawText(text, Qt.AlignCenter, self.text())
+            if self._unread:
+                # Keep the label centered when the other page gains or loses unread items.
+                x = text.center().x() + painter.fontMetrics().horizontalAdvance(self.text()) / 2 + 7
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(theme.qcolor(theme.PINK))
+                painter.drawEllipse(QPointF(min(x, self.width() - 3), max(3, self.height() / 2 - 8)), 2.5, 2.5)
+            if self.hasFocus() and not self._pointer_focus and self.window().testAttribute(Qt.WA_KeyboardFocusChange):
+                painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1))
+                painter.setBrush(Qt.NoBrush)
+                painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
+
+
+class ContentTabs(SegmentedControl):
+    """Content navigation with the same sliding target and keyboard handling as segments."""
+    _button_type = _ContentTab
+
+    def paintEvent(self, event):
+        rect = self._selection.rect
+        if rect.isEmpty():
+            return
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(theme.qcolor(theme.ACCENT))
+            painter.drawRoundedRect(QRectF(rect.center().x() - 7.5, self.height() - 3, 15, 2.5), 1.25, 1.25)

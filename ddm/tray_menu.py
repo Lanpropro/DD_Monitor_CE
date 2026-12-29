@@ -80,7 +80,9 @@ class TrayMenuPreview(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
-        painter.setBrush(theme.qcolor(theme.ELEVATED))
+        from .settings_material_paint import draw_control_text, glass_control_tint
+        tint = glass_control_tint(self)
+        painter.setBrush(tint or theme.qcolor(theme.ELEVATED))
         painter.drawPath(continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), theme.RADIUS_MD))
         rows = self.rows()
         if not rows:
@@ -98,13 +100,13 @@ class TrayMenuPreview(QWidget):
                         (.65, .5, .35, .5, theme.PINK, '弹幕格')):
                     pane = QRectF(canvas.x() + x * canvas.width(), canvas.y() + y * canvas.height(),
                                   w * canvas.width(), h * canvas.height()).adjusted(1, 1, -1, -1)
-                    fill = theme.qcolor(color)
+                    fill = tint if tint and color == theme.CONTENT else theme.qcolor(color)
                     if color == theme.PINK:
                         fill.setAlpha(65)
                     painter.fillRect(pane, fill)
                     painter.setPen(theme.qcolor(theme.TEXT1))
                     text = painter.fontMetrics().elidedText(label, Qt.ElideRight, int(pane.width()) - 6)
-                    painter.drawText(pane, Qt.AlignCenter, text)
+                    draw_control_text(painter, pane, Qt.AlignCenter, text, tint)
             elif key == 'streamer_monitor':
                 height = rect.height() / 2
                 for i, (label, count, color) in enumerate((('录制', '1 位', theme.PINK),
@@ -114,11 +116,11 @@ class TrayMenuPreview(QWidget):
                     painter.setBrush(theme.qcolor(color))
                     painter.drawEllipse(QRectF(line.left(), line.center().y() - 3, 6, 6))
                     painter.setPen(theme.qcolor(theme.TEXT1))
-                    painter.drawText(line.adjusted(14, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, label)
-                    painter.setPen(theme.qcolor(theme.TEXT3))
-                    painter.drawText(line, Qt.AlignRight | Qt.AlignVCenter, count)
+                    draw_control_text(painter, line.adjusted(14, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, label, tint)
+                    painter.setPen(theme.qcolor(theme.TEXT1 if tint else theme.TEXT3))
+                    draw_control_text(painter, line, Qt.AlignRight | Qt.AlignVCenter, count, tint)
             else:
                 painter.setPen(theme.qcolor(theme.TEXT1))
                 label_rect = rect.adjusted(10, 0, -10, 0)
                 text = painter.fontMetrics().elidedText(labels[key], Qt.ElideRight, int(label_rect.width()))
-                painter.drawText(label_rect, Qt.AlignLeft | Qt.AlignVCenter, text)
+                draw_control_text(painter, label_rect, Qt.AlignLeft | Qt.AlignVCenter, text, tint)

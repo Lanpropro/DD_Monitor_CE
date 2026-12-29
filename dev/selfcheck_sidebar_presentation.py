@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QAction, QPixmap
-from PySide6.QtWidgets import QApplication, QBoxLayout, QLayout, QPushButton, QWidgetAction
+from PySide6.QtWidgets import QApplication, QBoxLayout, QLayout, QPushButton, QWidget, QWidgetAction
 from shiboken6 import isValid
 from ddm import config, images, motion, theme
 from ddm import sidebar_widgets as module
@@ -46,6 +46,36 @@ class SidebarPresentationTests(unittest.TestCase):
             self.sidebar.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.stack.close()
+
+    def test_follow_inline_filter_clear_and_avatar_selection(self):
+        from PySide6.QtTest import QTest
+        bar = self.sidebar
+        bar.resize(300, 640)
+        bar.show()
+        bar.activateWindow()
+        field = bar.search
+        field.setFocus()
+        self.app.processEvents()
+        QTest.keyClicks(field, 'fix')
+        self.assertIsNone(bar.findChild(QWidget, 'RoomSuggestions'))
+        self.assertEqual(len(bar.visible_items()), 1)
+        self.assertTrue(field.clear_button.isVisible())
+        self.assertEqual(field.clear_button.cursor().shape(), Qt.PointingHandCursor)
+        QTest.mouseClick(field.clear_button, Qt.LeftButton)
+        self.assertEqual(bar.filter_text, '')
+        self.assertFalse(field.clear_button.isVisible())
+        self.assertTrue(field.hasFocus())
+        field.setText('missing')
+        self.assertFalse(bar.visible_items())
+        QTest.keyClick(field, Qt.Key_Escape)
+        self.assertEqual(bar.filter_text, '')
+        strip = bar._head_strip
+        strip.set_rooms(bar.rooms())
+        self.assertIn('fixture:1', strip._avatars)
+        strip.roomClicked.emit('fixture:1')
+        self.assertEqual(strip._selected_room, 'fixture:1')
+        strip.set_rooms([])
+        self.assertFalse(strip._selected_room)
 
     def test_initial_rows_reveal_on_scroll_resize_and_filter_without_losing_positions(self):
         rooms = [dict(room_id=str(1000 + i), uname=f'Fixture{i}') for i in range(96)]
@@ -100,6 +130,38 @@ class SidebarPresentationTests(unittest.TestCase):
         bar.resize(300, 680)
         self.app.processEvents()
         check_view()
+
+    def test_live_alert_tips_meet_their_own_list_badges_and_cards_keep_their_lift(self):
+        bar = self.sidebar
+        bar.add_room({'room_id': 'fixture:2', 'uname': 'Second', 'live': False})
+        bar.setStyleSheet(theme.qss())
+        bar.resize(300, 700)
+        bar.show()
+        for card_mode in (False, True):
+            bar.set_card_mode(card_mode)
+            self.app.processEvents()
+            rows = bar.items()
+            self.assertEqual(len(rows), 2)
+            for row in rows:
+                row.set_live(False)
+            bar.play_live_alerts(rows)
+            self.app.processEvents()
+            for row in rows:
+                alert = row._alert
+                self.assertTrue(alert.isVisible())
+                alert._timer.stop()
+                alert._elapsed = alert.DROP_MS + alert.POP_MS
+                alert._tick()
+                self.assertEqual(row.badge.text(), '直播中')
+                origin = row.badge.mapTo(bar.list_box, QPoint())
+                box = alert.bubble_rect()
+                self.assertAlmostEqual(box.center().x(), origin.x() + row.badge.width() / 2, delta=1)
+                if card_mode:
+                    self.assertEqual(origin.y() - box.bottom() - alert.BUBBLE_GAP, NAV_ITEM_HEIGHT - 50)
+                else:
+                    self.assertEqual(box.bottom() + alert.BUBBLE_GAP, origin.y())
+                    self.assertGreaterEqual(box.top(), row.y())
+                alert.stop()
 
     def test_reselecting_a_room_only_repolishes_cards_whose_selection_changes(self):
         self.sidebar.add_room({'room_id': 'fixture:2', 'uname': 'Second'})

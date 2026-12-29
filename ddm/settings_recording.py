@@ -1,7 +1,7 @@
 """Settings recording; owned page implementations with legacy exports in dialogs."""
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QScrollArea, QSizePolicy,
     QSpinBox, QVBoxLayout, QWidget
 )
 from . import theme
@@ -63,6 +63,8 @@ class RecordingSettingsPage(QWidget):
             self.sections.add_section(key, card, wide=wide)
         self.directory = QLineEdit()
         self.directory.setAccessibleName('保存目录')
+        self.directory.setClearButtonEnabled(True)
+        self._recent_dirs = []
         self.directory.setPlaceholderText('选择录制文件的保存位置')
         directory_row = QHBoxLayout()
         directory_row.addWidget(self.directory, 1)
@@ -261,13 +263,32 @@ class RecordingSettingsPage(QWidget):
         previous.deleteLater()
 
     def _browse(self) -> None:
+        if not self._recent_dirs:
+            self._choose_directory()
+            return
+        menu = QMenu(self.browse)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        for path in self._recent_dirs:
+            menu.addAction(path.replace('&', '&&')).triggered.connect(
+                lambda checked=False, value=path: self.directory.setText(value))
+        menu.addSeparator()
+        menu.addAction('选择其他文件夹…', self._choose_directory)
+        menu.popup(self.directory.mapToGlobal(self.directory.rect().bottomLeft()))
+
+    def _choose_directory(self):
         value = QFileDialog.getExistingDirectory(self, "选择录制保存目录",
                                                  self.directory.text())
         if value:
+            self._remember_dir(value)
             self.directory.setText(value)
+
+    def _remember_dir(self, path):
+        if path:
+            self._recent_dirs = [path, *(p for p in self._recent_dirs if p != path)][:5]
 
     def _load(self, settings: dict) -> None:
         self.directory.setText(str(settings.get("recording_dir") or ""))
+        self._remember_dir(self.directory.text())
         self.format.setCurrentIndex(max(0, self.format.findData(settings.get("recording_format", "mp4"))))
         self.codec.setCurrentIndex(max(0, self.codec.findData(settings.get("recording_codec", "copy"))))
         self.encoder.setCurrentIndex(max(0, self.encoder.findData(

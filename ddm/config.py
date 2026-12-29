@@ -11,6 +11,7 @@ import shutil
 import sys
 
 from .data_paths import ensure_directory
+from .wall_replay_settings import DEFAULT_SPEEDS
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if getattr(sys, "frozen", False):
@@ -124,6 +125,8 @@ DEFAULT_SETTINGS = {
     "wheel_volume_step": DEFAULT_WHEEL_VOLUME_STEP,
     "volume_normalization": False,  # 播放时减小不同直播间与片段的音量差异。
     "bili_live_catchup": False,
+    "bili_smooth_switch": True,
+    "replay_speeds": DEFAULT_SPEEDS,
     "volume_normalization_curve": None,  # 缺省使用平缓时间响应；编辑后保存独立参数。
     "sidebar_card_mode": True,  # 关注列表用大封面卡片；关闭后恢复头像 + 文字列表
     "sidebar_auto_compact": True,  # 关注较多时自动切换为头像 + 文字列表
@@ -137,6 +140,7 @@ DEFAULT_SETTINGS = {
     "notifications_enabled": True,  # 浮动通知总开关；关闭后仍保留通知中心历史
     "notice_hide_fullscreen": False,
     "notice_windows_recording": False,
+    "bili_activity_alerts": False,
     "notice_banner_enabled": True,
     "notice_banner_blur": 16,
     "notice_persist_updates": True,
@@ -204,6 +208,9 @@ DEFAULT_SETTINGS = {
     "danmaku_retention_version": 1,  # 旧版默认 300 条的一次性升级标记
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
+    "bili_danmaku_history_enabled": True,
+    "bili_danmaku_history_count": 20,
+    "bili_danmaku_history_divider": True,
     "bili_danmaku_levels": {},
     "bili_danmaku_focus": {},
     "video_danmaku_size": 28,
@@ -239,6 +246,14 @@ STATE_VERSION = 1
 FLOAT_GLASS_KEYS = {'danmaku_float_glass_enabled', 'danmaku_float_glass_opacity'}
 DANMAKU_EMOTICON_SCALE_KEYS = ('danmaku_emoticon_scale', 'danmaku_official_emoticon_scale')
 DANMAKU_EMOTICON_SCALE_RANGE = (25, 400)
+BILI_DANMAKU_HISTORY_COUNTS = (10, 20, 30, 0)  # 0 表示接口返回的全部记录
+
+
+def bili_danmaku_history_count(settings):
+    count = settings.get('bili_danmaku_history_count')
+    if type(count) is int and count in BILI_DANMAKU_HISTORY_COUNTS:
+        return count
+    return DEFAULT_SETTINGS['bili_danmaku_history_count']
 
 
 def danmaku_emoticon_scale_values(settings):

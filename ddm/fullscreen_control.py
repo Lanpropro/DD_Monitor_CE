@@ -82,6 +82,8 @@ class FullscreenControl:
         host._sync_input_shortcuts()
         host._sync_fullscreen_audio()
         host._fullscreen_presentation.enter(tile)
+        if hasattr(getattr(host, 'plugins', None), 'wall_changed'):
+            host.plugins.wall_changed()
         tile.fullscreen_button.setToolTip("退出全屏（F / Esc）")
         tile.controls_control.sync_close_button_tooltip()
         host._refresh_shortcuts()
@@ -105,6 +107,8 @@ class FullscreenControl:
         host._fullscreen_presentation.leave()
         switched = time.perf_counter()
         host._fullscreen_tile = None
+        if hasattr(getattr(host, 'plugins', None), 'wall_changed'):
+            host.plugins.wall_changed()
         host.wall_replay.sync()
         host.wall.pane_danmaku.finish_pending_returns()
         host.refresh_theme()

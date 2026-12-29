@@ -23,6 +23,20 @@ class PlayerLifetimeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_output_retirement_can_finish_after_qt_teardown(self):
+        video = QWidget()
+        player = TilePlayer(video)
+        core = player.player = Mock()
+        finished = Mock()
+        with patch('ddm.player.QThreadPool') as pool:
+            output = player.release_for_replacement(finished)
+            output.deleteLater()
+            QCoreApplication.sendPostedEvents(output, QEvent.DeferredDelete)
+            self.assertFalse(isValid(output))
+            pool.globalInstance.return_value.start.call_args.args[0]()
+        core.terminate.assert_called_once_with()
+        finished.assert_not_called()
+
     def test_preview_native_sibling_policy_is_restored_when_window_creation_fails(self):
         flag = Qt.AA_DontCreateNativeWidgetSiblings
         previous = QCoreApplication.testAttribute(flag)

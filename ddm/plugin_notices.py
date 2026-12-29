@@ -21,6 +21,9 @@ class PluginNotices(QObject):
                 and shiboken6.isValid(self) and window is not None
                 and shiboken6.isValid(window) and not getattr(window, '_closing', False))
 
+    def post(self, context, callback):
+        return self._queue(context, 'callback', callback, {})
+
     def notify(self, context, message, *, rooms=(), kind='info', on_click=None):
         if kind not in ('info', 'warning', 'live'):
             raise ValueError('notice kind must be info, warning or live')
@@ -30,6 +33,34 @@ class PluginNotices(QObject):
             return False
         return self._queue(context, 'notice', str(message), {
             'rooms': deepcopy(tuple(rooms)), 'kind': kind, 'on_click': on_click})
+
+    def notify_card(self, context, message, *, rooms, kind, **options):
+        from .notice_card import make_card
+        if not self.available(context) or not callable(
+                getattr(getattr(self._window(), 'notice_control', None), 'show_notice', None)):
+            return False
+        if kind not in ('info', 'warning', 'live'):
+            raise ValueError('notice kind must be info, warning or live')
+        ref = weakref.ref(context)
+        card = make_card(context, lambda action: self._guard_action(ref, action), **options)
+        return self._queue(context, 'card', str(message), {
+            'rooms': deepcopy(tuple(rooms)), 'kind': kind, 'card': card})
+
+    def dismiss(self, context, key, *, history, group):
+        from .notice_card import checked_key
+        if not self.available(context) or not callable(
+                getattr(getattr(self._window(), 'notice_control', None), 'dismiss_cards', None)):
+            return False
+        if type(history) is not bool:
+            raise ValueError('notice history must be a bool')
+        return self._queue(context, 'dismiss', checked_key(key), {'history': history, 'group': checked_key(group)})
+
+    def discard(self, context):
+        window = self._window()
+        if window is not None and shiboken6.isValid(window):
+            dismiss = getattr(getattr(window, 'notice_control', None), 'dismiss_cards', None)
+            if callable(dismiss):
+                dismiss(context._notice_owner)
 
     def request_login(self, context, platform, *, reauthenticate=False):
         if not self.available(context) or not callable(getattr(self._window(), 'open_login', None)):
@@ -47,11 +78,11 @@ class PluginNotices(QObject):
         return True
 
     def _guard_action(self, context_ref, callback):
-        def guarded():
+        def guarded(*args):
             context = context_ref()
             if context is not None and self.available(context):
                 try:
-                    callback()
+                    callback(*args)
                 except Exception:
                     traceback.print_exc()
         return guarded
@@ -63,7 +94,13 @@ class PluginNotices(QObject):
         if context is None or not self.available(context):
             return
         try:
-            if operation == 'login':
+            if operation == 'callback':
+                value()
+            elif operation == 'card':
+                self._window().notice_control.show_notice(value, auto_room_link=False, **options)
+            elif operation == 'dismiss':
+                self._window().notice_control.dismiss_cards(context._notice_owner, value, **options)
+            elif operation == 'login':
                 self._window().open_login(value, **options)
             else:
                 callback = options['on_click']

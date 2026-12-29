@@ -123,8 +123,14 @@ class UiWatchdog:
 
     def note(self, stage: str, *, once: bool = False) -> None:
         """GUI writer publishes a bounded immutable snapshot for the dump thread."""
+        if stage == "tray-hide" and (self._resume is None or self._resume[1][0][1] == "tray-hide"):
+            self._seen.clear()
+            self._resume = (_awake_time(), ((0, stage),))
+            return
         if self._resume is None:
             return
+        if stage == "tray-begin":
+            self._seen.discard("heartbeat")
         if once:
             if stage in self._seen:
                 return
