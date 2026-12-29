@@ -208,9 +208,9 @@ def main():
         plugins_window.close()
         closing = app_module.MainWindow([], [], state={'plugins_enabled': [], 'settings': {'auto_update': True, 'close_behavior': 'exit'}})
         started = threading.Event()
-        def pending(*args):
+        def pending(*args, cancelled):
             started.set()
-            while not closing._startup_update_task.isInterruptionRequested():
+            while not cancelled():
                 time.sleep(0.01)
             return offer
         with patch.object(online, 'app_release', side_effect=pending):

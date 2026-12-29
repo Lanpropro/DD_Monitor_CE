@@ -143,7 +143,7 @@ class AppUpdates:
         def check(cancelled, progress):
             with online.session() as client:
                 return online.app_release(client, version_module.VERSION,
-                    running_revision(config_module.REPO))
+                    running_revision(config_module.REPO), cancelled=cancelled)
         task = OnlineTask(check, None, host)
         host._startup_update_task = task
         task.succeeded.connect(host._startup_update_ready)
@@ -159,6 +159,8 @@ class AppUpdates:
         page = getattr(host, '_app_update_page', None)
         if page is not None and (page.jobs or page.plan_path):
             return
+        if page is not None and page.offer and update_identity(page.offer) == update_identity(offer):
+            page.offer = offer
         host._set_app_update(offer)
         if update_identity(offer) not in (host.settings.get('notified_app_updates') or ()):
             host._show_update_notice()

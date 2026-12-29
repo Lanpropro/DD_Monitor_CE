@@ -80,16 +80,25 @@ def download(offer, destination, client, cancelled=lambda: False, progress=lambd
             _check_cancelled(cancelled)
             started = time.monotonic()
             received, digest = 0, hashlib.sha256()
-            source = primary
+            source = '城通' if gateway and offer.get('_prefer_mirror') else primary
             report_source(source)
             try:
                 with ExitStack() as stack, partial.open('wb') as output:
+                    other = None
+                    if source == '城通':
+                        other = open_mirror(stack, client, gateway, 0, total, cancelled)
+                        gateway = None
+                        _check_cancelled(cancelled)
+                        if other is None:
+                            source = primary
+                            report_source(source)
                     try:
-                        with client.get(offer['url'], stream=True, timeout=(5, 10 if gateway else 15)) as response:
-                            response.raise_for_status()
-                            _LOG.info('Update download connected: attempt=%s connect_seconds=%.3f bytes=%s',
-                                      attempt + 1, time.monotonic() - started, total)
-                            other = receive(response, output, stack)
+                        if other is None:
+                            with client.get(offer['url'], stream=True, timeout=(5, 10 if gateway else 15)) as response:
+                                response.raise_for_status()
+                                _LOG.info('Update download connected: attempt=%s connect_seconds=%.3f bytes=%s',
+                                          attempt + 1, time.monotonic() - started, total)
+                                other = receive(response, output, stack)
                     except (requests.RequestException, _BadPackage) as error:
                         _check_cancelled(cancelled)
                         if not gateway:
@@ -102,12 +111,13 @@ def download(offer, destination, client, cancelled=lambda: False, progress=lambd
                             raise
                     if other is not None:
                         _check_cancelled(cancelled)
-                        source = '城通'
-                        if other.status_code == 200:
+                        if received and other.status_code == 200:
                             output.seek(0)
                             output.truncate()
                             received, digest = 0, hashlib.sha256()
-                        report_source(source)
+                        if source != '城通':
+                            source = '城通'
+                            report_source(source)
                         receive(other, output, stack)
                 _check_cancelled(cancelled)
                 os.replace(partial, destination)

@@ -10,7 +10,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
 from . import config, online, update_delta, update_install, version
 from .release_history import history_html
-from .update_version import release_label, running_revision
+from .update_version import release_label, running_revision, update_key
 from .online_tasks import OnlinePage
 from .settings_layout import SettingsSection
 from .ui import ActionButton, ToggleSwitch, page_header
@@ -190,9 +190,14 @@ class AppUpdatePage(OnlinePage):
         self.status.setText('正在检查正式版本…')
         def check(cancelled, progress):
             with online.session() as client:
-                offer = online.app_release(client, version.VERSION, running_revision(config.REPO))
+                revision = running_revision(config.REPO)
+                offer = online.app_release(client, version.VERSION, revision,
+                                           cancelled=cancelled, include_current=True)
+                if (offer and update_key(offer['version'], offer.get('revision', 0))
+                        == update_key(version.VERSION, revision)):
+                    return None, offer.get('notes', '')
                 notes = ''
-                if offer is None:
+                if offer is None and not cancelled():
                     try:
                         notes = online.release_notes(client, version.VERSION)
                     except (online.requests.RequestException, ValueError):
