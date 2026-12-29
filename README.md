@@ -9,12 +9,10 @@
 免费、开源的 Windows 多窗口直播观看与监控工具，无付费解锁功能。
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
-[![版本](https://img.shields.io/badge/版本-1.1.6-5cd6ff)](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)
+[![版本](https://img.shields.io/badge/版本-1.1.7-5cd6ff)](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)
 [![许可](https://img.shields.io/badge/License-LGPL--2.1-blue.svg)](LICENSE)
 
-本地候选版本 **1.1.7** 正在验收，详见[候选更新说明](docs/releases/RELEASE-v1.1.7.md)。
-
-**[下载安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.6/DDMonitorSetup.exe) · [下载便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.6/DDMonitorCE-v1.1.6-exe.zip) · [更新说明](docs/releases/RELEASE-v1.1.6.md)**
+**[下载安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.7/DDMonitorSetup.exe) · [下载便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.7/DDMonitorCE-v1.1.7-exe.zip) · [更新说明](docs/releases/RELEASE-v1.1.7.md)**
 
 [快速开始](#快速开始) · [功能特性](#功能特性) · [插件扩展](#插件扩展) · [移动端项目](https://github.com/Lanpropro/DD_Monitor_Mobile) · [文档](#文档) · [反馈问题](https://github.com/Lanpropro/DD_Monitor_CE/issues)
 
@@ -72,13 +70,13 @@
 
 ## 下载
 
-当前已发布版本 **1.1.6**（修订 1），支持 **Windows 10 / 11 64 位**。
+当前已发布版本 **1.1.7**，支持 **Windows 10 / 11 64 位**。
 
-- **首次安装**　[下载安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.6/DDMonitorSetup.exe) 并运行安装程序。
-- **免安装使用**　[下载便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.6/DDMonitorCE-v1.1.6-exe.zip)，完整解压后运行 `DD监控室CE.exe`。
-- **已有用户**　打开「设置 → 软件更新」。已安装 1.1.6 修订 0 的用户可优先下载修订 1 增量包。基线不匹配或校验失败时回退到完整包。插件独立更新，提供匹配的增量包时也可按差异下载。
+- **首次安装**　[下载安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.7/DDMonitorSetup.exe) 并运行安装程序。
+- **免安装使用**　[下载便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.7/DDMonitorCE-v1.1.7-exe.zip)，完整解压后运行 `DD监控室CE.exe`。
+- **已有用户**　打开「设置 → 软件更新」。已安装 1.1.6 修订 1 的用户可优先下载 1.1.7 增量包。基线不匹配或校验失败时回退到完整包。插件独立更新，提供匹配的增量包时也可按差异下载。
 
-[查看 1.1.6 更新说明](docs/releases/RELEASE-v1.1.6.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
+[查看 1.1.7 更新说明](docs/releases/RELEASE-v1.1.7.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
 
 ## 快速开始
 
