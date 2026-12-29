@@ -266,7 +266,7 @@ set "DDM_CHECK_MODE=offline"
 set "QT_QPA_PLATFORM=offscreen"
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_check_runner.py"
 if not "%errorlevel%"=="0" exit /b %errorlevel%
-"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_sidebar_presentation.py" SidebarPresentationTests.test_tool_reordering_invalidates_removed_layout_items SidebarPresentationTests.test_orientation_changes_invalidate_removed_layout_items SidebarPresentationTests.test_sidebar_creation_and_local_server_leave_no_stale_item_bindings SidebarPresentationTests.test_menu_entries_follow_side_and_collapse_and_retain_pip_entry
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_sidebar_presentation.py" SidebarPresentationTests.test_tool_reordering_invalidates_removed_layout_items SidebarPresentationTests.test_orientation_changes_invalidate_removed_layout_items SidebarPresentationTests.test_sidebar_creation_and_local_server_leave_no_stale_item_bindings SidebarPresentationTests.test_menu_entries_follow_side_and_collapse_without_duplicate_tools
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_on_demand_diagnostics.py"
 if not "%errorlevel%"=="0" exit /b %errorlevel%
@@ -276,7 +276,7 @@ rem Native child-window reparenting is broken in Qt 6.11.2's offscreen plugin.
 set "QT_QPA_PLATFORM=windows"
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_system_tray.py"
 if not "%errorlevel%"=="0" exit /b %errorlevel%
-"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_sidebar_presentation.py" SidebarPresentationTests.test_tool_reordering_invalidates_removed_layout_items SidebarPresentationTests.test_orientation_changes_invalidate_removed_layout_items SidebarPresentationTests.test_sidebar_creation_and_local_server_leave_no_stale_item_bindings SidebarPresentationTests.test_menu_entries_follow_side_and_collapse_and_retain_pip_entry SidebarPresentationTests.test_native_reparented_windows_release_backing_stores
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_sidebar_presentation.py" SidebarPresentationTests.test_tool_reordering_invalidates_removed_layout_items SidebarPresentationTests.test_orientation_changes_invalidate_removed_layout_items SidebarPresentationTests.test_sidebar_creation_and_local_server_leave_no_stale_item_bindings SidebarPresentationTests.test_menu_entries_follow_side_and_collapse_without_duplicate_tools SidebarPresentationTests.test_native_reparented_windows_release_backing_stores
 exit /b %errorlevel%
 
 :diagnosticsCheck
