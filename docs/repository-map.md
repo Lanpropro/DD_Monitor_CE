@@ -1,6 +1,6 @@
 # 仓库文件分类清单
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-17 ｜ 读者：维护者
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-12-29 ｜ 读者：维护者
 
 ## 本页用法
 
@@ -47,6 +47,9 @@
 - `docs/features/picture-in-picture.md`
 - `docs/features/bili-intimacy-tasks.md`
 - `docs/development/ui-components.md`
+- `docs/development/ui-contribution.md`
+- `docs/development/ui-gallery.md`
+- `docs/features/interface-design.md`
 
 ### 应用图标图稿
 
@@ -778,6 +781,27 @@
 - `docs/bug-cases.md`
 - `docs/features/customization-plan.md`
 - `docs/online-updates.md`
+- `docs/assets/screenshots/design-atlas-actions.png`
+- `docs/assets/screenshots/design-atlas-advanced.png`
+- `docs/assets/screenshots/design-atlas-feedback.png`
+- `docs/assets/screenshots/design-atlas-pages.png`
+- `docs/assets/screenshots/design-atlas-search.png`
+- `docs/assets/screenshots/design-atlas-select.png`
+- `docs/assets/screenshots/design-compare-identity.png`
+- `docs/assets/screenshots/design-compare-layout.png`
+- `docs/assets/screenshots/design-controls.png`
+- `docs/assets/screenshots/design-glass-settings.png`
+- `docs/assets/screenshots/design-media-card.png`
+- `docs/assets/screenshots/design-motion-buttons.gif`
+- `docs/assets/screenshots/design-motion-controls.gif`
+- `docs/assets/screenshots/design-motion-pages.gif`
+- `docs/assets/screenshots/design-radar-before.png`
+- `docs/assets/screenshots/design-radar-dark.png`
+- `docs/assets/screenshots/design-radar-light.png`
+- `docs/assets/screenshots/design-radar-narrow.png`
+- `docs/assets/screenshots/design-rec-controls.png`
+- `docs/assets/screenshots/design-rec-plate.png`
+- `docs/assets/screenshots/design-switch.png`
 - `docs/assets/screenshots/overview1_Landscape_mode.png`
 - `docs/assets/screenshots/overview1_Portrait_Mode.png`
 - `docs/assets/screenshots/overview2_Landscape_mode.png`
