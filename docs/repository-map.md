@@ -787,6 +787,7 @@
 - `docs/assets/screenshots/design-atlas-pages.png`
 - `docs/assets/screenshots/design-atlas-search.png`
 - `docs/assets/screenshots/design-atlas-select.png`
+- `docs/assets/screenshots/design-compare-header.png`
 - `docs/assets/screenshots/design-compare-identity.png`
 - `docs/assets/screenshots/design-compare-layout.png`
 - `docs/assets/screenshots/design-controls.png`

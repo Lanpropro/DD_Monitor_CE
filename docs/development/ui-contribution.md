@@ -6,7 +6,7 @@
 
 ## 本页导航
 
-[选择接入方式](#选择接入方式) · [获取控件库](#获取控件库) · [看图选控件](ui-gallery.md) · [控件速查](#控件速查) · [主播头像](#头像与图文控件接入) · [接入示例](#接入示例) · [动效对照表](#动效对照表) · [提交前验收](#提交前验收)
+[选择接入方式](#选择接入方式) · [获取控件库](#获取控件库) · [看图选控件](ui-gallery.md) · [控件速查](#控件速查) · [工作区页头](#工作区页头按钮) · [主播头像](#头像与图文控件接入) · [接入示例](#接入示例) · [动效对照表](#动效对照表) · [提交前验收](#提交前验收)
 
 ## 选择接入方式
 
@@ -119,6 +119,26 @@ layout.addWidget(row)
 示例只保存筛选偏好，实际列表仍由页面根据选项更新。初始化先设值、后连接，避免打开页面就写配置。后续用代码同步值也可能触发信号。只想还原界面时可用 `QSignalBlocker` 包住对应控件。让页面销毁时释放相关回调。
 
 有搜索框时复用 `ddm.search.matches_query(text, query)`。覆盖中文、全拼、首字母、英文与数字 ID、多词组合、空查询和零结果。检查原有分类、排序与选中项。不要对弹幕正文、昵称编辑或 URL 做拼音转换。见[搜索框约定](ui-components.md#搜索框统一约定)。
+
+### 工作区页头按钮
+
+按[页头状态对照图](../features/interface-design.md#工作区页头)，在工作区的标题右侧放置两个 `ddm.ui.NavigationButton`。这里的 `header` 是已有的水平布局，`self` 是工作区页面，`open_settings` 负责打开已注册的设置页。
+
+```python
+from ddm.ui import NavigationButton
+
+settings = NavigationButton('显示设置', 'settings', self)
+settings.clicked.connect(self.open_settings)
+header.addWidget(settings)
+
+close = NavigationButton('返回画面墙', 'close', self)
+close.clicked.connect(self.close)
+header.addWidget(close)
+```
+
+构造时的文字会同时用作工具提示和可访问名称。保留控件默认的点击区、透明背景、悬停反馈和键盘焦点。避免额外套用 `IconButton` 样式或再绘制一层圆框。独立设置窗口由宿主提供标题栏和关闭键。
+
+验收时先悬停、移开，再用 Tab 和 Shift+Tab 往返切换焦点。空格打开设置，关掉设置后仍能操作当前页面。空格触发细叉时应只关闭工作区并恢复画面墙。
 
 ### 头像与图文控件接入
 
