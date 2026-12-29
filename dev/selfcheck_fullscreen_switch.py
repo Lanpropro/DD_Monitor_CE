@@ -434,10 +434,24 @@ def check_queued_fullscreen_key(window):
     control = window.shortcut_control
     activate = control._activate_shortcut
     received = []
+    dispatched = QEventLoop()
+    timeout = QTimer(dispatched)
+    timeout.setSingleShot(True)
+    timeout.setTimerType(Qt.PreciseTimer)
+    timeout.timeout.connect(dispatched.quit)
 
     def observe(sequence):
         received.append((sequence, control._queued_fullscreen_toggle))
+        dispatched.quit()
         return activate(sequence)
+
+    def wait_for_dispatch(count):
+        # Qt may deliver the shortcut during the toggle or after a slow repaint.
+        if len(received) < count:
+            timeout.start(1000)
+            dispatched.exec()
+            timeout.stop()
+        assert len(received) >= count, f'Timed out waiting for F #{count}: {received}'
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(window, '_tile_under_cursor', return_value=tile))
@@ -459,12 +473,12 @@ def check_queued_fullscreen_key(window):
         post_f()
         assert window._handle_shortcut(window.shortcuts['focus'])
         QApplication.setActiveWindow(window)
-        wait_for_quick(90)
+        wait_for_dispatch(1)
         assert received == [('F', True)], received
         assert window.isFullScreen(), 'F queued during a toggle was replayed'
         QApplication.setActiveWindow(window)
         post_f()
-        wait_for_quick(90)
+        wait_for_dispatch(2)
         assert received == [('F', True), ('F', False)], received
         assert not window.isFullScreen(), 'A fresh native F must exit fullscreen'
         assert window._handle_shortcut(window.shortcuts['focus'])
