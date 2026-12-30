@@ -1,5 +1,7 @@
 # 软件本体 MCP
 
+普通用户可下载 [MCP 1.1 便携包](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/mcp-v1.1)，按[本地 Agent 配置与调试指南](PORTABLE.md)选择权限。以下为源码开发服务，工具范围与便携包不同。
+
 Windows 本体通过当前用户的本地诊断管道处理请求。MCP 客户端通过标准输入输出启动本目录的 `server.py`，Python 3.11+ 环境按 `requirements.txt` 安装 MCP SDK。本体继续从根目录 `run.cmd` 启动。更新前已打开的本体需正常退出再启动才能加载新协议。
 
 在仓库根目录用 PowerShell 注册本机服务，`$python` 指向安装了 SDK 的解释器。

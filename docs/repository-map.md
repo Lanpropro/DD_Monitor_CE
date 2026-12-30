@@ -82,6 +82,14 @@
 - `tools/diagnostics/follow_probe.py`
 - `tools/diagnostics/follow_probe_v2.py`
 - `tools/host_mcp/README.md`
+- `tools/host_mcp/PORTABLE.md`
+- `tools/host_mcp/build_portable.py`
+- `tools/host_mcp/check_portable.py`
+- `tools/host_mcp/host_pipe.py`
+- `tools/host_mcp/portable.py`
+- `tools/host_mcp/portable_interaction.py`
+- `tools/host_mcp/portable_logs.py`
+- `tools/host_mcp/portable_summary.py`
 - `tools/host_mcp/server.py`
 - `tools/host_mcp/release_startup.py`
 - `tools/host_mcp/requirements.txt`
