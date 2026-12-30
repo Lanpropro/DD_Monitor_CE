@@ -40,7 +40,7 @@ class Client:
         self.responses = list(responses)
 
     def get(self, *args, **kwargs):
-        if '/releases/latest/download/' in args[0]:
+        if '/releases/latest/download/' in args[0] or args[0] == 'https://ddmonitor.top/app-update.json':
             return Response(status_code=404)
         return self.responses.pop(0)
 

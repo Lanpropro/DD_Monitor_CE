@@ -55,6 +55,8 @@ def delta_asset(offer):
                         'digest': 'sha256:' + delta['sha256']}, APP_REPOSITORY)
     if asset['size'] >= offer['size']:
         raise ValueError('增量附件没有比完整包更小')
+    if offer.get('_prefer_mirror'):
+        asset['_prefer_mirror'] = True
     return base, asset
 
 

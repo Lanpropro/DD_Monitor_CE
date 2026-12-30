@@ -16,7 +16,7 @@
 | --- | --- |
 | `Avatar` | 左边有图，右边无图。两种状态都保留昵称和同样的头像空间。主播场景优先本人头像，示例中的项目标志用于工具入口 |
 | `QToolButton`、`ActionButton` | 图标可单用，也可配动作名。用「打开监控室」之类的文案消除陌生图形的歧义。取消操作降低强调 |
-| `NavigationButton`、`BarIconButton` | 前者用于本体导航，后者用于紧凑工具。先核对可用图标和目标上下文，给键盘焦点留下位置 |
+| `NavigationButton`、`BarIconButton` | 前者用于导航和[工作区页头](../features/interface-design.md#工作区页头)，常态透明，悬停和键盘焦点分别反馈。后者用于紧凑工具，先核对支持的图标 |
 | `TileButton` 系列 | 图中依次为 `PauseButton`、`VolumeButton`、`RefreshButton`、`DanmakuToggleButton` 和 `RecordingButton`。入口可用性和状态由播放业务决定 |
 | `SettingsSurface` | 一组关联任务共用一张卡片。行末操作和任务同层，避免再给每行增加整块底板 |
 
