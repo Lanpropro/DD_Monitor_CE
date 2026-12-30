@@ -2,6 +2,10 @@
 
 普通用户可下载 [MCP 1.1 便携包](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/mcp-v1.1)，按[本地 Agent 配置与调试指南](PORTABLE.md)选择权限。以下为源码开发服务，工具范围与便携包不同。
 
+便携包验收使用 `check_portable.py`。用带 MCP SDK 的 Python 执行 `check_portable.py --grants <EXE>` 核对权限。再用本体测试环境执行 `check_portable.py <EXE>`，`DDM_MCP_PYTHON` 指向前一个解释器，`DDM_MCP_TEST_HOST` 可指定本体源码根目录。测试 v1.1.7 时追加 `--expect-drag-unavailable` 核对拖放采集的兼容提示。
+
+将 `DDM_MCP_TEST_MODE` 分别设为 `read`、`diagnose` 和 `interactive`，每次在新的离屏宿主中检查一种权限。取消该变量后会在同一宿主中连续测试所有权限，可复查全屏后切换自定义网格时的宿主退出问题。分开运行通过不能代替连续操作验收。
+
 Windows 本体通过当前用户的本地诊断管道处理请求。MCP 客户端通过标准输入输出启动本目录的 `server.py`，Python 3.11+ 环境按 `requirements.txt` 安装 MCP SDK。本体继续从根目录 `run.cmd` 启动。更新前已打开的本体需正常退出再启动才能加载新协议。
 
 在仓库根目录用 PowerShell 注册本机服务，`$python` 指向安装了 SDK 的解释器。

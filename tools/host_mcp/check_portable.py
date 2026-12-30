@@ -201,7 +201,13 @@ async def client(pid, exe, extended, current, expect_drag_unavailable):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    for mode, count in [('read', 8), ('diagnose', 10), ('interactive', 22)]:
+    counts = {'read': 8, 'diagnose': 10, 'interactive': 22}
+    # A fresh host per permission level keeps playback and window state independent.
+    # Leave this unset for the full sequence, including the known host teardown case.
+    selected = os.environ.get('DDM_MCP_TEST_MODE')
+    if selected is not None:
+        counts = {selected: counts[selected]}
+    for mode, count in counts.items():
         args = [] if mode == 'read' else ['--mode', mode]
         params = StdioServerParameters(command=exe, args=args)
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
