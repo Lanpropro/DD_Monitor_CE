@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QTimer, Qt, Signal, QVariantAnimation
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton, QVBoxLayout, QWidget, QWidgetAction
 
@@ -760,33 +760,24 @@ class RefreshButton(TileButton):
             _draw_arrow_head(painter, center, radius, angle, direction, 2.5 if navigation else 3.4)
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def _reload_icon(color):
     svg = Path(theme.asset('tabler-reload.svg')).read_bytes()
     return QSvgRenderer(svg.replace(b'currentColor', color.encode()))
 
 
 class ReconnectButton(TileButton):
-    """BewlyCat floating refresh, fitted inside the existing tile hit target."""
+    """Use the shared tile button surface and rotate only the reconnect arrow."""
 
     def __init__(self):
         super().__init__()
         self.setObjectName('TileCtrl')
-        self.setProperty('customControlSurface', True)
         self.setFixedSize(theme.TILE_CONTROL_HEIGHT, theme.TILE_CONTROL_HEIGHT)
         self.setAccessibleName('重新连接这一路')
-        self._zoom = QVariantAnimation(self, duration=300, startValue=1., endValue=1.)
-        self._zoom.setEasingCurve(motion.SWITCH_TRANSITION_EASING)
-        self._tint = QVariantAnimation(self, duration=300, startValue=0., endValue=0.)
         self._spin = QVariantAnimation(self, duration=600, startValue=0., endValue=360.)
-        for animation, first, second in ((self._tint, (.25, .1), (.25, 1)),
-                                          (self._spin, (.42, 0), (.58, 1))):
-            curve = QEasingCurve(QEasingCurve.BezierSpline)
-            curve.addCubicBezierSegment(QPointF(*first), QPointF(*second), QPointF(1, 1))
-            animation.setEasingCurve(curve)
-        for animation in (self._zoom, self._tint, self._spin):
-            animation.valueChanged.connect(self.update)
-        self._click_curve = self._spin.easingCurve()
+        self._spin.valueChanged.connect(self.update)
+        self._click_curve = QEasingCurve(QEasingCurve.BezierSpline)
+        self._click_curve.addCubicBezierSegment(QPointF(.42, 0), QPointF(.58, 1), QPointF(1, 1))
         self.clicked.connect(self._rotate)
 
     def _rotate(self):
@@ -818,72 +809,20 @@ class ReconnectButton(TileButton):
         if self.property('refreshing'):
             self.set_refreshing(True)
 
-    def _press_feedback(self):
-        self._feedback()
-
-    def _release_feedback(self):
-        self._feedback()
-
-    def _feedback(self):
-        hot = self.isEnabled() and (self.underMouse() or self.property('hovered'))
-        zoom = .9 if self.isDown() else 1.1 if hot else 1.
-        for animation, target in ((self._zoom, zoom), (self._tint, 1. if hot else 0.)):
-            if animation.endValue() != target:
-                current = animation.currentValue()
-                animation.stop()
-                animation.setDuration(300 if motion.enabled() else 0)
-                animation.setStartValue(current)
-                animation.setEndValue(target)
-                animation.start()
-
-    def event(self, event):
-        result = super().event(event)
-        if event.type() in (QEvent.Enter, QEvent.Leave, QEvent.EnabledChange) or (
-                event.type() == QEvent.DynamicPropertyChange and event.propertyName() == b'hovered'):
-            self._feedback()
-        return result
-
     def hideEvent(self, event):
-        for animation, value in ((self._zoom, 1.), (self._tint, 0.)):
-            animation.stop()
-            animation.setStartValue(value)
-            animation.setEndValue(value)
         self._spin.stop()
         self._spin.setCurrentTime(0)
         super().hideEvent(event)
 
-    def paintEvent(self, event):
-        light = theme.is_light()
-        with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.translate(QRectF(self.rect()).center())
-            # Leave room for the hover scale without clipping the rim or moving adjacent actions.
-            scale = self.width() / 45 * self._zoom.currentValue()
-            painter.scale(scale, scale)
-            tint = self._tint.currentValue()
-            fill = QColor('#adffffff' if light else '#ad35383c')
-            hover = QColor('#add9d9d9' if light else '#ad383b3f')
-            rgb = [round(a + (b - a) * tint) for a, b in zip(fill.getRgb(), hover.getRgb())]
-            painter.setBrush(QColor(*rgb))
-            painter.setPen(QPen(QColor(131, 131, 145, 46 if light else 41), .89))
-            painter.drawEllipse(QPointF(), 19.48, 19.48)
-            if light:
-                edge = QRadialGradient(QPointF(), 19)
-                edge.setColorAt(.48, Qt.transparent)
-                edge.setColorAt(.8, QColor(255, 255, 255, 30))
-                edge.setColorAt(1., QColor(255, 255, 255, 83))
-                painter.setBrush(edge)
-                painter.setPen(Qt.NoPen)
-                painter.drawEllipse(QPointF(), 19, 19)
-            painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor(255, 255, 255, 61 if light else 15), 1))
-            painter.drawEllipse(QPointF(), 18.5, 18.5)
-            ink = '#15181e' if light else '#f1f2f4'
-            if self.hasFocus() and getattr(self, '_keyboard_focus', False):
-                painter.setPen(QPen(QColor(ink), 1.5))
-                painter.drawEllipse(QPointF(), 17, 17)
-            painter.rotate(self._spin.currentValue())
-            _reload_icon(ink).render(painter, QRectF(-10.625, -10.625, 21.25, 21.25))
+    def _paint_button(self, painter, option):
+        super()._paint_button(painter, option)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(QRectF(self.rect()).center())
+        painter.rotate(self._spin.currentValue())
+        ink = self.icon_color()
+        if not self.property('refreshing'):
+            painter.setOpacity(ink.alphaF())
+        _reload_icon(ink.name()).render(painter, QRectF(-8, -8, 16, 16))
 
 
 class DanmakuToggleButton(TileButton):

@@ -326,7 +326,7 @@ class Tile(QFrame):
         self.close_button.clicked.connect(self.controls_control.close_from_button)
         for button in (self.quality_button, self.reload_button, self.close_button):
             button.setParent(self.controls)
-        self.controls.contrast_groups = ((self.quality_button,), (self.close_button,))
+        self.controls.contrast_groups = ((self.quality_button,), (self.reload_button,), (self.close_button,))
         for button in (self.quality_button, self.reload_button, self.close_button,
                        self.pause_button, self.volume_button, self.fullscreen_button,
                        self.replay_button, self.danmaku_button, self.danmaku_settings_button,
