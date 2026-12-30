@@ -80,7 +80,7 @@ def check_reports():
         assert secret not in json.dumps(reports.interactions(mode, [row]))
 
 
-async def compare(pid, call):
+async def compare(pid, call, expect_drag_unavailable):
     """Compare protocol evidence from the development server and the packaged client."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -107,6 +107,11 @@ async def compare(pid, call):
             print('PASS developer vs exe', mode, flush=True)
         for mode in ('playback', 'overlay-motion', 'folders', 'notices', 'fullscreen', 'drag', 'dock-hover'):
             args = {} if mode in ('folders', 'drag', 'dock-hover') else {'seconds': 2}
+            if mode == 'drag' and expect_drag_unavailable:
+                result = await call('capture_diagnostics', mode=mode)
+                assert result['supported'] is False and result['reason'] == 'drag-observer-unavailable', result
+                print('PASS unsupported drag reported (v1.1.7)', flush=True)
+                continue
             source = await raw('capture_diagnostics', mode=mode, **args)
             rows = source['records']
             result = await call('capture_diagnostics', mode=mode, **args)
@@ -156,8 +161,24 @@ def exercise(window, observer):
 
 
 async def verify_grants(exe):
+    from unittest.mock import AsyncMock, patch
+    import portable_interaction as actions
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
+
+    with patch('host_pipe.request', new_callable=AsyncMock, return_value={'accepted': True}) as request:
+        assert await actions.reconnect_wall_slot(42, 3) == {'accepted': True}
+        request.assert_awaited_once_with(42, 'wall_reconnect', slot=3)
+        await actions.open_bili_follow_import(42)
+        request.assert_awaited_with(42, 'bili_follow_open')
+        await actions.retry_bili_follow_import(42)
+        request.assert_awaited_with(42, 'bili_follow_retry')
+        request.return_value = {'accepted': False}
+        assert await actions.cancel_bili_follow_import(42) == {'accepted': False}
+        request.assert_awaited_with(42, 'bili_follow_cancel')
+        request.return_value = {'status': 'cooldown', 'retry_seconds': 8, 'user': 'private-fixture'}
+        assert await actions.get_bili_follow_import_state(42) == {'status': 'cooldown', 'retry_seconds': 8}
+        request.assert_awaited_with(42, 'bili_follow_state')
 
     reconnect = {'reconnect_wall_slot'}
     preview = {'open_bili_follow_import', 'get_bili_follow_import_state',
@@ -176,7 +197,7 @@ async def verify_grants(exe):
     print('PASS independent grants, combined grants and invalid modes', flush=True)
 
 
-async def client(pid, exe, extended, current):
+async def client(pid, exe, extended, current, expect_drag_unavailable):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -223,7 +244,7 @@ async def client(pid, exe, extended, current):
                 await call('capture_diagnostics', mode='drag', seconds=1, error=True)
                 log = await call('recent_diagnostics')
                 assert log['available'] and log['recent'][0]['kind'] == 'RuntimeError' and 'private-fixture' not in json.dumps(log)
-                await compare(pid, call)
+                await compare(pid, call, expect_drag_unavailable)
                 if current:
                     report = await call('capture_diagnostics', mode='main-window-observe', seconds=1)
                     assert not report['driven'] and 'heartbeat_count' in report and 'geometry' not in report
@@ -299,7 +320,8 @@ def fixture(exe):
                 assert endpoint.listening
                 cmd = [os.environ['DDM_MCP_PYTHON'], str(Path(__file__).resolve()), '--client', str(os.getpid()), exe,
                        str(int((root / 'ddm/pane_danmaku_mcp.py').exists())),
-                       str(int((root / 'ddm/wall_playback_mcp.py').exists()))]
+                       str(int((root / 'ddm/wall_playback_mcp.py').exists())),
+                       str(int('--expect-drag-unavailable' in sys.argv[2:]))]
                 QTimer.singleShot(85000, window, lambda: endpoint.window._local_settings_dialog.reject()
                                   if getattr(endpoint.window, '_local_settings_dialog', None) else None)
                 with subprocess.Popen(cmd, cwd=directory) as proc:
@@ -334,6 +356,6 @@ if __name__ == '__main__':
         probe = subprocess.run([sys.argv[3]], input=b'', capture_output=True, timeout=30)
         assert probe.returncode == 0 and not probe.stdout and not probe.stderr, probe.stderr
         check_reports()
-        asyncio.run(client(int(sys.argv[2]), sys.argv[3], bool(int(sys.argv[4])), bool(int(sys.argv[5]))))
+        asyncio.run(client(int(sys.argv[2]), sys.argv[3], *(bool(int(v)) for v in sys.argv[4:7])))
     else:
         fixture(str(Path(sys.argv[1]).resolve(strict=True)))

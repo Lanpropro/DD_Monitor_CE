@@ -116,6 +116,8 @@
 
 ## 采集范围与隐私
 
+**v1.1.7 兼容提示**　该版本缺少拖放观察器依赖的字段，`drag` 无法启动时会返回 `supported=false` 和 `drag-observer-unavailable`，请勿重复尝试。主窗口跨屏观察、侧栏性能和弹幕浮窗采集各自独立。跨屏观察不能用来判断画面格拖放是否流畅。
+
 - `capabilities` 的 `probed` 来自只读探测，`inferred` 根据已知接口组合推断，不会试做移除。多个实例时请始终使用同一 PID。
 - `capture_diagnostics` 一次采集一项。播放 `playback`、侧栏 `sidebar`、弹幕浮窗 `danmaku-float`、叠层动效 `overlay-motion`、全屏 `fullscreen` 和通知 `notices` 默认采集 10 秒，可选 1–60 秒。主窗口观察也使用相同时长范围。播放采集默认最多四路。
 - `folders` 立即检查关注栏布局，`drag` 等待一次拖放，`dock-hover` 等待功能栏悬停异常，后两项最多等待 60 秒。这三项不传 `seconds`。请在采集期间复现问题。

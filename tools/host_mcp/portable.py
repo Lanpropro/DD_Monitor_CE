@@ -133,6 +133,10 @@ async def capture_diagnostics(pid: StrictInt, mode: CaptureMode,
             raise ValueError('本体不支持指定起始格或格号越界。可省略 first_slot 采集默认四路。') from exc
         raise
     if reply['reason'] == 'capture-error':
+        if mode == 'drag' and any(r.get('stage') == 'capture-error' and r.get('error_type') == 'AttributeError'
+                                  for r in reply['records']):
+            return dict(mode=mode, supported=False, reason='drag-observer-unavailable',
+                        message='本体无法启动拖放采集，v1.1.7 有此兼容问题。请勿重复尝试。主窗口拖动请用 main-window-observe。')
         raise ValueError('本体未能启动采集，请检查当前状态。')
     if mode == 'main-window-observe':
         report = summary.window_drag(reply)
