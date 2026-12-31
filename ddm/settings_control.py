@@ -36,6 +36,7 @@ class SettingsControl:
         self.host.bili_intimacy.request_medals(followed_only)
 
     def _open_process(self, page):
+        requested_at = time.perf_counter()
         host = self.host
         session = getattr(host, '_settings_host', None)
         if session is not None:
@@ -43,6 +44,8 @@ class SettingsControl:
         options = {'streamer_rooms': self.streamer_rooms()}
         if page is not None:
             options['page'] = page
+        else:
+            options['requested_at'] = requested_at
         host._get_settings_process().open(host.settings, host.shortcuts, host._sc_preview_context(), **options)
         return False
 
@@ -225,9 +228,15 @@ class SettingsControl:
 
             self._request_medals(reply)
 
+        def remember_updates(versions):
+            host._remember_updates(versions)
+            # The host handles read marks immediately. Keep unrelated edits pending.
+            if host.settings.get('seen_update_versions') == versions:
+                dialog.auto_save.adopt('settings', {'seen_update_versions': versions})
+
         dialog.medalsRequested.connect(request_medals)
         dialog.streamerQualityRequested.connect(request_streamer_quality)
-        dialog.updatesViewed.connect(host._remember_updates)
+        dialog.updatesViewed.connect(remember_updates)
         dialog.appearanceChanged.connect(host.set_appearance)
         dialog._mark_update_page('plugins', any(dialog.seen_versions.get(offer['id']) != offer['version']
                                                 for offer in host._plugin_update_offers))
@@ -277,7 +286,10 @@ class SettingsControl:
 
     @staticmethod
     def _select_page(dialog, page):
-        index = dialog.PAGE_INDEX.get(page)
+        from .settings_pages import select_recording_history
+        if select_recording_history(dialog, page):
+            return
+        index = dialog.PAGE_INDEX.get('plugins' if page == 'plugins_category' else page)
         if index is not None:
             dialog.nav.setCurrentRow(index)
         if page == 'plugins':
@@ -333,7 +345,7 @@ class SettingsControl:
                                        'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
                                        'in_tile_replacement', 'follow_dropped_room',
                                        'screenshot_clipboard', 'screenshot_save_file',
-                                       'bili_viewing_stop_at_limit', 'bili_viewing_priority',
+                                       'bili_auto_wear_medal', 'bili_viewing_stop_at_limit', 'bili_viewing_priority',
                                        'bili_viewing_order', 'bili_viewing_strategy'})
         host.settings.update(updated_settings)
         if 'feature_marks' in changed_keys and hasattr(host, 'feature_marks'):

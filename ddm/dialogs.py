@@ -132,25 +132,28 @@ class SettingsDialog(SettingsWindow):
         self.guide_offer = None
         self._page_factories = {
             PAGE_INDEX['guide']: self._guide_page,
-            PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
+            PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self.stack),
             PAGE_INDEX['playback']: lambda: self.general_page.playback,
             PAGE_INDEX['wall']: lambda: self.general_page.wall,
             PAGE_INDEX['streamer_defaults']: lambda: StreamerDefaultsPage(
                 settings, streamer_rooms or {}, following=self.general_page.following),
-            PAGE_INDEX['appearance']: lambda: AppearanceSettingsPage(settings, skin_controller=getattr(parent, 'skin_controller', None)),
-            PAGE_INDEX['danmaku']: lambda: DanmakuSettingsPage(settings, streamer_rooms=streamer_rooms),
-            PAGE_INDEX['recording']: lambda: self._recording_settings_page(settings),
-            PAGE_INDEX['notifications']: lambda: NotificationSettingsPage(settings),
-            PAGE_INDEX['shortcuts']: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
-            PAGE_INDEX['tray']: lambda: TraySettingsPage(settings, menu_plugins=(
+            PAGE_INDEX['appearance']: lambda: AppearanceSettingsPage(
+                settings, self.stack, skin_controller=getattr(parent, 'skin_controller', None), defer_parts=hosted),
+            PAGE_INDEX['danmaku']: lambda: DanmakuSettingsPage(settings, self.stack, streamer_rooms=streamer_rooms),
+            PAGE_INDEX['recording']: lambda: self._recording_settings_page(settings, defer_options=hosted),
+            PAGE_INDEX['notifications']: lambda: NotificationSettingsPage(settings, self.stack),
+            PAGE_INDEX['shortcuts']: lambda: ShortcutSettingsPage(self._initial_shortcuts, self.stack, settings=settings),
+            PAGE_INDEX['tray']: lambda: TraySettingsPage(settings, self.stack, menu_plugins=(
                 self._tile_menu_plugins if self._tile_menu_plugins is not None else menu_plugins(plugin_manager))),
             PAGE_INDEX['plugins']: lambda: PluginSettingsPage(
-                plugin_manager, include_preview=bool(settings.get('plugin_preview_updates', False))),
+                plugin_manager, self.stack, include_preview=bool(settings.get('plugin_preview_updates', False)),
+                defer_store=True, defer_installed=hosted),
             PAGE_INDEX['updates']: lambda: update_page_factory(settings) if update_page_factory else AppUpdatePage(settings),
             PAGE_INDEX['storage']: lambda: DataSettingsPage(
-                settings, state_provider=getattr(parent, 'current_state', None)),
+                settings, self.stack, state_provider=getattr(parent, 'current_state', None)),
         }
         self._loaded_pages = {}
+        self._staged_editors = {} if hosted else None
         if not hosted:
             self._add_setting_links('general', self.general_page)
         if preview:
@@ -212,10 +215,16 @@ class SettingsDialog(SettingsWindow):
         from .settings_guide import GuidePage
         return GuidePage(self, self.guide_progress, getattr(self.navigation, 'feature_marks', None))
 
-    def _recording_settings_page(self, settings):
-        page = RecordingSettingsPage(settings)
-        if self._recording_access is not None and self._recording_access.managed:
-            page.set_values(self._recording_access.values())
+    def _recording_settings_page(self, settings, *, defer_options=False):
+        managed = self._recording_access is not None and self._recording_access.managed
+        page = RecordingSettingsPage(self._recording_access.values() if managed else settings, self.stack,
+                                     recorder=getattr(self.parentWidget(), 'recorder', None),
+                                     defer_options=defer_options)
+        return page if defer_options else self._connect_recording_page(page)
+
+    def _connect_recording_page(self, page):
+        managed = self._recording_access is not None and self._recording_access.managed
+        if managed:
             name, open_settings = self._recording_access.settings_entry()
             page.set_managed(True, name, shortcut=open_settings is not None)
             if open_settings is not None:
@@ -247,6 +256,10 @@ class SettingsDialog(SettingsWindow):
         self._replace_recording_settings_page(previous, previous.values())
 
     def _sync_recording_management(self):
+        if self._staged_editors is not None:
+            staged = self._staged_editors.pop(PAGE_INDEX['recording'], None)
+            if staged is not None:
+                staged.deleteLater()
         values = self._recording_access.values()
         self._initial_settings.update(values)
         previous = self._loaded_pages.get(PAGE_INDEX['recording'])
@@ -303,11 +316,26 @@ class SettingsDialog(SettingsWindow):
             if item.data(Qt.UserRole) == key:
                 item.setData(Qt.UserRole + 1, active)
 
+    def stage_editor(self, index):
+        # A partial editor belongs to the stack, but not to settings collection,
+        # plugin hooks, search links or autosave until the request resumes.
+        if index not in self._staged_editors:
+            self._staged_editors[index] = self._page_factories[index]()
+
     def _page(self, index):
         if index not in self._loaded_pages:
             started = time.perf_counter()
             placeholder = self.stack.widget(index)
-            page = self._page_factories[index]()
+            if self._staged_editors is not None and index in (PAGE_INDEX['appearance'], PAGE_INDEX['recording']):
+                self.stage_editor(index)
+                page = self._staged_editors.pop(index)
+                if index == PAGE_INDEX['appearance']:
+                    page.finish_parts()
+                else:
+                    page.finish_options()
+                    self._connect_recording_page(page)
+            else:
+                page = self._page_factories[index]()
             self._loaded_pages[index] = page
             self.stack.removeWidget(placeholder)
             self.stack.insertWidget(index, page)
@@ -325,6 +353,7 @@ class SettingsDialog(SettingsWindow):
                 page.changed.connect(self._update_save_button)
                 page.accountSettingsRequested.connect(self.externalSettingsOpenRequested)
                 page.store_page.busyChanged.connect(self._update_save_button)
+                self.nav.currentRowChanged.connect(page.navigation_changed)
                 page.store_page.offersChanged.connect(self._mark_plugin_updates)
                 self._mark_plugin_updates(page.store_page.offers)
             elif index == PAGE_INDEX['updates'] and not self._preview_only:
@@ -442,7 +471,7 @@ class SettingsDialog(SettingsWindow):
             return super().done(result)
         self.stack.finish_transition()
         if PAGE_INDEX['plugins'] in self._loaded_pages:
-            self._loaded_pages[PAGE_INDEX['plugins']].store_page.stop()
+            self._loaded_pages[PAGE_INDEX['plugins']].stop()
         if result != QDialog.Accepted and PAGE_INDEX['storage'] in self._loaded_pages:
             self.data_page.cancel_target()
         if PAGE_INDEX['updates'] in self._loaded_pages:
@@ -480,10 +509,17 @@ class SettingsDialog(SettingsWindow):
             self.shortcut_page.search.clear()
         self.stack.finish_transition()
         page = self.stack.currentWidget()
+        if index == PAGE_INDEX['recording'] and section == settings_pages.RECORDING_HISTORY:
+            page.show_history(label)
+            return
         QTimer.singleShot(0, page, lambda: reveal_setting(page, section, label)
                           if self.nav.currentRow() == index and self.stack.currentWidget() is page else None)
 
     def _on_page_changed(self, index: int) -> None:
+        # The settings worker deselects the hosted page without hiding its Qt stack.
+        recording = self._loaded_pages.get(PAGE_INDEX['recording'])
+        if index != PAGE_INDEX['recording'] and isinstance(recording, RecordingSettingsPage):
+            recording.show_settings(focus=False)
         if index >= 0:
             if index in self._page_factories:
                 self._page(index)

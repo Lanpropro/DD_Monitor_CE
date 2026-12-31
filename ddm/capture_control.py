@@ -138,8 +138,6 @@ class CaptureControl:
                 host.recorder.stop(tile)
             else:
                 cached += 1
-        if not str(host.settings.get("recording_dir") or "").strip():
-            return
         # Explicit room choices are considered first, even beyond the global tile limit.
         for tile in sorted(host.wall.tiles, key=lambda t: str(t.room.get('room_id')) not in wall.auto_instant):
             room = str(tile.room.get('room_id') or '')
@@ -162,11 +160,6 @@ class CaptureControl:
         host = self.host
         if not host._replay_enabled():
             return
-        if not host.recorder.directory_setting and (not use_memory(host.settings) or host.recorder.supports_replay):
-            if not host.open_settings("recording") or host._closing or not host._replay_enabled():
-                return
-            if not host.recorder.directory_setting:
-                return
         host.wall_replay.stopped_instant.discard(str(tile.room.get('room_id') or ''))
         session = host.recorder.sessions.get(tile)
         if session and session.recording and not session.stopping and session.supports_replay:
@@ -323,12 +316,6 @@ class CaptureControl:
             return
         if tile in host._pending_capture:
             return
-        if not str(host.settings.get("recording_dir") or "").strip():
-            if not host.open_settings("recording"):
-                return
-            if not host.recorder.directory_setting:
-                host._record_notice("请先选择录制保存目录", tile.room)
-                return
         height = tile.room.get('_streamer_recording_height') if recording else None
         choice = tile.room.get('_streamer_recording_choice') if recording else None
         custom_quality = height is not None or choice is not None

@@ -8,6 +8,7 @@ from .corner_geometry import continuous_path
 from .room_artwork import fit_station_avatar, platform_icon, room_platform
 from .sidebar_drag import NAV_MIME, ROOM_MIME
 from .ui.labels import ElidedLabel
+from .ui.optical_text import centered_text
 from .widget_support import (
     NAV_COMPACT_ITEM_HEIGHT, NAV_ITEM_HEIGHT, NAV_LIST_ITEM_HEIGHT,
     PORTRAIT_LIST_HEIGHT, _allow_shrink, _ignore_mouse, _repolish
@@ -37,6 +38,16 @@ class NavSelectionCheck(QCheckBox):
 
     def hitButton(self, pos):
         return self.rect().contains(pos)
+
+
+class _LiveLabel(QLabel):
+    def paintEvent(self, event):
+        if not self.property('cardMode'):
+            return super().paintEvent(event)
+        with QPainter(self) as painter:
+            self.drawFrame(painter)
+            painter.setPen(self.palette().color(self.foregroundRole()))
+            centered_text(painter, self.rect(), self.text())
 
 
 class NavItem(QFrame):
@@ -83,6 +94,7 @@ class NavItem(QFrame):
 
         self.thumb = NavThumb(self, card_mode=card_mode)
         self._check = None
+        self.medal_chip = None
 
         from .images import load_room_banner
         from .room_artwork import supports_banner
@@ -105,7 +117,8 @@ class NavItem(QFrame):
         _allow_shrink(self.name_label)
         _ignore_mouse(self.sub)
         _allow_shrink(self.sub)
-        self.badge = QLabel(self._live_text(), self.thumb)
+        self.badge = _LiveLabel(self._live_text(), self.thumb)
+        self.badge.setProperty("cardMode", card_mode)
         if (not self._awaiting_room() and room.get("platform") in ("huya", "douyu", "douyin", "twitch")
                 and not room.get("live_known", True)):
             self.badge.setText("待刷新")
@@ -135,6 +148,39 @@ class NavItem(QFrame):
         _ignore_mouse(self.platform_badge)
         self.thumb.set_overlay_widgets(self.name_label, self.sub, self.badge, self.platform_badge)
         self.setToolTip("等待开播确认房间" if self._awaiting_room() else "")
+
+    def set_room_info(self, info):
+        room_id = str(self.room.get('room_id') or '')
+        if not room_id.isdecimal():
+            return
+        medal = info.medals.lookup(room_id, self.room.get('uid') or 0)
+        if self.medal_chip is None:
+            if not medal:
+                return
+            from .medal_chip import MedalChip
+            self.medal_chip = MedalChip(self.thumb, sidebar=True)
+            self.medal_chip.hovered.connect(lambda: self.unhovered.emit(self.room))
+            self.medal_chip.clicked.connect(lambda: info.toggle_medal(self.medal_chip, self.room))
+        if self.medal_chip.medal != medal:
+            self.medal_chip.set_medal(medal)
+            self._layout_medal()
+
+    def _layout_medal(self):
+        chip = self.medal_chip
+        if chip is None:
+            return
+        thumb = self.thumb
+        platform = self.platform_badge
+        origin = thumb.mapFrom(self, platform.pos())
+        x = origin.x()
+        if platform.property('showPlatform') is not False:
+            x += platform.width() + 4
+        visible = (bool(chip.medal) and self._card_mode and not self._compact and not self._portrait_strip
+                   and not self.select_mode and not thumb.preview_visible()
+                   and chip.fit_sidebar(self.badge.x() - x - 6))
+        if visible:
+            chip.move(x, origin.y() + (platform.height() - chip.height()) // 2)
+        chip.setVisible(visible)
 
     @cached_property
     def _hover_leave_timer(self):
@@ -285,7 +331,7 @@ class NavItem(QFrame):
                 self._lift_frame(0)
         self._card_mode = enabled
         self.thumb.set_card_mode(enabled)
-        for label in (self.name_label, self.sub):
+        for label in (self.name_label, self.sub, self.badge):
             label.setProperty("cardMode", enabled)
             _repolish(label)
         if not self._compact:

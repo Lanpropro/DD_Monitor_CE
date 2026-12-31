@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 
 from . import theme
 from .continuous_corners import source_stylesheet, stylesheet
+from .corner_geometry import continuous_path
 from .settings_backdrop import apply_blur
 from .settings_material import BASE_COLORS, normalize
 from .settings_material_paint import glass_tint, sync_text_contrast, window_background_tint
@@ -33,13 +34,17 @@ def _popup_settings(popup):
 
 def paint_playback_popup(popup, painter, rect, radius):
     """Paint a rounded plugin picker using its owning window's material settings."""
-    opacity = _glass_opacity(_popup_settings(popup) or {})
+    submenu = isinstance(popup.parentWidget(), QMenu)
+    opacity = None if submenu else _glass_opacity(_popup_settings(popup) or {})
     color = theme.qcolor(theme.ELEVATED) if opacity is None else _popup_tint(opacity)
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setBrush(color)
     painter.setPen(QPen(theme.qcolor(theme.BORDER), 1))
-    painter.drawRoundedRect(rect, radius, radius)
+    if submenu:
+        painter.drawPath(continuous_path(rect, theme.RADIUS_MENU - .5))
+    else:
+        painter.drawRoundedRect(rect, radius, radius)
     painter.restore()
 
 
@@ -102,6 +107,9 @@ class PlaybackSettingsMenu(QMenu):
             self._refresh_material()
 
     def _refresh_material(self):
+        # Submenus share the solid context menu surface, even with glass enabled.
+        if isinstance(self.parentWidget(), QMenu):
+            return
         if self._settings_base_style is None:
             self._settings_base_style = source_stylesheet(self.styleSheet())
         opacity = _glass_opacity(self._material_owner.settings)

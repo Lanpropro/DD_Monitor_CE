@@ -438,12 +438,14 @@ class StartupWindowsTests(unittest.TestCase):
             if self.app.platformName() == 'windows':
                 self.assertFalse(tile.intimacy_bar.testAttribute(Qt.WA_NativeWindow))
                 self.assertFalse(tile.intimacy_bar.internalWinId())
-                self.assertTrue(tile.stream_badge.internalWinId())
+                self.assertTrue(tile.info_rail.internalWinId())
+                self.assertFalse(any(part.internalWinId() for part in tile.info_rail.sections))
         tile = window.wall.tiles[0]
-        badge = tile.stream_badge.internalWinId()
+        rail = tile.info_rail
+        rail_handle = rail.internalWinId()
         if self.app.platformName() == 'windows':
             tile.video.winId()
-            self.assertEqual(tile.stream_badge.internalWinId(), badge)
+            self.assertEqual(rail.internalWinId(), rail_handle)
         bar = tile.intimacy_bar
         bar.set_enabled(True)
         bar.set_view(IntimacyRowView('Task', action='Like', action_enabled=True))
@@ -458,6 +460,12 @@ class StartupWindowsTests(unittest.TestCase):
         tile.set_controls_visible(True)
         self.assertTrue(bar.isVisible())
         self.assertEqual(bar.internalWinId(), handle)
+        if self.app.platformName() == 'windows':
+            self.assertEqual(rail.internalWinId(), rail_handle)
+            for part in rail.sections:
+                self.assertIs(part.parentWidget(), rail)
+                self.assertFalse(part.testAttribute(Qt.WA_NativeWindow))
+                self.assertFalse(part.internalWinId())
 
     def test_first_tile_show_needs_no_move_or_handle_repair(self):
         from PySide6.QtGui import QMoveEvent
@@ -1573,8 +1581,10 @@ class StartupWindowsTests(unittest.TestCase):
             tile.set_controls_visible(False)
             tile.set_controls_visible(True)
             self.assertTrue(tile.title_badge.isVisible())
-            self.assertFalse(tile.controls.geometry().intersects(tile.title_badge.geometry()))
-            self.assertTrue(tile.rect().contains(tile.title_badge.geometry()))
+            title = tile.title_badge
+            bounds = title.rect().translated(title.mapTo(tile, QPoint()))
+            self.assertFalse(tile.controls.geometry().intersects(bounds))
+            self.assertTrue(tile.rect().contains(bounds))
         finally:
             window.close()
             self.app.processEvents()

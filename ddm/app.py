@@ -503,6 +503,8 @@ class MainWindow(QMainWindow):
         from .bili_intimacy_service import BiliIntimacyService
         self.bili_intimacy = BiliIntimacyService(self)
         self.bili_intimacy.configure(self.settings['bili_viewing_report'])
+        from .room_info import RoomInfoController
+        self.room_info = RoomInfoController(self)
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
@@ -806,6 +808,8 @@ class MainWindow(QMainWindow):
         watchdog.WATCHDOG.note("show")
         super().showEvent(event)
         self.refresh_theme()
+        if self.recorder.history.startup_ids:
+            QTimer.singleShot(0, self, self.notice_control.show_recording_interruptions)
         if self._startup_layout_pending:
             self._finish_interactive_resize()
         elif self._resize_on_show and not self._closing:
@@ -1024,6 +1028,7 @@ class MainWindow(QMainWindow):
         self._fullscreen_cursor.stop()
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
+        self.room_info.shutdown()
         self.stream_playback.cancel_switches()
         for poller in (self._poller, self._stats_poller):
             if poller is not None and self._loader_running(poller):
@@ -1371,6 +1376,7 @@ class MainWindow(QMainWindow):
         return self.room_status.apply_stats(stats)
 
     def refresh_status(self, *, force: bool = False) -> None:
+        self.room_info.load_medals()
         return self.room_status.refresh_status(StatusPoller, force=force)
 
     def _on_poller_finished(self, poller) -> None:
@@ -1621,6 +1627,8 @@ class MainWindow(QMainWindow):
         return self.account_control.cache_douyin_follows(rooms, pending=pending)
 
     def _render_account(self, *, load_avatar=True) -> None:
+        if hasattr(self, 'room_info'):
+            self.room_info.sync_account()
         return self.account_control.render_account(load_avatar=load_avatar, cached_avatar=load_cached_avatar)
 
     def _load_account_avatar(self, kind, account):

@@ -22,6 +22,32 @@ APP = QApplication.instance() or QApplication([])
 
 
 class RecordingPluginSettingsTests(unittest.TestCase):
+    def test_managed_first_visit_loads_current_values_just_once(self):
+        from ddm.settings_recording import RecordingSettingsPage
+
+        host = QMainWindow()
+        host.settings = dict(DEFAULT_SETTINGS, recording_dir='current', recording_bitrate=7200)
+        manager = PluginManager(window=host, enabled=[])
+        owner = PluginContext(manager, 'editor')
+        owner.set_recording_settings_managed(True)
+        dialog = SettingsDialog(dict(DEFAULT_SETTINGS, recording_dir='stale'), {}, host,
+                                plugin_manager=manager, preview=True)
+        try:
+            with patch.object(RecordingSettingsPage, '_load', autospec=True,
+                              side_effect=RecordingSettingsPage._load) as load:
+                page = dialog.recording_page
+                load.assert_called_once()
+            self.assertTrue(page.managed)
+            self.assertEqual(page.directory.text(), 'current')
+            self.assertEqual(page.bitrate.value(), 7200)
+            self.assertFalse(page.directory.isEnabled())
+            owner.set_recording_settings_managed(False)
+            self.assertFalse(dialog.recording_page.managed)
+            self.assertEqual(dialog.recording_page.directory.text(), 'current')
+        finally:
+            dialog.deleteLater()
+            host.deleteLater()
+
     def test_managed_recording_preferences_lock_the_native_page_and_release_ownership(self):
         host = QMainWindow()
         host.state = {}
@@ -172,11 +198,46 @@ class RecordingPluginSettingsTests(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
+    def test_legacy_scroll_view_keeps_new_file_options_available(self):
+        from PySide6.QtWidgets import QScrollArea
+
+        class LegacyView(Plugin):
+            def recording_settings_view(self, parent, controls):
+                scroll = QScrollArea(parent)
+                body = QWidget()
+                rows = QVBoxLayout(body)
+                rows.addWidget(controls['segment_stepper'])
+                rows.addStretch()
+                scroll.setWidget(body)
+                return scroll
+
+        dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True,
+                                plugin_manager=SimpleNamespace(plugins=[LegacyView()]))
+        try:
+            page = dialog.recording_page
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertIs(page.scroll.widget().layout().itemAt(1).widget(), page.file_options)
+            self.assertIs(page.scroll.widget().layout().itemAt(0).widget(), page.segment_field)
+            self.assertTrue(page.file_options.isAncestorOf(page.segment_size_field))
+            self.assertFalse(page.segment_size_mb.isEnabled())
+            page.segment_size_enabled.click()
+            self.assertEqual(dialog.settings()['recording_segment_size_mb'], 1024)
+            page.segment_size_mb.setValue(4096)
+            page.segment_size_enabled.click()
+            self.assertEqual(dialog.settings()['recording_segment_size_mb'], 0)
+            page.segment_size_enabled.click()
+            self.assertEqual(dialog.settings()['recording_segment_size_mb'], 4096)
+            self.assertTrue(page.file_options.isAncestorOf(page.danmaku_xml))
+            page.danmaku_xml.setChecked(True)
+            self.assertTrue(dialog.settings()['recording_danmaku_xml'])
+        finally:
+            dialog.deleteLater()
+
     def test_without_plugins_has_only_host_sections(self):
         dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True)
         try:
             self.assertEqual([entry[0] for entry in dialog.recording_page.sections.entries],
-                             ['behavior', 'storage', 'recording', 'replay'])
+                             ['behavior', 'storage', 'recording', 'replay', 'files'])
         finally:
             dialog.deleteLater()
 
@@ -217,10 +278,13 @@ class RecordingPluginSettingsTests(unittest.TestCase):
 
             page.segment_minutes.setValue(25)
             page.segment_enabled.click()
+            page.segment_size_enabled.click()
+            page.segment_size_mb.setValue(2048)
             dialog.auto_save.flush()
             self.assertEqual(requests[-1]['settings']['recording_bitrate'], 7100)
             self.assertEqual(requests[-1]['settings']['recording_segment_minutes'], 25)
             self.assertFalse(requests[-1]['settings']['recording_segment_enabled'])
+            self.assertEqual(requests[-1]['settings']['recording_segment_size_mb'], 2048)
             dialog.auto_save.acknowledge()
             page.bitrate.setValue(7900)
             self.assertTrue(dialog.auto_save.timer.isActive())
@@ -233,6 +297,9 @@ class RecordingPluginSettingsTests(unittest.TestCase):
             self.assertEqual(dialog.settings()['recording_segment_minutes'], 25)
             self.assertFalse(replaced.segment_enabled.isChecked())
             self.assertFalse(replaced.segment_minutes.isEnabled())
+            self.assertTrue(replaced.segment_size_enabled.isChecked())
+            self.assertTrue(replaced.segment_size_mb.isEnabled())
+            self.assertEqual(replaced.segment_size_mb.value(), 2048)
             self.assertTrue(replaced.layout().itemAt(0).widget().isAncestorOf(replaced.segment_enabled))
             self.assertIs(dialog.stack.currentWidget(), replaced)
         finally:

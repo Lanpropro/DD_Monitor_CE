@@ -617,9 +617,13 @@ def main():
         bundled.write_bytes(b"test")
         with patch("ddm.recording.config.REPO", str(root)):
             assert ffmpeg_path() == str(bundled), "发布包应优先自动使用相邻的 FFmpeg"
-        missing = RecordingManager(dict(DEFAULT_SETTINGS))
-        assert not missing.start(FakeTile("无目录", "9", str(source)), recording=True)
-        missing.shutdown()
+        # 用户指定的目录被文件占用时应报错，不能改写到其他磁盘。
+        default_folder = root / "recordings"
+        invalid = RecordingManager(dict(DEFAULT_SETTINGS, recording_dir=str(source)))
+        with patch('ddm.recording_output.default_recording_directory', return_value=default_folder):
+            assert not invalid.start(FakeTile("目录冲突", "9", str(source)), recording=True)
+        assert not default_folder.exists()
+        invalid.shutdown()
         settings = dict(DEFAULT_SETTINGS, recording_dir=str(root / "out"),
                         recording_min_free_mb=256)
         manager = RecordingManager(settings)
@@ -905,12 +909,18 @@ def main():
         tile.stream_headers = {}
         window.settings["recording_lock_quality"] = True
         before_quality = tile.quality
-        replay_before = set((root / 'out' / 'replays').glob('格子录制*.mp4'))
-        with patch('ddm.recording.SEGMENT_SECONDS', 30), patch(
+        window.settings['recording_dir'] = ''
+        with patch('ddm.recording_output.default_recording_directory', return_value=default_folder), \
+                patch.object(window, 'open_settings', return_value=False) as open_settings, \
+                patch('ddm.recording.SEGMENT_SECONDS', 30), patch(
                 'ddm.recording.input_args', side_effect=lambda url, _headers:
                 ['-re', '-stream_loop', '-1', '-i', url]):
             choose_capture(1, '开启即时回放')
+            open_settings.assert_not_called()
+        assert window.settings['recording_dir'] == ''
         cached_session = window.recorder.sessions[tile]
+        assert cached_session.folder == default_folder.resolve()
+        window.settings['recording_dir'] = str(root / 'out')
         cached_process = cached_session.process
         assert cached_session.manual_replay and not cached_session.recording
         assert '● IR' in tile.recording_button.text()
@@ -927,8 +937,7 @@ def main():
         window._stop_replay(tile)
         window._stop_replay(tile)  # Repeated clicks must not export twice.
         assert until(app, lambda: tile not in window.recorder.sessions and not window.recorder.exports)
-        replay_after = set((root / 'out' / 'replays').glob('格子录制*.mp4'))
-        saved_cache = replay_after - replay_before
+        saved_cache = set((default_folder / 'replays').glob('格子录制*.mp4'))
         assert len(saved_cache) == 1, 'Stopping the manual cache must save one replay'
         saved_path = saved_cache.pop()
         decoded = _run_text([ffmpeg, '-v', 'error', '-i', str(saved_path),
@@ -1044,24 +1053,19 @@ def main():
         assert not hidden.isVisible() and window.recorder.sessions[hidden].stopping
         assert until(app, lambda: hidden not in window.recorder.sessions and
                      not window.recorder.exports)
-        # 没有目录时，格子按钮先把设置打开到「录制」；取消则不录制。
-        window.settings["recording_dir"] = ""
-        window.settings["recording_replay_enabled"] = False
+        # 目录留空时按钮直接开始录制，不改写用户配置。
+        window.settings.update(recording_dir="", recording_replay_enabled=False, recording_lock_quality=False)
+        tile.stream_url = str(source)
         window._sync_recording_switch()
-        with patch.object(window, "open_settings", return_value=False) as open_settings:
+        with patch('ddm.recording_output.default_recording_directory', return_value=default_folder), \
+                patch.object(window, "open_settings", return_value=False) as open_settings:
             tile.recording_button.click()
-        open_settings.assert_called_once_with("recording")
-        assert tile not in window.recorder.sessions
-        opened_dialogs = []
-        real_init = SettingsDialog.__init__
-        def track_dialog(dialog, *args, **kwargs):
-            real_init(dialog, *args, **kwargs)
-            opened_dialogs.append(dialog)
-        with patch.object(SettingsDialog, "__init__", track_dialog), patch.object(
-                SettingsDialog, "exec", return_value=SettingsDialog.Rejected):
-            tile.recording_button.click()
-        assert [dialog.nav.currentItem().text() for dialog in opened_dialogs] == ["录制"], \
-            "首次录制应直接打开设置中的录制页"
+            open_settings.assert_not_called()
+            assert window.recorder.sessions[tile].folder == default_folder.resolve()
+            assert until(app, lambda: tile not in window.recorder.sessions and not window.recorder.exports)
+        assert window.settings["recording_dir"] == ""
+        saved_recording, = default_folder.glob("*.mp4")
+        _run_text([ffmpeg, "-v", "error", "-xerror", "-i", str(saved_recording), "-f", "null", "-"])
         # 开启原画锁定：先请求原画，实际取到原画后才启动 FFmpeg；结束恢复原画前画质。
         window.settings.update(settings)
         window.settings['recording_replay_enabled'] = True

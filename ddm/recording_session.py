@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .recording_xml import RecordingXML
+
 
 @dataclass(eq=False)
 class SaveTask:
@@ -23,6 +25,13 @@ class SaveTask:
     _written: int = 0
     _changed: float = 0
     feedback: Callable[[bool, str], None] | None = None
+    xml: RecordingXML | None = None
+    history_id: str = ''
+
+    def finish_xml(self, success):
+        if self.xml is not None:
+            self.xml.finish(self.path if success else None)
+            self.xml = None
 
     def start(self, path, size):
         self.path = path
@@ -64,6 +73,12 @@ class BackgroundRecordingSource:
     scheduled_start: datetime | None = None
 
 
+def concat_input(parts: list[Path], playlist: Path) -> list[str]:
+    playlist.write_text("".join("file '" + str(p).replace("'", "'\\''") + "'\n"
+                                for p in parts), encoding="utf-8")
+    return ["-f", "concat", "-safe", "0", "-i", str(playlist)]
+
+
 class _Session:
     supports_replay = True
     wants_danmaku = False
@@ -73,6 +88,7 @@ class _Session:
         from . import recording as api
         self.tile = tile
         self.session_id = uuid.uuid4().hex
+        self.history_id = ''
         self.created_at = time.time()
         self.room = dict(tile.room)
         self.save_task = SaveTask(self.room, recording)
@@ -114,6 +130,12 @@ class _Session:
         self.started_at = 0.0
         self.recording_started_at = 0.0
         self.output_started_at = 0.0
+        self.output_sequence = 1
+        self.output_timestamp = 0.0
+        self.next_title = ''
+        self.title_changed_at = 0.0
+        self.output_size = None
+        self._xml: RecordingXML | None = None
         self.rotating = False
         self.resolver = None
         self.refreshing = False
@@ -138,7 +160,34 @@ class _Session:
 
     def recording_started(self) -> bool:
         """Return True if promotion from a replay cache needs a new output chunk."""
+        if self.wants_xml:
+            self._current_xml().include_cache(self)
         return False
+
+    @property
+    def wants_xml(self):
+        return (type(self) is _Session and self.recording
+                and self.settings.get('recording_danmaku_xml') is True)
+
+    def _current_xml(self):
+        if self._xml is None:
+            self._xml = RecordingXML(self.parts_directory())
+        return self._xml
+
+    def record_xml(self, event):
+        if (self.wants_xml and not self.stopping and not self.rotating
+                and self.process is not None and self.process.poll() is None):
+            self._current_xml().append(event, self.started_at)
+
+    def take_xml(self):
+        if self.wants_xml:
+            xml, self._xml = self._current_xml(), None
+            return xml
+
+    def discard_xml(self):
+        if self._xml is not None:
+            self._xml.finish(None)
+            self._xml = None
 
     def recording_directories(self):
         return [self.folder]
@@ -155,9 +204,7 @@ class _Session:
         return None
 
     def export_input(self, parts: list[Path], playlist: Path) -> list[str]:
-        playlist.write_text("".join("file '" + str(p).replace("'", "'\\''") + "'\n"
-                                    for p in parts), encoding="utf-8")
-        return ["-f", "concat", "-safe", "0", "-i", str(playlist)]
+        return concat_input(parts, playlist)
 
     def snapshot_info(self, parts: list[Path]) -> dict:
         return {}
@@ -176,8 +223,18 @@ class _Session:
         result = self.parts + (current[:-1] if self.process and self.process.poll() != 0 else current)
         return [path for path in result if path.exists() and path.stat().st_size > 0]
 
-    def close_chunk(self) -> None:
-        self.parts.extend(self.active_parts())
+    def close_chunk(self, *, rejected_tail: Path | None = None) -> None:
+        if stdin := getattr(self.process, 'stdin', None):
+            try:
+                stdin.close()
+            except OSError:
+                pass  # The encoder has already exited and closed its end of the pipe.
+        current = self.active_parts()
+        if self.wants_xml and (rejected_tail is not None or not self.stopping and not self.rotating):
+            # The manager still owns removal and reporting of rejected parts.
+            kept = current if rejected_tail is None else [part for part in current if part != rejected_tail]
+            self._current_xml().include_chunk(kept, self.started_at, rejected=rejected_tail is not None)
+        self.parts.extend(current)
         self.active_pattern = None
         self.process = None
         self.stop_deadline = None

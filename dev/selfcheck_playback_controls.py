@@ -916,6 +916,47 @@ assert not any(name in sys.modules for name in (
             self.assertTrue(tile.volume_feedback.isHidden())
             self.assertFalse(tile.volume_feedback.timer.isActive())
 
+    def test_video_masks_only_use_final_geometry_when_switching_presentation(self):
+        from ddm.picture_in_picture import _layout_after_transition
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'fixture'}, self.owner)
+        self.owner.settings = {}
+        self.owner.players = {tile: SimpleNamespace(video_fits_16_9=True)}
+        self.owner.layout().addWidget(tile)
+        self.owner.resize(720, 480)
+        self.owner.show()
+        tile.set_video_active(True)
+        QApplication.processEvents()
+        self.assertTrue(tile.property('videoAdapted'))
+        for pip in (True, False):
+            with self.subTest(pip=pip), patch.object(tile.video, 'setMask', wraps=tile.video.setMask) as apply:
+                tile.hide()
+                with _layout_after_transition([tile]):
+                    tile.setProperty('pictureInPicture', pip)
+                    tile.set_controls_visible(False)
+                    tile._layout_areas()
+                    tile.show()
+                    apply.assert_not_called()
+                self.assertFalse(tile._presentation_changing)
+                self.assertEqual(apply.call_count, 1)
+                self.assertEqual(tile.video.mask().boundingRect(), tile.video.rect())
+                self.assertEqual(tile.video_danmaku.geometry(), tile.video.geometry())
+                self.assertEqual(tile.property('videoAdapted'), not pip)
+                self.assertTrue(all(c.isHidden() == pip for c in tile.video_corners))
+
+        # Smooth switching installs the previous mask before invalidating the key.
+        tile._video_mask_key = None
+        with patch.object(tile.video, 'clearMask', wraps=tile.video.clearMask) as clear:
+            tile._layout_areas()
+            clear.assert_not_called()
+            with patch.object(tile.video, 'setMask', wraps=tile.video.setMask) as apply:
+                tile._refresh_overlay_masks()
+            clear.assert_called_once_with()
+            self.assertEqual(apply.call_count, 1)
+            self.assertEqual(tile.video.mask().boundingRect(), tile.video.rect())
+            self.assertEqual(tile.video_danmaku.mask().boundingRect(), tile.video.rect())
+
     def test_pip_hover_and_move_keep_windowed_bar_hidden_until_restore(self):
         from ddm.tile_widgets import Tile
 
@@ -1351,6 +1392,42 @@ assert not any(name in sys.modules for name in (
         self.assertTrue(seen[0][0])
         self.assertLess(seen[0][1], 255)
         self.assertEqual(tile.quality, expected)
+
+    def test_playback_submenu_uses_the_solid_context_menu_surface(self):
+        from ddm.playback_material import refresh_plugin_popups
+
+        self.addCleanup(theme.apply, theme.mode())
+        theme.apply('dark')
+        self.owner.settings = {'settings_glass_enabled': True, 'settings_glass_opacity': 35}
+        parent = QMenu(self.owner)
+        menu = ui.PlaybackSettingsMenu(parent, settings_owner=self.owner)
+        parent.addMenu(menu)
+        menu.setAttribute(Qt.WA_DontShowOnScreen)
+        menu.addAction('1.25×').setCheckable(True)
+        with patch('ddm.playback_material.apply_blur') as blur:
+            menu.popup(QPoint(80, 80))
+            refresh_plugin_popups(self.owner)
+            blur.assert_not_called()
+            self.assertFalse(menu.property('settings_glass_enabled'))
+            image = menu.grab().toImage()
+            self.assertEqual(image.pixelColor(image.width() // 2, round(4 * image.devicePixelRatio())).alpha(), 255)
+            menu.hide()
+
+    def test_playback_picker_only_uses_tint_outside_a_context_menu(self):
+        self.owner.settings = {'settings_glass_enabled': True, 'settings_glass_opacity': 35}
+        parent = QMenu(self.owner)
+        for anchor in (parent, self.owner):
+            with self.subTest(submenu=anchor is parent):
+                picker = QMenu(anchor)
+                image = QImage(100, 40, QImage.Format_ARGB32_Premultiplied)
+                image.fill(Qt.transparent)
+                with QPainter(image) as painter:
+                    ui.paint_playback_popup(picker, painter, image.rect().toRectF(), 8)
+                center = image.pixelColor(50, 20)
+                if anchor is parent:
+                    self.assertEqual(center, theme.qcolor(theme.ELEVATED))
+                else:
+                    self.assertLess(center.alpha(), 255)
 
     def test_playback_settings_menu_updates_native_material_in_place(self):
         from ddm.playback_material import refresh_plugin_popups

@@ -13,6 +13,7 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | 工具 | 用途 |
 | --- | --- |
 | `open_bili_follow_import` | 使用宿主已有登录状态打开 B 站关注只读预览。未登录返回 `bili-login-required`，不会弹出登录窗口。 |
+| `probe_follow_import_switch` | 打开或复用 MCP 专用切换预览，按真实平台按钮或折叠菜单切页，返回选中的平台和 B 站读取进度。 |
 | `get_bili_follow_import_state` | 查询 MCP 发起的预览状态和数量，不返回账号、主播、房间明细或验证信息。 |
 | `retry_bili_follow_import` | 在预览允许重试时，从上次保留的进度继续读取。 |
 | `cancel_bili_follow_import` | 取消读取并关闭 MCP 发起的预览，保留用户自行打开的窗口。 |
@@ -25,8 +26,9 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `get_wall_playback_status` | 按主墙画面格 `slot`（从 1 开始）读取本机已有的取流、播放器和失败分类。无网络请求。 |
 | `reconnect_wall_slot` | 对单个主墙画面格 `slot` 请求重新取流和重连。沿用该格的刷新操作，不激活窗口，不接受房间号或外部地址。 |
 | `list_settings_pages` | 返回当前本体的设置分类 ID 和名称。 |
-| `get_settings_state` | 返回设置窗口类型（local、worker 或 closed）、可见性和实际选中的分类。 |
-| `open_settings_page` | 按分类 ID 打开或切页。默认走侧栏设置入口。传入 `entry="monitor", page="streamer_defaults"` 可走主播监控面板的设置请求。 |
+| `get_settings_state` | 返回设置窗口类型（local、worker 或 closed）、可见性和实际选中的分类。独立设置窗口有计时数据时额外返回 `opening`。 |
+| `open_settings_page` | 默认按分类 ID 打开或切页。`entry="gear"` 仅接受 `page="general"`，触发侧栏齿轮信号，不指定落地页。`entry="monitor", page="streamer_defaults"` 走主播监控面板的设置请求。 |
+| 插件分类测量 | `open_settings_page(page="plugins", entry="category")` 模拟点击设置中的插件分类，首次显示已安装，重入保留标签。默认侧栏入口仍直达商店。`get_settings_state` 可读取 `plugin_tab` 和 `installed_visible`，后者表示列表控件可见，不代表已完成绘制。 |
 | `close_settings` | 通过设置窗口原有的关闭流程收起窗口。 |
 | `get_state` | 读取背景档位、实际渲染方式、播放及回退状态，以及布局、横竖屏、画中画和从 1 开始的墙内格位。playing 统计墙内播放器状态为 playing 且未暂停的路数。 |
 | `capture_diagnostics` | 在指定 PID 的运行中本体采集斗鱼取流、全屏、通知关闭、SC 拖动与开播提醒动效、播放、文件夹、拖放或功能栏高亮。 |
@@ -42,6 +44,7 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `resize_danmaku_float` | 按 `slot` 调整所在浮窗的 `width, height`，遵守窗口最小尺寸和屏幕可用大小。 |
 | `return_danmaku_float` | 只收回 `slot` 对应的标签，保留同窗其他标签。 |
 | `measure_danmaku_float_interactions` | 在 1–60 秒内观察弹幕浮窗移动、缩放和绘制，默认 30 秒。 |
+| `measure_gift_panel_interactions` | 在 1–60 秒内只读观察礼物面板打开、切页、建卡和首张卡片绘制，默认 30 秒。不会主动打开面板、读取账号或赠送礼物。 |
 | `measure_main_window_drag` | 只观察主窗口手动拖动，`seconds` 为 1–60 秒，默认 15 秒。手动停顿也计入移动间隔。`move_gap_ms` 是 Qt 移动事件间隔，`heartbeat_ms` 是 16 毫秒定时器实际间隔，两者均非桌面呈现帧率。`visible_comment_samples` 只统计有内容且可见的 Quick 弹幕层采样。`surface_reset_samples` 统计有内容但不可见且等待重建的采样。`geometry` 最多记录 64 次尺寸状态，含客户区逻辑尺寸、Windows 外框像素尺寸、缩放和弹幕可见性，不含屏幕坐标。Windows 按窗口所在物理显示器统计过界，`native_dpi` 是系统 DPI，`scale` 是 Qt 渲染比例。`dpi-held` 表示暂缓缩放，`dpi-release` 表示结束暂缓，回到原屏时可跳过缩放。`dpi-children` 记录本次暂缓的子窗口数量 `windows` 及省去的重复缩放通知次数 `merged`。`crossing_heartbeat_ms` 汇总检测到换屏时的心跳间隔。`phases` 最多 160 条，按 `at_ms` 和主线程累计 `cpu_ms` 对照移动、DPI 协商、原生位置与尺寸、Qt 排版、松手和延迟心跳。仅真实 WM_MOVING 提供 `step_px`，表示系统建议位置与现有外框的最大轴向距离，不是鼠标轨迹。相邻时间差含系统调度，不表示单个函数耗时。 |
 | `drag_main_window` | 显式移动指定 PID 的普通主窗口，往返最近的另一块屏幕。每趟往返 4 秒，`round_trips` 为 1–5，默认 2。默认要求普通窗口。指定 `from_maximized=true` 要求最大化窗口，先还原后移动。仅在允许移动窗口时使用。不会操作鼠标或模拟标题栏手势。完成或断开时尝试恢复原位置、尺寸和最大化状态，请检查 `restored` 与 `crossings`。`prepare_ms` 和 `restore_ms` 为同步调用耗时。 |
 | `set_pip_picker_visible` | 通过侧栏按钮打开组合画中画面板，或收起面板。返回实际可见状态和同步处理耗时。 |
@@ -51,9 +54,19 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `close_picture_in_picture` | 关闭当前画中画。 |
 | `remove_wall_slot` | 通过移除面板移除单个格位，可在面板撤回。录制中、待录制和画中画活动时会拒绝移除。 |
 
+测量齿轮打开耗时时，先确认设置窗口已关闭，用 `entry="gear", page="general"` 打开，再轮询 `get_settings_state`。独立窗口的 `opening` 以本体开始处理打开请求为零点，排除 MCP 通信。`prepared` 为 `reused` 表示直接复用，`refreshed-rooms` 表示更新主播名单后复用，其余值表示未预热或重建原因。
+
+`paint_ms` 是首次绘制，可能发生在透明窗口截图时。`motion_ms` 是开启动画开始的时刻，`duration_ms` 单独表示计划动画时长。`ready_ms` 表示首屏窗口已恢复绘制和输入，未播放动画时在首次绘制后的事件循环上报。它不包含首次进入其他分类时的构建时间。
+
 设置打开和关闭返回 `accepted` 后，轮询 `get_settings_state` 可确认完成。分类回读反映导航选中状态，首帧耗时需结合绘制采样。画面墙修改工具返回操作后的状态和同步处理毫秒数。手动选择布局后也可以从 `get_state.last_layout_change` 读取最近一次布局回调的起止布局、完成时间和耗时。画面呈现、异步播放恢复仍需对照实机。请求超时后先重新读取本体状态。
 
-B 站关注预览的四个工具只使用整数 `pid`，不会向宿主转发额外参数。工具不能添加关注、提交验证或操作用户自行打开的导入窗口。打开、重试和取消返回 `accepted`，随后用 `get_bili_follow_import_state(pid)` 确认结果。状态 `status` 可为 `closed`、`loading`、`cooldown`、`verification`、`failed`、`login_required` 或 `ready`。遇到冷却时等待倒计时，遇到验证时由用户手动完成。进度字段 `pages`、`total`、`follows`、`queried`、`rooms`、`percent` 和 `retry_seconds` 返回整数或 `null`。
+B 站关注预览的打开、查询、重试和取消只使用整数 `pid`，不会向宿主转发额外参数。工具不能添加关注、提交验证或操作用户自行打开的导入窗口。打开、重试和取消返回 `accepted`，随后用 `get_bili_follow_import_state(pid)` 确认结果。状态 `status` 可为 `closed`、`loading`、`cooldown`、`verification`、`failed`、`login_required` 或 `ready`。遇到冷却时等待倒计时，遇到验证时由用户手动完成。进度字段 `pages`、`total`、`follows`、`queried`、`rooms`、`percent` 和 `retry_seconds` 返回整数或 `null`。
+
+检查读取期间能否切页时，直接调用 `probe_follow_import_switch(pid, platform="youtube")`。首次调用用现有 B 站登录启动读取并立即尝试切换。已打开普通预览或其他模态窗口时返回 `host-busy`。未注册 YouTube 关注插件时返回 `youtube-unavailable`，也可用 `legacy_config` 检查旧版入口。切换预览的 YouTube 页仅显示说明，旧版页禁用文件选择，不触发第三方登录或读取订阅。
+
+返回的 `enabled` 表示切换前平台栏是否可用，`selected` 是操作后选中的平台，`switched` 表示本次是否改变选择，`sync_ms` 只计算控件同步处理耗时。`bili` 与进度查询格式一致。切走后 B 站返回 `ready` 表示结果已可用，切回 `bilibili` 才显示列表。仅在 B 站页可重试。结束时调用 `cancel_bili_follow_import(pid)` 关闭预览。
+
+调用 `measure_gift_panel_interactions(pid, seconds=30)` 后，在采集期间打开礼物面板、切换分类、滚动并关闭再打开。`phases_ms` 按方法汇总耗时，嵌套耗时不能相加。`selections` 最多记录 64 次非空分类选择或续建，超出次数见 `skipped`。`select_ms` 是切页同步耗时，续建时为空。`first_paint_ms` 从开始选择到首张新卡收到 Qt 绘制事件，`complete_ms` 到全部卡片建完，两者都不要求图片已下载。隐藏、切页或进入 SC 可中断建卡，结合 `outcome`、`start_cards`、`built` 和 `expected` 查看。16 毫秒定时器的 `heartbeat_ms` 反映事件循环调度间隔。采集不记录礼物名称、网址、房间、余额或账号。
 
 弹幕浮窗使用从 1 开始的画面格号和 Qt 逻辑像素。先用 `list_danmaku_floats(pid)` 查看 `floats`。每个窗口的 `slots` 按标签顺序列出主来源格号，未绑定时记为 `null`，`active_slot` 表示当前标签。多个标签指向同一格时，操作会返回 `ambiguous-float`。操作结果中的 `sync_ms` 只计同步处理耗时。
 
@@ -106,12 +119,19 @@ B 站关注预览的四个工具只使用整数 `pid`，不会向宿主转发额
 | `settings-scroll` / `settings-performance` | 设置滚轮投递或页面创建和保存耗时，覆盖主进程和新启动的设置进程。 |
 | `responsiveness` / `responsiveness-profile` / `folders` / `theme` | 启动和滚动、完整响应性、文件夹动画或主题切换。 |
 | `fullscreen-input` / `control-swap` / `wall-replacement` / `tiles` | 全屏输入、控件交换、画面替换或启动布局与格子悬浮栏。 |
+| `wall-repaint` | 多格播放时主线程读取视频参数、圆角样式查询与绘制。最多采集 10 分钟，按 Ctrl+Alt+F8 标记现场。 |
 | `sc` / `danmaku` / `danmaku-motion` | SC 绘制与拖动，或弹幕运动。部分专项可用 Ctrl+Alt+F8 标记现场。 |
 | `drag` / `notices` / `fullscreen` / `dock-hover` | 同类运行中采集之外，可保留从启动开始的专项记录。 |
 | `douyu` / `douyu-deep` / `live-elapsed` | 取流与 mpv 生命周期、经本机转发器的逐包实验或直播时长状态。斗鱼深度实验会改变连接路径。 |
 | `match-d3d11` / `match-d3d11-quick` / `development-hang` | 源码和本机依赖就绪时才列出，用于二路渲染对照或外部卡死采集。 |
 
-采样开始后可按平时的速度滚动关注栏，再拖动一张卡片。按 Esc 可取消拖动。返回值包含卡片拖影生成、启动、落点更新、放下和清理的调用次数与最大耗时，以及滚动期间可见封面的刷新耗时。横纵轴分别记录滚动次数、首末位置变化之间的时长和最大变化间隔。滚动间隔受输入节奏影响。判断界面停顿可看 `heartbeat` 中 16 毫秒主线程定时器的实际间隔及达到 50、250 毫秒的次数。拖动、滚动（含末次输入后 250 毫秒）、两者同时发生与空闲分别计数。原始报告写入本机 `logs/on-demand.jsonl`，可按返回的 session 查找。
+使用 `wall-repaint` 时，先让四格或九格实播稳定并展开关注栏。分开做侧栏滑动、拖动卡片、切主题、换流，每项结束按一次 Ctrl+Alt+F8 并记下顺序。日志在 `logs/diagnostic-session.jsonl`，按 `run` 筛选。每秒、标记时和结束时写一条 `wall-repaint` 分段汇总。未额外读取播放器属性，不记录视频参数值、房间或控件文字。
+
+- `reads` 按调用入口和属性统计主线程同步读取次数、空值、总耗时、最大耗时与对应起点。所有 `*_ms` 均为毫秒，`at_ms`、`max_at_ms` 从采集开始计时。
+- `surfaces` 按控件类别统计主体绘制过滤耗时，包含 `values_ms` 样式查询。另记缓存命中、未命中和查询结果不含圆角属性的次数及查询耗时。这些时间有包含关系，不能相加。未命中圆角属性不代表可以永久跳过该控件。
+- `heartbeat` 记录 16 毫秒主线程心跳间隔以及达到 50、250 毫秒的次数。`read_ms` 和 `surface_ms` 是最长间隔内的两类累计耗时。若标记或退出先于延迟的心跳送达，已等待至少 50 毫秒的部分也计入统计，最长间隔被截断时 `max_partial` 为真。`tiles`、`players`、`playing` 是分段结束时持有的格子、播放器和处于播放状态的播放器数量。心跳不代表屏幕帧率。
+
+使用 `measure_sidebar_interactions` 采样开始后可按平时的速度滚动关注栏，再拖动一张卡片。按 Esc 可取消拖动。返回值包含卡片拖影生成、启动、落点更新、放下和清理的调用次数与最大耗时，以及滚动期间可见封面的刷新耗时。横纵轴分别记录滚动次数、首末位置变化之间的时长和最大变化间隔。滚动间隔受输入节奏影响。判断界面停顿可看 `heartbeat` 中 16 毫秒主线程定时器的实际间隔及达到 50、250 毫秒的次数。拖动、滚动（含末次输入后 250 毫秒）、两者同时发生与空闲分别计数。原始报告写入本机 `logs/on-demand.jsonl`，可按返回的 session 查找。
 
 `slow_intervals` 按活动保存最慢的三个 ≥50 毫秒心跳。每段最多八次主线程 Python 调用位置采样，只代表采样瞬间。通过侧栏打开组合画中画时，`phases` 记录构造、候选卡、布局、显示等阶段（嵌套耗时不可相加），`picker_first_paint_ms` 从进入打开函数计至面板第一次 paintEvent 返回。
 

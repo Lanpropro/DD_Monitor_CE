@@ -57,6 +57,15 @@ class RefreshSpinner(QWidget):
 
 
 class AnchoredPopup(QWidget):
+    prefer_below = False
+
+    def _popup_y(self, top, bottom, anchor_top, anchor_height, height, gap):
+        above = anchor_top - height - gap
+        below = anchor_top + anchor_height + gap
+        if above < top or (self.prefer_below and below + height <= bottom):
+            return below
+        return above
+
     def __init__(self, parent=None):
         # Native tool windows belong to a top-level owner, never a tile's
         # native child surface. This also avoids promoting transient ancestors.
@@ -97,9 +106,8 @@ class AnchoredPopup(QWidget):
                 self._upward_size.height(), self.minimumSizeHint().height(), 6)
             self.resize(min(self._upward_size.width(), screen.width()), height)
         else:
-            y = point.y() - self.height() - 6
-            if y < screen.top():
-                y = anchor.mapToGlobal(QPoint(0, anchor.height())).y() + 6
+            y = self._popup_y(screen.top(), screen.bottom() + 1, point.y(), anchor.height(),
+                              self.height(), 6)
         x = point.x() - self.width() // 2
         self.move(max(screen.left(), min(x, screen.right()-self.width()+1)),
                   max(screen.top(), min(y, screen.bottom()-self.height()+1)))

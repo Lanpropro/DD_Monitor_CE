@@ -24,7 +24,8 @@ from .config import (
 from .corner_geometry import continuous_path
 from .fullscreen_bar import FullscreenBar
 from .fullscreen_cursor import set_native_cursor
-from .playback_badges import LoadingIndicator, PauseIndicator, StreamBadge, TimeBadge, TitleBadge
+from .info_rail import InfoRail
+from .playback_badges import LoadingIndicator, PauseIndicator
 from .playback_volume_feedback import VolumeFeedback
 from .playback_controls import (
     DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, ReconnectButton, ReplayButton, SaveClipButton, TileButton,
@@ -189,18 +190,15 @@ class Tile(QFrame):
         bottom_layout.setContentsMargins(10, 4, 10, 4)
         bottom_layout.setSpacing(8)
 
-        # 左上角浮标：圆形镂空 + LIVE + 直播间人数
-        self.stream_badge = StreamBadge(self)
+        self.info_rail = InfoRail(self)
+        self.stream_badge = self.info_rail.status
+        self.title_badge = self.info_rail.title
+        self.time_badge = self.info_rail.clock
         # 这里只放占位：room["viewers"] 是"人气值"，拿它当在线人数会显示成莫名其妙的好几万
         self.stream_badge.set_state(bool(room.get("live")),
                                     WATCHING_TEXT if room.get("live") and
                                     str(room.get("room_id", "")).isdigit() else "")
-        # 左上角第二块浮标：主播名 + 直播间标题（跟在 LIVE 右边）
-        self.title_badge = TitleBadge(self)
         self.title_badge.set_text(room.get("uname", ""), room.get("title", ""))
-        # 标题右侧浮标：直播时长
-        self.time_badge = TimeBadge(self)
-        self.time_badge.setVisible(False)
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._refresh_elapsed)
@@ -755,25 +753,6 @@ class Tile(QFrame):
         """统一摆放：视频区、浮标、控制条、信息条。"""
         return self.presentation_control.layout_areas()
 
-    def _sync_stream_badge(self) -> bool:
-        """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
-
-        返回「浮标露出来了没有」。
-
-        第一行右边是控制条（画质 / 重连 / 关闭）—— 它是操作入口，必须钉在右上角，
-        跑掉了就点不准。所以空间不够时让浮标让位：先收起人数（`set_compact`），
-        再不够就整个收起来。
-
-        注意别再用「格子够不够宽放下浮标自己」来判定：浮标放得下、加上控制条就
-        不一定放得下，那正是控制条被挤到第二行的原因。
-
-        **可见性只在这里决定**：以前好几处各设各的（`set_room` / `_refresh_badge` /
-        `set_controls_visible`），漏一处就会出现「放不下却还露着」；`_layout_areas`
-        那句还带了个 `if self._overlay_visible`，overlay 收起来时干脆不设，浮标就
-        一直保持默认的可见。
-        """
-        return self.presentation_control.sync_stream_badge()
-
     def _round_video(self) -> None:
         """视频窗口的圆角遮罩。
 
@@ -782,7 +761,8 @@ class Tile(QFrame):
         「只留按钮轮廓」的机制才是治它的）。让控制条能点到靠的是
         `raise_overlays()` 把浮层重新抬到原生视频窗口之上。
         """
-        return self.presentation_control.round_video()
+        if not getattr(self, '_presentation_changing', False):
+            return self.presentation_control.round_video()
 
     def _quality_button_width(self) -> int:
         """按画质文字算按钮宽度。
@@ -900,14 +880,11 @@ class Tile(QFrame):
         restoring_peer = (fullscreen_tile is not None and fullscreen_tile is not self
                           and self._fullscreen_peer_size == self.size())
         self._fullscreen_peer_size = None
-        for widget in (self.stream_badge, self.title_badge,
-                       self.time_badge, self.controls,
+        for widget in (self.info_rail, self.controls,
                        self.intimacy_bar,
                        self.spinner, self.pause_overlay):
-            # Keep the stream badge ready before player binding. Other hidden
-            # indicators acquire their own HWND when first revealed.
-            if widget.isHidden() and widget in (self.title_badge, self.time_badge,
-                                                self.intimacy_bar, self.spinner, self.pause_overlay):
+            # Keep the shared rail ready before player binding.
+            if widget.isHidden() and widget in (self.intimacy_bar, self.spinner, self.pause_overlay):
                 continue
             if not widget.testAttribute(Qt.WA_NativeWindow):
                 widget.setAttribute(Qt.WA_NativeWindow, True)

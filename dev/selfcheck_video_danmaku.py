@@ -212,21 +212,19 @@ def check_moved_overlay_refresh(app):
     assert wall._quick_danmaku_layer is None, 'Caption refresh cannot depend on enabled Quick danmaku'
     try:
         with patch('ddm.widgets.QCursor.pos', return_value=tile.video.mapToGlobal(tile.video.rect().center())), \
-                patch.object(tile.stream_badge, 'repaint', wraps=tile.stream_badge.repaint) as live, \
-                patch.object(tile.title_badge, 'repaint', wraps=tile.title_badge.repaint) as title, \
+                patch.object(tile.info_rail, 'repaint', wraps=tile.info_rail.repaint) as rail, \
                 patch.object(tile.controls, 'repaint', wraps=tile.controls.repaint) as controls:
             tile.set_controls_visible(True)
             tile._control_hover_timer.stop()
             app.processEvents()
             assert tile.controls.isVisible() and tile.stream_badge.isVisible() and tile.title_badge.isVisible()
-            live.reset_mock()
-            title.reset_mock()
+            rail.reset_mock()
             controls.reset_mock()
             for _ in range(3):
                 tile.move(tile.x() + 5, tile.y() + 5)
-            assert not live.called and not title.called and not controls.called
+            assert not rail.called and not controls.called
             app.processEvents()
-            assert live.call_count == title.call_count == controls.call_count == 1, \
+            assert rail.call_count == controls.call_count == 1, \
                 'Move bursts must repaint caption text and controls once at the final position'
     finally:
         wall.close()
@@ -1107,7 +1105,7 @@ def check_settings(app):
         assert not {"滚动速度", "顶部显示区域"}.intersection(labels)
         assert {box.accessibleName() or box.text() for box in page.findChildren(QCheckBox)} == {
             '显示弹幕栏字号滑块', '联动调整', '显示 B 站舰队标识', '显示消息来源的主播头像', '按来源为发言者昵称着色',
-            '进入直播间时加载历史弹幕', '显示历史弹幕分隔线',
+            '进入直播间时加载历史弹幕', '显示历史弹幕分隔线', '发送前自动佩戴本房粉丝牌',
             '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放', 'OBS 窗口采集兼容',
             '关闭后保留直播格', '浮窗毛玻璃', '浮窗弹幕发送栏', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
             '本房粉丝牌过滤', '直播荣耀过滤', '启用特看', '启用独立规则', '主播', '房管', '舰长', '提督', '总督'}, \

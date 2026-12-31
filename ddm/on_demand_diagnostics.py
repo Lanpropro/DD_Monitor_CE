@@ -19,7 +19,8 @@ from PySide6.QtWidgets import QApplication
 from .live_diagnostics import LiveDiagnostics, SPECIALTIES
 
 WINDOW_DRAG_MODES = ('main-window-drag', 'main-window-drag-maximized')
-TIMED_MODES = ('playback', 'sidebar-performance', 'danmaku-float', 'main-window-observe', *WINDOW_DRAG_MODES, *SPECIALTIES)
+TIMED_MODES = ('playback', 'sidebar-performance', 'danmaku-float', 'gift-panel',
+               'main-window-observe', *WINDOW_DRAG_MODES, *SPECIALTIES)
 
 
 def folder_snapshot(sidebar):
@@ -276,6 +277,9 @@ class DiagnosticEndpoint(QObject):
                 elif request['mode'] == 'danmaku-float':
                     from .danmaku_float_diagnostics import DanmakuFloatTrace
                     observer = DanmakuFloatTrace(self.window, emit, done, seconds)
+                elif request['mode'] == 'gift-panel':
+                    from .gift_panel_diagnostics import GiftPanelProbe
+                    observer = GiftPanelProbe(self.window, emit, done, seconds)
                 elif request['mode'] == 'dock-hover':
                     from .dock_hover_diagnostics import DockHoverTrace
                     observer = DockHoverTrace(self.window, emit, done)

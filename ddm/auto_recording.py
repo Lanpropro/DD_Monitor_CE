@@ -4,7 +4,8 @@ from datetime import datetime
 
 from . import media_sources
 from .bili_workers import RecordingStreamResolver
-from .recording_schedule import ALL_WEEK, has_open_start, matches_recording_title, plan_window
+from .recording_schedule import (ALL_WEEK, has_open_start, matches_recording_title,
+                                 normalize_title_keywords, plan_window)
 from .recording_session import BackgroundRecordingSource
 from .streamer_defaults import monitored_streamers, recording_policy, room_defaults
 
@@ -14,6 +15,7 @@ class AutoRecording:
         self.host = host
         self.settings_key = None
         self.attempted = {}
+        self.skipped_titles = set()
         self.failed_to_start = set()
         self.room_details = {}
         self._watched_ids = set()
@@ -97,7 +99,8 @@ class AutoRecording:
 
     def controls_room(self, room_id):
         profile = room_defaults(self.host.settings, room_id)
-        return ((profile.get('monitor_live') is True and recording_policy(profile) == 'live')
+        return ((str(room_id) not in self.skipped_titles and profile.get('monitor_live') is True
+                 and recording_policy(profile) == 'live')
                 or self.source_for(str(room_id)) is not None)
 
     def watched_rooms(self):
@@ -134,17 +137,20 @@ class AutoRecording:
         schedule_changed = self.tick(config_changed=True, refresh=False)
         rooms = self.monitored_rooms()
         for tile, recording in tuple(host._pending_capture.items()):
-            if recording and str(tile.room.get('room_id')) in rooms:
+            if (recording and str(tile.room.get('room_id')) in rooms
+                    and str(tile.room.get('room_id')) not in self.skipped_titles):
                 host._pending_capture.pop(tile, None)
                 host._restore_capture_quality(tile)
         for source, session in tuple(host.recorder.sessions.items()):
             background = isinstance(source, BackgroundRecordingSource)
             if (background and source.scheduled_end is None and session.room_id not in rooms
                     and not self._finishing_paused_capture(session)
-                    or not background and session.recording and session.room_id in rooms):
+                    or not background and session.recording and session.room_id in rooms
+                    and session.room_id not in self.skipped_titles):
                 host.recorder.stop(source)
         self.attempted = {room: started for room, started in self.attempted.items()
                           if room in rooms or room in self.active_windows}
+        self.skipped_titles.intersection_update(self.attempted)
         watched = set(self.watched_rooms())
         self.room_details = {room: details for room, details in self.room_details.items() if room in watched}
         changed = self._sync_settings_key(rooms) or watched != self._watched_ids or schedule_changed
@@ -161,7 +167,9 @@ class AutoRecording:
         host = self.host
         if host._closing:
             return {}
+        previously_skipped = self.skipped_titles.copy()
         self.tick(now=now, refresh=False, config_changed=True)
+        self.skipped_titles.intersection_update(self.attempted)
         rooms = {**self.monitored_rooms(),
                  **{room_id: self.planned_rooms[room_id] for room_id in self.active_windows}}
         self._sync_settings_key(rooms)
@@ -180,15 +188,20 @@ class AutoRecording:
                     details['live'] = bool(info['live'])
         for source, session in tuple(host.recorder.sessions.items()):
             info = status.get(session.room_id, {})
+            if (isinstance(source, BackgroundRecordingSource) and info.get('live_known', True)
+                    and info.get('live') and info.get('title')):
+                source.room['title'] = info['title']
             if (isinstance(source, BackgroundRecordingSource) and session.room_id not in rooms
                     and not session.stopping and info.get('live_known', True) and info.get('live') is False):
                 host.recorder.stop(source, confirmed_offline=True)
+        excluded = normalize_title_keywords(host.settings.get('recording_skip_title'))
         for room_id, profile in rooms.items():
             info = status.get(room_id)
             if not info or not info.get('live_known', True) or 'live' not in info:
                 continue
             if not info['live']:
                 self.attempted.pop(room_id, None)
+                self.skipped_titles.discard(room_id)
                 self.failed_to_start.discard(room_id)
                 source = self.source_for(room_id)
                 if source is not None:
@@ -221,11 +234,17 @@ class AutoRecording:
                     self.attempted[room_id] = previous or started
                     continue
                 self.attempted.pop(room_id)
+                self.skipped_titles.discard(room_id)
                 source = self.source_for(room_id)
                 if source is not None:
                     host.recorder.stop(source, confirmed_offline=True)
             existing = tuple(host.recorder.sessions.values())
             if any(session.room_id == room_id and session.recording and session.stopping for session in existing):
+                continue
+            if excluded and matches_recording_title(info.get('title'), excluded):
+                # Skip this broadcast, not future live sessions. Never stop an existing recording.
+                self.attempted[room_id] = started
+                self.skipped_titles.add(room_id)
                 continue
             if not matches_recording_title(info.get('title'), profile.get('recording_title_keywords', ())):
                 continue
@@ -248,6 +267,11 @@ class AutoRecording:
                     self.started_open_windows[room_id] = window[0]
             else:
                 self.failed_to_start.add(room_id)
+        changed = previously_skipped ^ self.skipped_titles
+        if changed:
+            for tile in getattr(getattr(host, 'wall', None), 'tiles', ()):
+                if str(tile.room.get('room_id')) in changed:
+                    host.capture_control.sync_tile_recording(tile)
         return faces
 
     def resolve_source(self, session):

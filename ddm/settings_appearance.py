@@ -15,7 +15,7 @@ class AppearanceSettingsPage(QWidget):
     modeChanged = Signal(str)
     materialChanged = Signal(dict)
 
-    def __init__(self, settings, parent=None, skin_controller=None):
+    def __init__(self, settings, parent=None, skin_controller=None, *, defer_parts=False):
         super().__init__(parent)
         self.setObjectName("SettingsPage")
         outer = QVBoxLayout(self)
@@ -32,11 +32,11 @@ class AppearanceSettingsPage(QWidget):
         layout.setSpacing(18)
         layout.addLayout(_page_head("外观", ""))
         self.sections = SettingsColumns(content)
-        colors = SettingsSection('主题与颜色')
+        colors = SettingsSection('主题与颜色', self.sections)
         colors.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         colors.grid.addWidget(QLabel('界面主题'), 0, 0)
         self.mode_control = SegmentedControl(
-            (("dark", "深色"), ("light", "浅色"), ("system", "跟随系统")))
+            (("dark", "深色"), ("light", "浅色"), ("system", "跟随系统")), parent=colors)
         self.mode_control.setMinimumWidth(260)
         self.buttons = self.mode_control.buttons
         self.group = self.mode_control.group
@@ -58,19 +58,19 @@ class AppearanceSettingsPage(QWidget):
         colors.grid.addWidget(icon_label, 1, 0)
         colors.grid.addWidget(self.app_icon_control, 1, 1, Qt.AlignRight)
         from .settings_theme_editor import SettingsThemeEditor
-        fonts = SettingsSection('字体与显示')
+        fonts = SettingsSection('字体与显示', self.sections)
         fonts.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
-        self.theme_editor = measure('appearance.theme-editor', SettingsThemeEditor, settings, font_grid=fonts.grid)
+        self.theme_editor = measure('appearance.theme-editor', SettingsThemeEditor, settings, colors, font_grid=fonts.grid)
         self.theme_editor.changed.connect(self._preferences_changed)
         colors.grid.addWidget(self.theme_editor, 2, 0, 1, 2)
         self.sections.add_section('theme', colors)
         self.sections.add_section('fonts', fonts)
         from .settings_material_editor import SettingsMaterialEditor
-        self.material_editor = measure('appearance.material-editor', SettingsMaterialEditor, settings, content)
+        self.material_editor = measure('appearance.material-editor', SettingsMaterialEditor, settings, self.sections)
         self.material_editor.changed.connect(self._emit_material)
         self.material_editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.sections.add_section('material', self.material_editor)
-        controls = SettingsSection('控制栏')
+        controls = SettingsSection('控制栏', self.sections)
         controls.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         controls.grid.setColumnStretch(0, 1)
         controls.grid.setColumnStretch(1, 0)
@@ -92,6 +92,17 @@ class AppearanceSettingsPage(QWidget):
         self.windowed_auto_hide_controls.setEnabled(self.windowed_transparent_controls.isChecked())
         self.sections.add_section('controls', controls)
         layout.addWidget(self.sections)
+        self._parts_setup = settings, skin_controller
+        if defer_parts:
+            self.hide()
+        else:
+            self.finish_parts()
+
+    def finish_parts(self):
+        settings, skin_controller = self._parts_setup
+        del self._parts_setup
+        content = self.scroll.widget()
+        layout = content.layout()
         from .skin_settings import PartSettings, SkinSettings
         self.parts_editor = None
         if skin_controller is not None:
@@ -113,10 +124,11 @@ class AppearanceSettingsPage(QWidget):
         previous = self.mode_control.blockSignals(True)
         self.mode_control.setValue(mode)
         self.mode_control.blockSignals(previous)
-        # Qt keeps the hidden popup's stylesheet palette across theme changes.
-        view = self.app_icon_control.view()
-        view.style().unpolish(view)
-        view.style().polish(view)
+        # Qt keeps a hidden popup's palette. Calling view() before first use creates it.
+        if self.app_icon_control._popup_prepared:
+            view = self.app_icon_control.view()
+            view.style().unpolish(view)
+            view.style().polish(view)
 
     def _choose(self, mode):
         self.sync(mode)

@@ -68,6 +68,25 @@ def check_level_alignment():
                 assert abs(top - bottom) <= 1, (level, size, dpr, top, bottom)
 
 
+def check_guard_outside_medal():
+    for dpr in (1, 1.25, 1.5, 1.75, 2):
+        for palette in ((), ('#F02030C0', '#3050F0C0', '#FFFF00', '#E0FFD0')):
+            def chip(guard):
+                return _medal_chip('小月亮', '25', '#256BBC', 17, dpr=dpr,
+                                   palette=palette, guard=guard).toImage()
+
+            plain, captain = chip(0), chip(3)
+            assert not plain.pixelColor(0, 0).alpha()
+            assert plain.pixelColor(round(4 * dpr), round(dpr)).alpha() > 128
+            start = captain.width() - plain.width()
+            assert start - captain.height() >= round(2 * dpr)
+            assert all(not captain.pixelColor(start - 2, y).alpha()
+                       for y in range(captain.height()))
+            # Translating the gradient can round a channel by a couple of units.
+            badge = captain.copy(start, 0, plain.width(), plain.height())
+            assert max(abs(a - b) for a, b in zip(badge.constBits(), plain.constBits(), strict=True)) <= 3
+
+
 def check_yahei_alignment(app):
     if sys.platform != 'win32':
         return
@@ -239,6 +258,7 @@ def main():
         assert app.platformName() == 'offscreen'
     theme.apply('dark')
     check_level_alignment()
+    check_guard_outside_medal()
     panel = DanmakuPanel()
     panel.setAttribute(Qt.WA_ShowWithoutActivating)
     panel.setWindowFlag(Qt.WindowDoesNotAcceptFocus)

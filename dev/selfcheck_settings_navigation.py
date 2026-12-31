@@ -153,6 +153,7 @@ class GuideTests(unittest.TestCase):
 
 
 class CurrentReleaseMarks(unittest.TestCase):
+    @patch.dict('ddm.feature_marks.FEATURES', announcement='improved')
     def test_announcement_and_import_share_parent_receipts(self):
         from types import SimpleNamespace
         from PySide6.QtCore import Signal
@@ -191,14 +192,24 @@ class CurrentReleaseMarks(unittest.TestCase):
     def test_shared_receipts_and_lazy_labels(self):
         from ddm.feature_mark_ui import MarksOverlay
         from ddm.feature_marks import FeatureMarks, PAGES, FEATURES, BATCH
-        self.assertEqual(BATCH, 'v1.1.7-r0')
+        self.assertEqual(BATCH, 'v1.1.8-r0')
+        from types import SimpleNamespace
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        host.recorder = SimpleNamespace(history=object())
         settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot())
-        dialog = SettingsDialog(settings, {}, preview=True)
+        dialog = SettingsDialog(settings, {}, host, preview=True)
         self.addCleanup(dialog.deleteLater)
         dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        plugins = QWidget(dialog)
+        plugins.segments = SimpleNamespace(buttons={'installed': QPushButton(plugins)})
+        updates = QWidget(dialog)
+        updates.check = QPushButton(updates)
+        dialog._page_factories[PAGE_INDEX['plugins']] = lambda: plugins
+        dialog._page_factories[PAGE_INDEX['updates']] = lambda: updates
         dialog.show()
         marks = dialog.navigation.feature_marks
-        for page in ('playback', 'danmaku', 'notifications', 'tray'):
+        for page in ('recording', 'danmaku', 'notifications', 'plugins', 'updates'):
             dialog.nav.setCurrentRow(PAGE_INDEX[page])
             labels = {x.entries[0]: x for x in dialog.stack.currentWidget().findChildren(MarksOverlay)}
             self.assertEqual(set(labels), set(PAGES[page]), page)
@@ -208,8 +219,30 @@ class CurrentReleaseMarks(unittest.TestCase):
                 marks.seen(key)
                 self.assertFalse(item.colors)
             self.assertFalse(marks.dots(PAGES[page]))
-        self.assertEqual(FEATURES.keys() - marks.read, {'announcement', 'import_follow'})
+        self.assertEqual(FEATURES.keys() - marks.read, {'import_follow'})
         dialog.close()
+
+    def test_embedded_recording_replacement_and_shared_update_page(self):
+        from ddm.feature_mark_ui import MarksOverlay, bind_page_marks
+        from ddm.feature_marks import FeatureMarks, PAGES
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        marks = FeatureMarks(host, {})
+        dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, host, preview=True, hosted=True)
+        bind_page_marks(dialog, marks)
+        first = dialog.recording_page
+        expected = set(PAGES['recording']) - {'recording_history'}
+        self.assertEqual({x.entries[0] for x in first.findChildren(MarksOverlay)}, expected)
+        dialog._replace_recording_settings_page(first, first.values())
+        labels = {x.entries[0]: x for x in dialog.recording_page.findChildren(MarksOverlay)}
+        self.assertEqual(set(labels), expected)
+        marks.seen('recording_files')
+        self.assertFalse(labels['recording_files'].colors)
+        updates = QWidget(host)
+        updates.check = QPushButton(updates)
+        for _ in range(2):
+            dialog.pageCreated.emit(PAGE_INDEX['updates'], updates)
+        self.assertEqual(len(updates.check.findChildren(MarksOverlay)), 1)
 
 
 class FeatureMarkTests(unittest.TestCase):
@@ -669,6 +702,10 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('发送栏')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['danmaku'], '弹幕浮窗', '浮窗弹幕发送栏'))
+        for term in ('自动佩戴', '自动换牌', '切换粉丝牌'):
+            search.setText(term)
+            self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                             (PAGE_INDEX['danmaku'], 'B 站弹幕发送', '发送前自动佩戴本房粉丝牌'))
         search.setText('最低直播荣耀等级')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['danmaku'], '屏蔽管理', '最低直播荣耀等级'))

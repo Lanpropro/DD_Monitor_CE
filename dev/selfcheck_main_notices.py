@@ -1276,8 +1276,14 @@ class MainNoticesTests(unittest.TestCase):
                         manager._poll()
                         self.assertEqual(messages, ['主播甲 开始录制'])
                         center = window.sidebar.notification_button.center
-                        self.assertEqual([entry.message for entry in center.entries], messages)
+                        folder = Path(directory).resolve()
+                        self.assertEqual([entry.message for entry in center.entries],
+                                         [f'主播甲 开始录制，保存到 {folder}'])
                         self.assertEqual(len(window._notices), 1)
+                        self.assertEqual(window._result_notice.action.text(), '打开文件夹')
+                        with patch('PySide6.QtGui.QDesktopServices.openUrl', return_value=True) as opened:
+                            center.entries[0].callback()
+                            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), folder)
                         session = manager.sessions[tile]
                         session.close_chunk()
                         session.retry_at = 0.001
@@ -1286,6 +1292,50 @@ class MainNoticesTests(unittest.TestCase):
                 finally:
                     manager.sessions.clear()
                     manager.timer.stop()
+
+    def test_interrupted_recordings_show_once_after_window_opens(self):
+        from ddm.recording_history import RecordingHistory
+        from ddm.recording_history_page import RecordingHistoryPage
+        from ddm.recording_session import _Session
+        from selfcheck_recording import FakeTile
+        folder = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        path = folder / 'history.json'
+        data = RecordingHistory(path)
+        for room_id in ('101', '102'):
+            session = _Session(FakeTile('主播', room_id, 'local'), {}, True, folder)
+            session.active_pattern = folder / '主播_1700000000000000000_1_%05d.mp4'
+            data.track(session)
+        data.start_failed({'room_id': '103'}, '未开始录制')
+        data.close()
+        with patch('ddm.recording.RecordingHistory', side_effect=lambda _: RecordingHistory(path)):
+            window = self.window([])
+        self.wait_for_events(100)
+        notice = window._result_notice
+        self.assertTrue(notice.isVisible())
+        self.assertEqual(notice.action.text(), '查看录制历史')
+        center = window.sidebar.notification_button.center
+        self.assertIn('2 条录制异常', center.entries[-1].message)
+        self.assertEqual(center.entries[-1].kind, 'warning')
+        dialog = window._create_settings_dialog()
+        dialog.show()
+        with patch.object(window, '_local_settings_dialog', dialog, create=True):
+            QTest.mouseClick(notice.action, Qt.LeftButton)
+            self.wait_for_events(100)
+            self.assertEqual(dialog.nav.currentRow(), dialog.PAGE_INDEX['recording'])
+            history = dialog.recording_page.history_page
+            self.assertIsInstance(history, RecordingHistoryPage)
+            self.assertTrue(history.isVisible() and not history.isWindow())
+            self.assertEqual(history._current()['room_id'], '102')
+            history.back_button.click()
+            self.assertFalse(history.isVisible())
+            center.entries[-1].callback()
+            self.assertTrue(history.isVisible())
+        dialog.reject()
+        window.hide()
+        window.show()
+        self.wait_for_events(100)
+        self.assertEqual(sum('录制异常' in entry.message for entry in center.entries), 1)
+        self.assertFalse(window.recorder.history.startup_ids)
 
     def test_recording_status_has_no_unrelated_browser_action(self):
         room = {'room_id': '1001', 'uname': '主播甲'}

@@ -39,6 +39,12 @@ class PartPreparationTests(unittest.TestCase):
             changed = Signal()
             override, error = None, ''
 
+        class WindowShows(QObject):
+            def eventFilter(self, widget, event):
+                if event.type() == QEvent.Show and isinstance(widget, QWidget) and widget.isWindow():
+                    shown.append(widget)
+                return False
+
         with tempfile.TemporaryDirectory() as temporary, patch.object(config, 'REPO', temporary), \
                 patch('ddm.skin_preview.SkinPreview.capture_interface'):
             folder = Path(temporary) / 'utils/skins'
@@ -58,15 +64,62 @@ class PartPreparationTests(unittest.TestCase):
             controller = owner.skin_controller = Controller(owner)
             controller.window, controller.layer = owner, Layer(owner)
             page = professional = None
+            # A label shown before joining its layout can briefly become a native window.
+            shown = []
+            observer = WindowShows()
+            APP.installEventFilter(observer)
             try:
-                page = PartSettings(owner, embedded=True)
+                with patch('ddm.settings_layout.SettingsColumns.refresh_section') as refresh:
+                    page = PartSettings(owner, embedded=True)
+                    refresh.assert_not_called()
+                self.assertNotIn(page.asset_status, shown)
+                self.assertTrue(page.asset_status.isHidden())
+                self.assertFalse(page.fields)
+                self.assertTrue(page.save_changes())
+                self.assertEqual(page.preview.personal['settings']['image'], str((folder / 'old.png').resolve()))
+                with patch.dict(owner.settings, skin_parts={}), patch.object(Path, 'resolve') as resolve:
+                    self.assertTrue(page._update_preview())
+                    self.assertEqual(page.preview.personal, {})
+                    owner.settings['skin_parts'] = {'settings': {'hover': {'background': '#112233'}}}
+                    self.assertTrue(page._update_preview())
+                    self.assertEqual(page.preview.personal, owner.settings['skin_parts'])
+                    resolve.assert_not_called()
+                    owner.settings['skin_parts'] = {'settings': {'background': 'invalid'}}
+                    self.assertFalse(page._update_preview())
+                with patch.object(page.sections, 'refresh_section', wraps=page.sections.refresh_section) as refresh:
+                    page._select_part('settings')
+                    refresh.assert_called_once_with('controls')
                 self.assertEqual(set(page.fields), {'image', 'icon'})
+                image_button = page.asset_buttons['image']
+                page._select_part('background')
                 page._select_part('settings')
+                self.assertIs(page.asset_buttons['image'], image_button)
+                self.assertEqual(page.preview.personal['settings']['image'], str((folder / 'old.png').resolve()))
+                self.assertFalse(page.asset_status.isHidden())
                 self.assertFalse(page._drafts)
                 page.fields['image'][1].setText('new.png')
                 self.assertTrue(page.save_changes())
                 self.assertEqual(owner.settings['skin_parts']['settings'], {**style, 'image': 'new.png'})
+                dialog = SettingsDialog(owner.settings, {}, owner, preview=True, hosted=True)
+                try:
+                    dialog.auto_save.start()
+                    dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
+                    inline = dialog.appearance_page.parts_editor
+                    self.assertFalse(inline.fields)
+                    dialog.show()
+                    inline._select_part('settings')
+                    self.assertTrue(inline.asset_buttons['image'].isVisible())
+                    dialog.auto_save.timer.stop()
+                    inline.fields['image'][0].setChecked(False)
+                    self.assertTrue(dialog.auto_save.timer.isActive())
+                    dialog.auto_save.flush()
+                    self.assertNotIn('image', owner.settings['skin_parts']['settings'])
+                finally:
+                    dialog.auto_save.stop()
+                    dialog.deleteLater()
                 professional = PartSettings(owner, professional=True)
+                self.assertNotIn(professional.page_title, shown)
+                self.assertFalse(professional.page_title.isHidden())
                 self.assertEqual(set(professional.fields),
                                  {'background', 'foreground', 'border_color', 'border_width', 'radius', 'image', 'icon'})
                 professional._select_part('settings')
@@ -74,6 +127,7 @@ class PartPreparationTests(unittest.TestCase):
                 self.assertTrue(professional.save_changes())
                 self.assertEqual(owner.settings['skin_parts']['settings']['radius'], 18)
             finally:
+                APP.removeEventFilter(observer)
                 for widget in (page, professional, owner):
                     if widget is not None:
                         widget.deleteLater()
@@ -81,11 +135,41 @@ class PartPreparationTests(unittest.TestCase):
 
 
 class HostedGeneralTests(unittest.TestCase):
-    def test_first_paint_prepares_hidden_surface_and_reuses_appearance_without_visiting(self):
+    def test_detached_editors_release_early_only_without_pending_result_actions(self):
+        from types import SimpleNamespace
+        from ddm.settings_host import SettingsHost
+
+        closed = []
+        host = SimpleNamespace(window=SimpleNamespace(_close_settings_host=lambda: closed.append(True)))
+        for save, entry in ((object(), None), (None, lambda: None), (None, None)):
+            host.pending_apply, host.recording_settings_entry = save, entry
+            SettingsHost.handle(host, {'kind': 'host-detached'})
+            self.assertEqual(len(closed), int(save is None and entry is None))
+
+    def test_only_foreground_page_switch_skips_native_reactivation(self):
+        from ddm.settings_process import _needs_activation
+
+        dialog = QWidget()
+        with patch.object(dialog, 'isActiveWindow', return_value=True) as active:
+            self.assertTrue(_needs_activation(dialog, 'appearance'))
+            dialog.show()
+            self.assertFalse(_needs_activation(dialog, 'appearance'))
+            self.assertTrue(_needs_activation(dialog, None))
+            with patch.object(QApplication, 'activeModalWidget', return_value=QWidget()):
+                self.assertTrue(_needs_activation(dialog, 'recording'))
+            active.return_value = False
+            self.assertTrue(_needs_activation(dialog, 'recording'))
+            active.return_value = True
+            dialog.showMinimized()
+            self.assertTrue(_needs_activation(dialog, 'appearance'))
+        dialog.close()
+
+    def test_first_paint_prepares_only_surface_and_first_visit_builds_appearance_once(self):
         from types import SimpleNamespace
         from ddm.settings_host import SettingsHost
         owner = QWidget()
         owner.plugins = SimpleNamespace(enabled=None, _platform_owner={}, _removed=set())
+        owner._available_update = None
         owner.settings = dict(config.DEFAULT_SETTINGS)
         owner._create_settings_dialog = lambda *args, **kw: SettingsDialog(*args, preview=True, **kw)
         client = SimpleNamespace(_send=lambda message: None)
@@ -109,9 +193,82 @@ class HostedGeneralTests(unittest.TestCase):
             self.assertFalse(host.embedded)
             self.assertEqual(host.values(), before)
             self.assertNotIn(index, host.dialog._loaded_pages)
+            self.assertEqual(created, [])
+            host.dialog.nav.setCurrentRow(index)
+            self.assertEqual(len(created), 1)
+            self.assertIs(host.dialog._loaded_pages[index], created[0])
+            host.dialog.nav.setCurrentRow(PAGE_INDEX['general'])
+            host.dialog.nav.setCurrentRow(index)
             self.assertEqual(len(created), 1)
             self.assertIs(host.dialog.appearance_page, created[0])
-            self.assertEqual(len(created), 1)
+        finally:
+            host.close()
+            owner.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_editor_first_visit_yields_before_layout_and_discards_stale_requests(self):
+        from types import SimpleNamespace
+        from ddm.host_mcp import dispatch
+        from ddm.settings_host import SettingsHost
+
+        owner = QWidget()
+        owner.plugins = SimpleNamespace(enabled=None, _platform_owner={}, _removed=set())
+        owner._available_update = None
+        owner.settings = dict(config.DEFAULT_SETTINGS)
+        owner._create_settings_dialog = lambda *args, **kw: SettingsDialog(*args, preview=True, **kw)
+        sent = []
+        host = SettingsHost(owner, SimpleNamespace(_send=sent.append), dict(settings={}, shortcuts={}))
+        appearance, recording = PAGE_INDEX['appearance'], PAGE_INDEX['recording']
+
+        def request(index, token):
+            host.handle(dict(kind='host-page', index=index, request=token, settings={}, size=(800, 600)))
+
+        def replies():
+            return [item['request'] for item in sent if item['kind'] == 'host-ready']
+
+        def editor_visible():
+            with patch('ddm.host_mcp.settings_state', return_value=dict(page='recording', visible=True)):
+                request = dict(protocol=1, mode='host-mcp', action='settings_state')
+                return dispatch(owner, request)['editor_visible']
+
+        try:
+            owner._settings_host = host
+            host._prepare_surface()
+            host.embedded = True
+            request(appearance, 1)
+            page = host.dialog._staged_editors[appearance]
+            self.assertFalse(page.isVisible())
+            self.assertNotIn(appearance, host.dialog._loaded_pages)
+            self.assertEqual(replies(), [])
+            request(recording, 2)
+            self.assertIn(recording, host.dialog._staged_editors)
+            self.assertNotIn(recording, host.dialog._loaded_pages)
+            self.assertFalse(editor_visible())
+            self.assertEqual(replies(), [])
+            host.handle(dict(kind='host-find-setting', index=recording, section='storage', label='保存目录'))
+            deadline = time.monotonic() + 1
+            while not replies() and time.monotonic() < deadline:
+                QTest.qWait(5)
+            self.assertEqual(replies(), [2])
+            self.assertNotIn(appearance, host.dialog._loaded_pages)
+            self.assertIn(recording, host.dialog._loaded_pages)
+            self.assertEqual(host.dialog.nav.currentRow(), recording)
+            self.assertFalse(editor_visible())
+            with patch.object(host.dialog, '_reveal_search_result') as reveal:
+                host.handle(dict(kind='host-attached', request=2, size=(800, 600)))
+                reveal.assert_called_once_with(recording, 'storage', '保存目录')
+            self.assertTrue(editor_visible())
+            request(appearance, 3)
+            self.assertEqual(replies(), [2])
+            deadline = time.monotonic() + 1
+            while len(replies()) < 2 and time.monotonic() < deadline:
+                QTest.qWait(5)
+            self.assertEqual(replies(), [2, 3])
+            self.assertIs(host.dialog._loaded_pages[appearance], page)
+            host.handle(dict(kind='host-hidden'))
+            host._present_page(recording, 2)
+            self.assertEqual(replies(), [2, 3])
+            self.assertEqual(host.dialog.nav.currentRow(), -1)
         finally:
             host.close()
             owner.deleteLater()
@@ -419,6 +576,28 @@ class SettingsPreparationTests(unittest.TestCase):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_close_capture_keeps_only_protocol_names(self):
+        class Endpoint:
+            def handle(self, message):
+                return message['kind']
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'close.jsonl'
+            probe = SettingsProbe(path)
+            names = ['host-cancel', 'host-flush', 'host-flushed', 'host-detached', 'result']
+            try:
+                probe.wrap(Endpoint, 'handle', trace_each=True)
+                endpoint = Endpoint()
+                for kind in names + ['private-kind']:
+                    self.assertEqual(endpoint.handle(dict(kind=kind, changes='private-value')), kind)
+            finally:
+                probe.stop()
+            content = path.read_text(encoding='utf-8')
+            self.assertNotIn('private-', content)
+            records = [json.loads(line) for line in content.splitlines()]
+            self.assertEqual([r.get('message') for r in records if r['phase'] == 'settings-call'],
+                             names + [None])
+
     def test_interaction_capture_records_repeated_calls_and_delayed_ticks(self):
         class Example:
             def interact(self, private_value):

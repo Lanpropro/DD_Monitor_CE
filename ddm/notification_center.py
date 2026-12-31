@@ -650,6 +650,12 @@ class NotificationCenter(QFrame):
                 self.reposition()
         return False
 
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.LeftButton
+                and self.button.rect().contains(self.button.mapFromGlobal(event.globalPosition().toPoint()))):
+            self.setAttribute(Qt.WA_NoMouseReplay)
+        super().mousePressEvent(event)
+
     def reposition(self):
         owner = self.button.window()
         bounds = owner.screen().availableGeometry()
@@ -664,12 +670,12 @@ class NotificationCenter(QFrame):
         below = bounds.bottom() - anchor.y() - 12
         upwards = dock and (above >= 120 or above > below)
         x = max(left, min(top.x()+8 if dock else anchor.x()-width, right-width))
-        height = min(self._preferred_height(), max(120, above if upwards else below))
+        height = min(self._preferred_height(width), max(120, above if upwards else below))
         self.resize(width, height)
         y = top.y()-height-8 if upwards else anchor.y()
         self.move(x, max(bounds.top()+12, min(y, bounds.bottom()-height-12)))
 
-    def _preferred_height(self):
+    def _preferred_height(self, width):
         layout = self.layout()
         margins = layout.contentsMargins()
         height = margins.top() + margins.bottom() + self.heading.sizeHint().height() + layout.spacing()
@@ -680,11 +686,20 @@ class NotificationCenter(QFrame):
             return height + self.empty.minimumHeight()
         row_height = 54 + 2 * self.fontMetrics().lineSpacing()
         if self.tabs.value() == 'announcements':
-            row_height = max(row_height, 116)
-        # Two buttons and the subtitle must be reachable without scrolling a single card.
-        card_space = sum(max(0, row.minimumHeight() + self.list_layout.spacing() - row_height)
-                         for entry, row in self.rows.items() if entry.card)
-        return min(480, height + count * row_height + card_space)
+            return min(480, height + count * max(row_height, 116))
+
+        # The scrollbar always occupies space. Measure at the incoming width,
+        # including wrapped text and action rows, before resizing the popup.
+        width -= margins.left() + margins.right() + self.scroll.verticalScrollBar().sizeHint().width()
+        heights = []
+        for entry, row in reversed(self.rows.items()):
+            if entry.kind != 'announcement':
+                heights.append(row.layout().totalHeightForWidth(width))
+                if len(heights) == 4:
+                    break
+        content = sum(heights) + self.list_layout.spacing() * (len(heights) - 1)
+        # Keep the existing minimum space for one or two short text notices.
+        return height + max(min(count, 2) * row_height, content)
 
     def paintEvent(self, event):
         with QPainter(self) as painter:

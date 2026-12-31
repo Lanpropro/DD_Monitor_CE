@@ -6,6 +6,7 @@ import time
 import uuid
 from pathlib import Path
 from .recording_output import clip_export_error
+from .recording_names import recording_path
 from .recording_session import SaveTask, _Session
 
 
@@ -50,6 +51,10 @@ class RecordingReplay:
         for part in host._delete_after_exports - protected:
             part.unlink(missing_ok=True)
             host._delete_after_exports.discard(part)
+        if host._recovered_parts:
+            from .recording_recovery import remove_recovered
+            for part in host._recovered_parts.keys() - protected:
+                remove_recovered(part, host._recovered_parts.pop(part))
 
     def prune_cache(self, session: _Session, *, prune_seconds) -> None:
         """把纯缓存会话的分段裁到「最近 N 分钟」。
@@ -121,6 +126,7 @@ class RecordingReplay:
         ffmpeg_path = ffmpeg_binary
         _adopt_process = adopt_process
         _FFMPEG_FLAGS = creation_flags
+        reserved = None
         try:
             if full:
                 saved = session.save_recording(parts)
@@ -135,6 +141,8 @@ class RecordingReplay:
                     host._say(session.recording_message("saved", saved), session.room)
                     return True
             if not parts:
+                if full and type(session) is _Session:
+                    host.history.finish(session.history_id, error='没有可导出的完整分段')
                 host._say(f"{session.name} 没有可导出的录制分段", session.room)
                 return False
             primary = session.folder  # 当前录制固定使用启动时选定的目录
@@ -143,6 +151,8 @@ class RecordingReplay:
             folder = primary if full else primary / "replays"
             folder.mkdir(parents=True, exist_ok=True)
             if shutil.disk_usage(folder).free < needed + reserve * 1024 * 1024:
+                if full and type(session) is _Session:
+                    host.history.finish(session.history_id, error='导出空间不足，清理磁盘后可重新导出')
                 if feedback is not None:
                     feedback(False, '录像目录可用空间不足')
                 else:
@@ -152,11 +162,27 @@ class RecordingReplay:
             if getattr(session, 'catalog_metadata', False):
                 platform = str(session.room.get('platform') or ('bilibili' if session.room_id.isdigit() else session.room_id.partition(':')[0]) or '直播')
                 name = '_'.join([session.name[:24], platform[:12], str(session.room.get('title') or '直播')[:24], session.room_id[:18]])
-            result = output_path(folder, name + ("_回放" if not full else ""),
-                                 session.extension)
+            ordinary = full and type(session) is _Session
+            template = session.settings.get('recording_name_template') if ordinary else ''
+            if isinstance(template, str) and template.strip():
+                try:
+                    reserved = recording_path(folder, template, name=session.name, room_id=session.room_id,
+                                              title=session.room.get('title'), seq=session.output_sequence,
+                                              started_at=session.output_timestamp or session.created_at,
+                                              extension=session.extension, default_name=name)
+                except (ValueError, OSError) as error:
+                    host._say(f'文件名模板无法使用，改用原命名：{error}', session.room)
+            result = reserved or output_path(folder, name + ("_回放" if not full else ""),
+                                             session.extension)
+            if ordinary:
+                host.history.exporting(session.history_id, result, name)
             playlist = result.with_suffix(".concat.txt")
             command = [ffmpeg_path(session.settings), "-y", "-hide_banner", "-loglevel",
                        "warning", *session.export_input(parts, playlist), "-c", "copy"]
+            if ordinary and session.history_id:
+                command += ['-progress', 'pipe:2']
+            if ordinary and host.settings.get('recording_segment_by_title') and session.room.get('title'):
+                command += ['-metadata', 'title=' + str(session.room['title']).replace('\x00', '')]
             if session.extension in ("mp4", "mov"):
                 command += ["-movflags", "+faststart"]
             command += [str(result)]
@@ -165,12 +191,16 @@ class RecordingReplay:
                 process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                            stdout=subprocess.DEVNULL, stderr=handle,
                                            creationflags=_FFMPEG_FLAGS)
+            reserved = None
             _adopt_process(process)         # 导出同样是后台活，别跟游戏抢盘
             host.exports.append((process, result, parts, full))
             host._export_rooms[result] = dict(session.room)
             task = (session.save_task if host._exiting and full == session.recording
                     else SaveTask(host._export_rooms[result], full, feedback=feedback))
             task.start(result, needed)
+            if ordinary:
+                task.history_id = session.history_id
+                task.xml = session.take_xml()
             host.export_tasks[result] = task
             if getattr(session, 'catalog_metadata', False):
                 host._export_info[result] = {'room': dict(session.room), 'title': session.room.get('title') or session.name,
@@ -179,6 +209,13 @@ class RecordingReplay:
                 host._say(f"正在导出{'录制' if full else '即时回放'}：{result}", session.room)
             return True
         except OSError as error:
+            if full and type(session) is _Session:
+                host.history.finish(session.history_id, error=f'无法启动导出：{error}')
+            if reserved is not None:
+                try:
+                    reserved.unlink(missing_ok=True)
+                except OSError:
+                    pass
             if feedback is not None:
                 feedback(False, clip_export_error(error))
             else:

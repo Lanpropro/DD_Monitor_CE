@@ -62,7 +62,7 @@ def child(action):
     class AutomatedDialog(original):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            if action in ('save', 'theme'):
+            if action in ('save', 'theme', 'streamer-defaults'):
                 assert not self.isVisible() and not self._auto_save_enabled
                 print(settings_process.PREFIX + json.dumps({'kind': 'built',
                     'volume': self.general_page.volume_slider.value()}), flush=True)
@@ -109,6 +109,9 @@ def child(action):
                 index = self.PAGE_INDEX['streamer_defaults']
                 self.nav.setCurrentRow(index)
                 page = self._loaded_pages[index]
+                assert viewing.rooms == page.rooms and set(page.rooms) == {'1001', 'fixture:7'}
+                assert page.rooms['1001']['name'] == 'Fixture' and page.rooms['1001']['live']
+                assert self.danmaku_page.bili_levels._rooms == {'1001': page.rooms['1001']}
                 for room_id in ('1001', 'fixture:7'):
                     picker = page.picker
                     index = next(picker.model.index(row, column)
@@ -439,18 +442,26 @@ def check_worker(app, action):
             process_pid = client.process.processId()
             assert pid != os.getpid()
             initial = dict(config.DEFAULT_SETTINGS, default_volume=42, seen_update_versions={'app': '0.5.1'})
-            if action == 'save':
-                prepared = client._snapshot(initial, {}, rooms)
+            if action in ('save', 'streamer-defaults'):
+                prepared = client._snapshot(initial, {}, rooms if action == 'save' else {})
                 client._send(dict(prepared, kind='prepare'))
                 wait(app, lambda: any(m['kind'] == 'built' for m in messages))
                 assert not grant.called and not client.visible and not saves
+            if action == 'streamer-defaults':
+                rooms['1001']['live'] = True
             context = {'panel': {'size': [800, 450], 'cards': [{'message': '', 'collapsed': False}]}}
-            client.open(initial, {}, context, streamer_rooms=rooms)
+            client.open(initial, {}, context, streamer_rooms=rooms, requested_at=time.perf_counter())
             client.open(initial, {})  # Pending/visible clicks must not recreate the window.
             assert grant.call_count == 2 and all(call.args == (pid,) for call in grant.call_args_list)
             wait(app, lambda: any(m['kind'] == 'result' for m in messages))
             assert not failures and not client.visible
             assert sum(m['kind'] == 'painted' for m in messages) == 1
+            if action in ('save', 'streamer-defaults'):
+                metrics = client.opening_metrics
+                assert metrics['prepared'] == ('reused' if action == 'save' else 'refreshed-rooms')
+                assert 0 <= metrics['context_ms'] <= metrics['sent_ms']
+                assert metrics['received_ms'] <= metrics['built_ms'] <= metrics['bound_ms']
+                assert metrics['bound_ms'] <= metrics['paint_ms'] <= metrics['ready_ms']
             clean = action.startswith(('clean-', 'revert-'))
             assert bool(saves) == (not clean)
             if saves:
@@ -492,17 +503,23 @@ def check_worker(app, action):
                 assert maximum < 0.15, maximum
                 assert len(ticks) > 60, len(ticks)
                 print(f'Worker busy 600ms: host maximum heartbeat gap {maximum * 1000:.1f}ms')
-            if action == 'save':
+            if action in ('save', 'streamer-defaults'):
                 assert [m['volume'] for m in messages if m['kind'] == 'built'] == [42]
             # Closing and reopening uses the same prewarmed process.
             messages.clear()
             if action == 'save':
                 prepared['settings']['default_volume'] = 18
+            elif action == 'streamer-defaults':
+                prepared['streamer_rooms'] = {'1001': {'name': 'Old', 'followed': True, 'live': False},
+                                              '1002': {'name': 'Removed', 'followed': True}}
+            if action in ('save', 'streamer-defaults'):
                 client._send(dict(prepared, kind='prepare'))
             client.open(initial, {}, context, streamer_rooms=rooms)
             wait(app, lambda: any(m['kind'] == 'result' for m in messages))
             if action == 'save':
                 assert [m['volume'] for m in messages if m['kind'] == 'built'] == [18, 42]
+            elif action == 'streamer-defaults':
+                assert [m['volume'] for m in messages if m['kind'] == 'built'] == [42]
             assert client.process.processId() == process_pid
             assert next(m['pid'] for m in messages if m['kind'] == 'painted') == pid
         finally:
@@ -585,6 +602,7 @@ def check_native_zorder(app):
     overlay.setAttribute(Qt.WA_NativeWindow)
     overlay.show()
     client = settings_process.SettingsProcess(host)
+    client.autoSaveRequested.connect(lambda message: client._send({'kind': 'auto-saved', 'error': ''}))
     messages = []
     client.received.connect(messages.append)
     command = (sys.executable, [str(Path(__file__).resolve()), '--worker-check', 'zorder'])
@@ -1244,10 +1262,32 @@ def check_host_application(app, action='save', *, installed_controls=False):
             if 'sidebar_platform_logos' in window.settings:
                 assert window.settings['sidebar_platform_logos'] is False
                 assert window.sidebar.show_platform_logos is False
+            check_host_stack_release(window, client)
             assert not Path(config.CONFIG_PATH).exists(), 'NO_SAVE must protect test state'
         finally:
             window.close()
             wait(app, lambda: client.process.state() == QProcess.NotRunning)
+
+
+def check_host_stack_release(window, client):
+    from shiboken6 import isValid
+    from ddm.settings_host import SettingsHost
+
+    for prepared in (False, True):
+        session = SettingsHost(window, client, {'settings': {}, 'shortcuts': window.shortcuts})
+        dialog, stack = session.dialog, session.stack
+        if prepared:
+            session._prepare_surface()
+        parent = None if prepared else dialog.content
+        assert stack.parentWidget() is parent
+        update = dialog.update_page
+        assert update.parentWidget() is stack
+        session.close()
+        assert isValid(stack) and stack.parentWidget() is parent, 'Closing must not reparent the settings tree'
+        assert update.parentWidget() is window and not update.stopping
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        assert not any(isValid(obj) for obj in (stack, dialog, session))
+        assert isValid(update) and window._get_update_page(window.settings) is update
 
 
 def check_navigation_reuse(app, window, client, messages):
@@ -1450,9 +1490,7 @@ def check_nonblocking_online_close(app):
         entered, release = threading.Event(), threading.Event()
         callback = Mock()
         dialog = SettingsDialog(config.DEFAULT_SETTINGS, {})
-        page = online_ui.AppUpdatePage(config.DEFAULT_SETTINGS, dialog) if update else online_ui.OnlinePage(dialog)
-        if not update:
-            dialog._loaded_pages[PAGE_INDEX['plugins']] = SimpleNamespace(store_page=page)
+        page = online_ui.AppUpdatePage(config.DEFAULT_SETTINGS, dialog) if update else dialog.plugin_page.store_page
         def operation(cancelled, progress):
             entered.set()
             release.wait(3)

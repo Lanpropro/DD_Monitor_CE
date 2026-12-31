@@ -10,6 +10,10 @@ from .playback_badges import BADGE_HEIGHT
 from .widget_support import TILE_BAR_HEIGHT, _repolish, rounded_pixmap
 
 
+# A new player surface can already carry the correct mask, even with no cache key.
+_REAPPLY_VIDEO_MASK = object()
+
+
 class TilePresentation:
     def __init__(self, host):
         self.host = host
@@ -181,8 +185,7 @@ class TilePresentation:
         for corner in host.video_corners:
             if not visible_only or corner.isVisible():
                 corner.raise_()
-        for widget in (host.controls, host.stream_badge, host.title_badge,
-                       host.time_badge, host.intimacy_bar, host.spinner,
+        for widget in (host.controls, host.info_rail, host.intimacy_bar, host.spinner,
                        host.pause_overlay, host.bottom):
             if not visible_only or widget.isVisible():
                 widget.raise_()
@@ -230,12 +233,12 @@ class TilePresentation:
         if drawing is not None and drawing.handle.isVisible():
             widgets += (drawing.handle,)
         paths, translucent_badges = [], []
-        for badge in (host.stream_badge, host.title_badge, host.time_badge):
+        for badge in host.info_rail.sections:
             if badge.isVisible():
                 if badge.property('transparentPlaybackBadge'):
                     translucent_badges.append(badge)
                 else:
-                    paths.append((badge, badge.badge_path))
+                    paths.append((badge, badge.danmaku_mask_path))
         # Qt-composited top buttons sit above the Quick window in native z-order.
         if host.controls.isVisible() and not host.controls.qt_composited:
             paths.extend((host.controls, path) for path in self.top_control_paths())
@@ -366,7 +369,7 @@ class TilePresentation:
         # on release so the existing moved-text repair remains in effect.
         host._move_repaint_pending = host._interactive_resize
         queued = queued or host._interactive_resize
-        for widget in (host.video_danmaku, host.stream_badge, host.title_badge, host.time_badge,
+        for widget in (host.video_danmaku, host.info_rail,
                        host.controls, host.intimacy_bar, host.spinner,
                        host.pause_overlay, host.volume_feedback, host.bottom):
             if widget.isVisible():
@@ -415,7 +418,7 @@ class TilePresentation:
             host.volume_feedback.center_in(host.video.geometry())
         return inset, video_height
 
-    def layout_areas(self, *, visible_overlays_only=False) -> None:
+    def layout_areas(self, *, visible_overlays_only=False, defer_restack=False) -> None:
         """统一摆放：视频区、浮标、控制条、信息条。"""
         host = self.host
         if getattr(host, '_presentation_changing', False):
@@ -446,6 +449,7 @@ class TilePresentation:
                 extensions.layout_timeline()
                 host._bottom_layout_signature_value = None
             host.controls.hide()
+            host.info_rail.hide()
             host.controls.set_fullscreen(False)
             host.intimacy_bar.hide()
             host.intimacy_bar.set_fullscreen(False)
@@ -474,7 +478,7 @@ class TilePresentation:
         host.controls.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
         host.intimacy_bar.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
         overlay = fullscreen or windowed_overlay
-        for badge in (host.stream_badge, host.title_badge, host.time_badge):
+        for badge in host.info_rail.sections:
             if bool(badge.property('transparentPlaybackBadge')) != overlay:
                 badge.setProperty('transparentPlaybackBadge', overlay)
                 badge.refresh_theme()
@@ -517,6 +521,8 @@ class TilePresentation:
         elif not fullscreen:
             host.bottom.show()
         host._layout_cover()
+        if defer_restack:
+            return
         wall_layout = getattr(host.parentWidget(), 'layout_control', None)
         if host._interactive_resize:
             # Resizing existing HWNDs preserves their stacking order. Keep the
@@ -533,45 +539,13 @@ class TilePresentation:
             host.raise_overlays()
 
     def layout_hover_badges(self) -> None:
-        host = self.host
-        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
-        host.stream_badge.move(origin.x() + 10, origin.y() + 8)
-        host._layout_controls()
+        self.host._layout_controls()
         self.layout_status_badges()
 
     def layout_status_badges(self) -> None:
         host = self.host
-        video_right = host.video.geometry().right() + 1
-        # 第一行要同时站得下「LIVE 浮标」和「控制条」，控制条永远钉在右上角。
-        # 以前是让控制条折到第二行去给浮标腾地方，结果它跑出了右上角、还压在
-        # 画面中间的封面文字上（用户报的「竖屏格子右上角按钮错位」）。现在反过来
-        # 让浮标让位：先收起人数（浮标变短），实在不够再整个收起来。
-        # 浮标的宽度和显隐只由 _sync_stream_badge() 决定 —— 别在这里再写一套
-        # 「if overlay: setVisible(...)」，那样 overlay 收起来时它就不受控了
-        # （放不下的浮标会一直露着，压住右上角控制条）。
-        show_stream = host._sync_stream_badge()
-        gap = 6
-        row_y = host.stream_badge.y()
-        controls = self.top_control_area()
-        controls_left = video_right - 10 if controls.y() - row_y > 12 else controls.x()
-        limit = controls_left - 8
-        x = host.stream_badge.x() + (host.stream_badge.width() + gap if show_stream else 0)
-        room = limit - x
-        min_title_width = 110
-        elapsed = host._elapsed_visible()
-        show_title = (bool(host.room.get('uname')) and room >= min_title_width
-                      and host._overlay_visible and not host.property('pictureInPicture'))
-        if show_title:
-            alongside_time = room - host.time_badge.width() - gap
-            host.title_badge.set_max_width(alongside_time if elapsed and alongside_time >= min_title_width else room)
-            host.title_badge.move(x, row_y)
-            x += host.title_badge.width() + gap
-        host.title_badge.setVisible(show_title)
-        show_time = elapsed and x + host.time_badge.width() <= limit
-        if show_time:
-            host.time_badge.move(x, row_y)
-        host.time_badge.setVisible(show_time)
-        self.layout_intimacy_bar(row_y, video_right)
+        row_y = host.info_rail.arrange(self.top_control_area())
+        self.layout_intimacy_bar(row_y, host.video.geometry().right() + 1)
 
     def layout_intimacy_bar(self, row_y, video_right) -> None:
         host = self.host
@@ -585,32 +559,6 @@ class TilePresentation:
         bar.set_tile_geometry(x, row_y + BADGE_HEIGHT + ROW_GAP,
                               bar.width(), BADGE_HEIGHT)
         bar.set_wanted(wanted)
-
-    def sync_stream_badge(self) -> bool:
-        """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
-
-        返回「浮标露出来了没有」。
-
-        第一行右边是控制条（画质 / 重连 / 关闭）—— 它是操作入口，必须钉在右上角，
-        跑掉了就点不准。所以空间不够时让浮标让位：先收起人数（`set_compact`），
-        再不够就整个收起来。
-
-        注意别再用「格子够不够宽放下浮标自己」来判定：浮标放得下、加上控制条就
-        不一定放得下，那正是控制条被挤到第二行的原因。
-
-        **可见性只在这里决定**：以前好几处各设各的（`set_room` / `_refresh_badge` /
-        `set_controls_visible`），漏一处就会出现「放不下却还露着」；`_layout_areas`
-        那句还带了个 `if self._overlay_visible`，overlay 收起来时干脆不设，浮标就
-        一直保持默认的可见。
-        """
-        host = self.host
-        width = host.video.width() if host.property('videoAdapted') else host.width()
-        room = width - 10 - self.top_control_area().width() - 12 - 10
-        host.stream_badge.set_compact(host.stream_badge.full_width() > room)
-        visible = (not host.property('pictureInPicture') and host._overlay_visible and bool(host.room.get("room_id"))
-                   and host.stream_badge.width() <= room)
-        host.stream_badge.setVisible(visible)
-        return visible
 
     def refresh_fitted_corners(self) -> None:
         if self.host.property('videoAdapted'):
@@ -637,14 +585,18 @@ class TilePresentation:
                                    VideoCorner(host, right=True, bottom=True))
         area = host.video.geometry()
         for corner in host.video_corners:
-            corner.align_to_video(area, fitted=adapted)
-            corner.setVisible(not square_corners and (adapted or not corner.bottom))
+            if square_corners or (corner.bottom and not adapted):
+                corner.hide()
+            else:
+                corner.align_to_video(area, fitted=adapted)
+                corner.show()
         round_bottom = adapted or host.bottom.windowed_overlay
         key = (host.video.width(), host.video.height(), host.devicePixelRatioF(),
                square_corners, round_bottom, adapted, int(host.video.internalWinId()))
         if key == host._video_mask_key and not host.video.mask().isEmpty():
             host._update_quick_danmaku_mask()
             return
+        refresh = host._video_mask_key is _REAPPLY_VIDEO_MASK
         host._video_mask_key = key
         path = QPainterPath()
         rect = QRectF(0, 0, max(1, host.video.width()), max(1, host.video.height()))
@@ -664,6 +616,11 @@ class TilePresentation:
                 bounds.addRect(rect)
                 path = path.united(stroke.createStroke(path)).intersected(bounds)
         clip = QRegion(path.toFillPolygon().toPolygon())
+        # A forced refresh must reapply even an identical mask to the new
+        # native output. Do that here, once the final geometry is known.
+        if refresh:
+            host.video.clearMask()
+            host.video_danmaku.clearMask()
         host.video.setMask(QRegion(rect.toAlignedRect()) if adapted else clip)
         host.video_danmaku.setMask(clip)
         for corner in host.video_corners:
@@ -717,9 +674,9 @@ class TilePresentation:
     def refresh_overlay_masks(self) -> None:
         """所有原生浮层都要重新换算遮罩，文字不变时 Qt 不会自动更新它。"""
         host = self.host
-        host._video_mask_key = host._controls_mask_key = host._cover_key = None
-        for widget in (host.video, host.video_danmaku, host.controls, host.stream_badge,
-                       host.title_badge, host.time_badge, host.intimacy_bar):
+        host._video_mask_key = _REAPPLY_VIDEO_MASK
+        host._controls_mask_key = host._cover_key = None
+        for widget in (host.controls, host.info_rail, host.intimacy_bar):
             mask = widget.mask()
             widget.clearMask()
             if not mask.isEmpty():

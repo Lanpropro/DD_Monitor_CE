@@ -202,6 +202,11 @@ def main():
             dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
             assert not dialog.nav.item(SettingsDialog.PAGE_INDEX['plugins']).data(Qt.UserRole + 1)
             assert dialog._plugin_update_dot.isHidden()
+            assert not dialog.plugin_page.store_page.buttons
+            with patch.object(dialog.plugin_page.store_page, 'open_catalog'):
+                dialog.show()
+                dialog.plugin_page.tabs.setCurrentIndex(1)
+                app.processEvents()
             assert dialog.plugin_page.store_page.buttons['fixture_update']._update_dot.isHidden()
             assert dialog.plugin_page.store_page.buttons['fixture_update'].property('storeEnabled')
             dialog.reject()

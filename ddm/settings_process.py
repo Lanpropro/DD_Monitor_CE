@@ -40,6 +40,14 @@ def host_layout_context(window):
     return context
 
 
+def _needs_activation(dialog, page):
+    from PySide6.QtWidgets import QApplication
+    # Raising an already active window can wait on its cross-process native
+    # child. Explicit gear clicks and modal prompts still need activation.
+    return (not page or not dialog.isVisible() or dialog.isMinimized()
+            or not dialog.isActiveWindow() or QApplication.activeModalWidget() is not None)
+
+
 def _activate_dialog(dialog):
     from PySide6.QtWidgets import QApplication
     from .settings_performance import measure
@@ -93,9 +101,11 @@ class SettingsProcess(QObject):
         self.pending = None
         self._focus_serial = 0
         self._opening = False
+        self.opening_metrics = {}
         self.current_page = None
         self.worker_pid = None
         self.window_hwnd = 0
+        self._awaiting_bounds = False
         self.occlusion = QRect()
         self.start_timer = QTimer(self)
         self.start_timer.setSingleShot(True)
@@ -163,11 +173,15 @@ class SettingsProcess(QObject):
             snapshot = self._snapshot(host.settings, host.shortcuts, host.settings_control.streamer_rooms())
             self._send(dict(snapshot, kind='prepare'))
 
-    def open(self, settings, shortcuts, sc_preview_context=None, *, streamer_rooms=None, page=None):
+    def open(self, settings, shortcuts, sc_preview_context=None, *, streamer_rooms=None, page=None, requested_at=None):
         if self.closing or self.focus(page):
             return
         started = time.perf_counter()
+        self.opening_metrics = {}
         self.pending = dict(self._snapshot(settings, shortcuts, streamer_rooms), kind='open', page=page)
+        if requested_at is not None:
+            self.pending['requested_at'] = requested_at
+            self.opening_metrics['context_ms'] = round((started - requested_at) * 1000, 2)
         from .tile_menu_sources import menu_plugins
         self.pending['tile_menu_plugins'] = menu_plugins(getattr(self.parent(), 'plugins', None))
         self.pending['guide_progress'] = guide_progress(self.parent())
@@ -234,6 +248,8 @@ class SettingsProcess(QObject):
         if self.pending is not None:
             _allow_foreground(self.worker_pid)
             self._send(self.pending)
+            if 'requested_at' in self.pending:
+                self.opening_metrics['sent_ms'] = round((time.perf_counter() - self.pending['requested_at']) * 1000, 2)
             self.pending = None
             self.visible = True
             self.window_hwnd = 0
@@ -278,12 +294,16 @@ class SettingsProcess(QObject):
                     else:
                         self._open_pending()
             elif kind == 'window' and self.visible and not self.closing:
+                # The HWND is still hidden. Wait for the first bounds before
+                # remapping overlays, otherwise every bar is shown then clipped.
                 self.window_hwnd = int(message['hwnd'])
-                self._set_occlusion(self.occlusion, force=True)
+                self._awaiting_bounds = True
             elif kind == 'selected-page' and self.visible and not self.closing:
                 self.current_page = message['page']
-            elif kind == 'occlusion' and not self.closing:
-                self._set_occlusion(QRect(*message['rect']) if message['rect'] else QRect())
+            elif kind == 'occlusion' and self.visible and not self.closing:
+                # Even the first empty report (minimized on Show) releases the pending suppression.
+                first, self._awaiting_bounds = self._awaiting_bounds, False
+                self._set_occlusion(QRect(*message['rect']) if message['rect'] else QRect(), force=first)
             elif kind == 'auto-save' and not self.closing:
                 self.autoSaveRequested.emit(message)
             elif kind in ('streamer-quality', 'viewing-medals') and not self.closing:
@@ -292,6 +312,8 @@ class SettingsProcess(QObject):
                 self.reopenRequested.emit(message['page'])
             elif kind == 'painted':
                 self._end_opening()
+            elif kind == 'interactive' and self.visible and not self.closing:
+                self.opening_metrics.update(message['timings'])
             elif kind == 'result':
                 self._end_opening()
                 started = _save_trace('host.result.received')
@@ -314,7 +336,7 @@ class SettingsProcess(QObject):
                 QTimer.singleShot(0, self, self._prepare)
             elif kind in ('host-general', 'host-page', 'host-screen', 'host-save', 'host-reset', 'host-attached',
                           'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store',
-                          'host-find-setting') and not self.closing:
+                          'host-find-setting', 'host-detached') and not self.closing:
                 started = _save_trace('host.save.received') if kind == 'host-save' else None
                 self.hostRequest.emit(message)
                 if started is not None:

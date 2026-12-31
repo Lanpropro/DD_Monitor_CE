@@ -11,7 +11,7 @@ from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES
 from .motion import AnimatedDialog
 from .wall_replay_settings import DEFAULT_SPEEDS, replay_speeds
 from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
-from .settings_layout import SettingsColumns, SettingsSection, refresh_grid_item, section_grid
+from .settings_layout import SettingsColumns, SettingsSection, refresh_grid_item, section_grid, settle_page_columns
 from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
 from .bili import BILI_CODECS
 from .streamer_defaults import entry_quality_choices, entry_quality_value
@@ -517,7 +517,7 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(limit_label, row + 2, 0)
         grid.addWidget(self.bili_viewing_stop_at_limit, row + 2, 1, Qt.AlignRight)
 
-        self.viewing_options = ViewingOptions(settings, streamer_rooms or {})
+        self.viewing_options = ViewingOptions(settings, streamer_rooms if streamer_rooms is not None else {})
         grid.addWidget(self.viewing_options, row + 3, 0, 1, 2)
         self.bili_viewing_scope.valueChanged.connect(self.viewing_options.set_scope)
 
@@ -679,11 +679,20 @@ class TraySettingsPage(QWidget):
         self.sections.add_section('input_menu', inputs, wide=True)
         self.input_menu = InputMenuEditor(settings.get('input_context_menu'))
         inputs.grid.addWidget(self.input_menu, 0, 0, 1, 2)
+        self.tile_menu.categories.resized.connect(self._settle_menu_groups)
         self.tile_menu.layoutChanged.connect(lambda: self._refresh_menu('menu'))
         for key, editor in (('tray_menu', self.tray_menu), ('input_menu', self.input_menu)):
             editor.layoutChanged.connect(lambda name=key: self._refresh_menu(name))
             editor.changed.connect(lambda name=key: self._refresh_menu(name))
         layout.addStretch(1)
+
+    def _settle_menu_groups(self):
+        # Release repaints the header immediately. Propagate the new row heights
+        # before that paint can center it in the old, expanded card.
+        self.tile_menu.categories.layout().activate()
+        self.tile_menu.layout().activate()
+        self.sections.refresh_section('menu')
+        settle_page_columns(self)
 
     def _refresh_menu(self, key):
         # Wait for the editor's new size hints before rebuilding the card's layout item.

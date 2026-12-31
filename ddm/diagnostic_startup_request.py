@@ -8,7 +8,7 @@ from uuid import uuid4
 
 
 SESSION_MODES = ('folders', 'responsiveness', 'notices', 'danmaku', 'drag',
-                 'douyu', 'douyu-deep', 'theme', 'fullscreen', 'tiles', 'dock-hover')
+                 'douyu', 'douyu-deep', 'theme', 'fullscreen', 'tiles', 'dock-hover', 'wall-repaint')
 SOURCE_MODES = ('responsiveness-profile', 'fullscreen-input', 'settings-scroll',
                 'settings-performance', 'control-swap', 'wall-replacement', 'sc',
                 'danmaku-motion', 'window-resize', 'window-dpi-profile', 'live-elapsed', 'youtube-login')

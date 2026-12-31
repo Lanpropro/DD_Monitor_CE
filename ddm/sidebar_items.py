@@ -14,6 +14,16 @@ class SidebarItems:
         self._monitored_rooms = set()
         self._recording_rooms = set()
         self._recording_states = {}
+        self._room_info = None
+
+    def bind_room_info(self, info):
+        self._room_info = info
+        info.medals.changed.connect(self._refresh_medals)
+        self._refresh_medals()
+
+    def _refresh_medals(self):
+        for item in self.host._items:
+            item.set_room_info(self._room_info)
 
     def set_monitored_rooms(self, room_ids) -> None:
         enabled = set(room_ids)
@@ -161,6 +171,8 @@ class SidebarItems:
         if room_id and room_id not in host.custom_order:
             host.custom_order.append(room_id)     # 新加的房间先排在自定义顺序最后
         item.drop_host = host                 # 列表内部拖动排序
+        if self._room_info is not None:
+            item.set_room_info(self._room_info)
         item.clicked.connect(host.roomSelected)
         item.openRequested.connect(host._open_follow_room)
         item.addRequested.connect(host.addToWallRequested)

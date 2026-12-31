@@ -272,6 +272,7 @@ RADIUS_SM = 4
 RADIUS_MD = 8
 RADIUS_LG = 12
 RADIUS_XL = 16
+RADIUS_MENU = 14
 
 SIDEBAR_WIDTH = 248
 SIDEBAR_RAIL_WIDTH = 60
@@ -1432,6 +1433,9 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
     font-size: 11px;
     font-weight: 600;
 }}
+#BadgeLive[cardMode="true"], #BadgeOff[cardMode="true"] {{
+    border-radius: {RADIUS_SM}px;
+}}
 #BadgeGhost {{
     background: rgba(12, 13, 16, 0.66);
     color: {TEXT2};
@@ -2164,10 +2168,9 @@ QListWidget#FollowList::indicator:checked {{
 }}
 
 QMenu {{
-    min-width: 188px;
     background: {ELEVATED};
     border: 1px solid {BORDER};
-    border-radius: 14px;
+    border-radius: {RADIUS_MENU}px;
     padding: 5px;
 }}
 QMenu::item {{

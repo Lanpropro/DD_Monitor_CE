@@ -210,6 +210,36 @@ class StreamPlaybackTests(unittest.TestCase):
         player.videoFitChanged.emit()
         self.tile.presentation_control.sync_video_fit.assert_called_once()
 
+    def test_wall_fit_updates_once_per_turn_and_ignores_retired_players(self):
+        host = self.host
+        host.settings['video_fit'] = True
+        tiles = [self.tile, Tile(host), Tile(host), Tile(host)]
+        host.wall.tiles = tiles
+        players = [Player(tile.video, host) for tile in tiles]
+        host.players.update(zip(tiles, players))
+        pending = []
+        with patch('ddm.stream_playback.QTimer.singleShot',
+                   side_effect=lambda delay, owner, callback: pending.append(callback)):
+            for player in players:
+                player.video_fits_16_9 = True
+                host.stream_playback.on_video_fit_changed(player)
+            host.stream_playback.on_video_fit_changed(players[0])
+            self.assertEqual(len(pending), 1)
+            for tile in tiles:
+                tile.presentation_control.sync_video_fit.assert_not_called()
+            pending.pop(0)()
+            tiles[0].presentation_control.sync_video_fit.assert_called_once()
+            tiles[1].presentation_control.sync_video_fit.assert_not_called()
+            host.players[tiles[1]] = Player(tiles[1].video, host)
+            while pending and not tiles[2].presentation_control.sync_video_fit.called:
+                pending.pop(0)()
+            tiles[1].presentation_control.sync_video_fit.assert_not_called()
+            tiles[2].presentation_control.sync_video_fit.assert_called_once()
+            host._closing = True
+            pending.pop(0)()
+            tiles[3].presentation_control.sync_video_fit.assert_not_called()
+            self.assertFalse(pending)
+
     def test_video_fit_uses_display_aspect_even_for_paused_players(self):
         from ddm.player import TilePlayer
 

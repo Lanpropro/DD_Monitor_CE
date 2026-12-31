@@ -14,7 +14,7 @@ class PartSettings(QDialog):
     def __init__(self, owner, parent=None, *, professional=False, embedded=False):
         from .skin_settings import SkinSettings
         super().__init__(parent)
-        from .skin_parts import PARTS, NUMBERS
+        from .skin_parts import PARTS
         from .skin_preview import BASIC_PARTS, GROUPS, SkinPreview
         self.owner = owner
         self.professional = professional
@@ -32,16 +32,19 @@ class PartSettings(QDialog):
             outer.setContentsMargins(0, 0, 0, 0)
             outer.setSpacing(6)
             self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        preview_panel = QWidget(self)
+            self.editor_card = SettingsSection('界面预览与分区样式', self)
+            self.editor_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+            self.sections = SettingsColumns(self.editor_card, respect_preference=False)
+        preview_panel = QWidget(self.sections if embedded else self)
         preview_column = QVBoxLayout(preview_panel)
         preview_column.setContentsMargins(0, 0, 0, 0)
         scenes = ('主界面', '设置页面', '菜单与提示' if professional else '布局预设')
         if embedded:
-            self.scenes = SegmentedControl(tuple(zip(('main', 'settings', 'popups'), scenes)))
+            self.scenes = SegmentedControl(tuple(zip(('main', 'settings', 'popups'), scenes)), parent=preview_panel)
             self.scenes.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             self.scenes.setAccessibleName('预览场景')
         else:
-            self.scenes = QTabBar()
+            self.scenes = QTabBar(preview_panel)
             self.scenes.setDrawBase(False)
             self.scenes.setStyleSheet('QTabBar {background: transparent;}'
                 'QTabBar::tab {background: palette(base); color: palette(text);'
@@ -50,7 +53,7 @@ class PartSettings(QDialog):
             for text in scenes:
                 self.scenes.addTab(text)
         preview_column.addWidget(self.scenes)
-        self.preview = measure('parts.preview', SkinPreview, self,
+        self.preview = measure('parts.preview', SkinPreview, preview_panel,
                                editable_parts=None if professional else BASIC_PARTS)
         if embedded:
             self.preview.setMinimumSize(320, 280)
@@ -60,27 +63,27 @@ class PartSettings(QDialog):
         if not professional:
             colors = QHBoxLayout()
             for key, (name, _dark, _light) in GROUPS.items():
-                label = QLabel('● ' + name)
+                label = QLabel('● ' + name, preview_panel)
                 label.setWordWrap(True)
                 colors.addWidget(label)
                 self.group_labels[key] = label
             preview_column.addLayout(colors)
-        legend = QLabel('点击彩色框选择区域；实线表示当前选择。\n空画面、顶部浮标和关注卡片不提供修改入口。')
+        legend = QLabel('点击彩色框选择区域；实线表示当前选择。\n空画面、顶部浮标和关注卡片不提供修改入口。', preview_panel)
         legend.setWordWrap(True)
         preview_column.addWidget(legend)
         legend.setVisible(not embedded)
         if not embedded:
             outer.addWidget(preview_panel, 3)
-        right_panel = QWidget(self) if embedded else None
+        right_panel = QWidget(self.sections) if embedded else self
         right = QVBoxLayout(right_panel) if embedded else QVBoxLayout()
         if embedded:
             right.setContentsMargins(0, 0, 0, 0)
-        self.page_title = QLabel('界面美化')
+        self.page_title = QLabel('界面美化', right_panel)
         self.page_title.setObjectName('SettingsTitle')
         right.addWidget(self.page_title)
         self.page_title.setVisible(not embedded)
         self.introduction = QLabel('点击预览图中的彩框编辑样式。' if embedded else
-                                  '点击左侧预览图中可修改部分 在下方自定义修改')
+                                  '点击左侧预览图中可修改部分 在下方自定义修改', right_panel)
         self.introduction.setObjectName('SettingsHint')
         self.introduction.setWordWrap(True)
         if embedded:
@@ -90,9 +93,6 @@ class PartSettings(QDialog):
         else:
             right.addWidget(self.introduction)
         if embedded:
-            self.editor_card = SettingsSection('界面预览与分区样式', self)
-            self.editor_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
-            self.sections = SettingsColumns(self.editor_card, respect_preference=False)
             for key, panel in (('preview', preview_panel), ('controls', right_panel)):
                 panel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
                 self.sections.add_section(key, panel)
@@ -100,20 +100,21 @@ class PartSettings(QDialog):
             outer.addWidget(self.editor_card)
         else:
             outer.addLayout(right, 2)
-        content = QWidget()
         if embedded:
+            content = QWidget(right_panel)
             right.addWidget(content)
         else:
             scroll = QScrollArea(self)
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.NoFrame)
             scroll.setMinimumWidth(350)
+            content = QWidget(scroll.viewport())
             scroll.setWidget(content)
             right.addWidget(scroll, 1)
         layout = QVBoxLayout(content)
         if embedded:
             layout.setContentsMargins(0, 0, 0, 0)
-        self.selection_title = QLabel()
+        self.selection_title = QLabel(content)
         self.selection_title.setObjectName('SettingsSectionTitle' if embedded else 'SettingsTitle')
         if embedded:
             selection = QHBoxLayout()
@@ -139,12 +140,11 @@ class PartSettings(QDialog):
         parameters = QVBoxLayout(self.parameter_box)
         parameters.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.parameter_box)
-        self.asset_status = QLabel()
+        self.asset_status = QLabel(self.parameter_box)
         self.asset_status.setObjectName('SettingsHint')
         self.asset_status.setWordWrap(True)
-        self.asset_status.setVisible(not professional)
         parameters.addWidget(self.asset_status)
-        self.variant = SelectControl(settings_popup=True)
+        self.variant = SelectControl(self.parameter_box, settings_popup=True)
         self.variant.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         for key, label in (('', '通用'), ('dark', '深色'), ('light', '浅色'),
                 ('hover', '悬停'), ('pressed', '按下'), ('checked', '选中'),
@@ -159,47 +159,23 @@ class PartSettings(QDialog):
             form.setHorizontalSpacing(0)
         self.fields = {}
         self.asset_buttons = {}
-        for key, label in (('background', '底色'), ('foreground', '文字颜色'),
-                ('border_color', '边框颜色'), ('border_width', '边框宽度'),
-                ('radius', '圆角'), ('image', '背景图片'), ('icon', '图标图片')):
-            if not professional and key not in ('image', 'icon'):
-                continue
-            check = QCheckBox(label)
-            row = QHBoxLayout()
-            if key in NUMBERS:
-                edit = QSpinBox()
-                edit.setRange(*NUMBERS[key])
-            else:
-                edit = QLineEdit()
-                edit.setPlaceholderText('#RRGGBB / #AARRGGBB' if key not in ('image', 'icon') else '导入本地图片')
-                edit.setReadOnly(key in ('image', 'icon'))
-            row.addWidget(edit)
-            if key in ('image', 'icon'):
-                button = SkinAssetDropArea()
-                button.setAutoDefault(False)
-                button.clicked.connect(lambda _checked=False, field=key: self._choose(field))
-                button.fileDropped.connect(lambda source, field=key: self._import_part_asset(field, source))
-                row.addWidget(button)
-                self.asset_buttons[key] = button
-            form.addRow(check, row)
-            self.fields[key] = (check, edit)
         parameters.addLayout(form)
-        self.status = QLabel('')
+        self.status = QLabel(content)
         self.status.setWordWrap(True)
         if professional:
             layout.addWidget(self.status)
         row = QHBoxLayout()
-        self.apply_button = QPushButton('应用并保存')
+        self.apply_button = QPushButton('应用并保存', right_panel)
         self.apply_button.setObjectName('PrimaryButton')
         self.apply_button.clicked.connect(self.apply_part)
-        self.reset_button = QPushButton('本分区跟随美化包／默认')
+        self.reset_button = QPushButton('本分区跟随美化包／默认', content)
         self.reset_button.setObjectName('IconButton')
         self.reset_button.clicked.connect(self.reset_part)
-        self.builtin_button = QPushButton('本分区使用软件默认')
+        self.builtin_button = QPushButton('本分区使用软件默认', content)
         self.builtin_button.setObjectName('IconButton')
         self.builtin_button.setAutoDefault(False)
         self.builtin_button.clicked.connect(self.use_builtin)
-        close = QPushButton('关闭')
+        close = QPushButton('关闭', right_panel)
         close.setObjectName('IconButton')
         close.clicked.connect(self.accept)
         defaults = QVBoxLayout() if embedded else QHBoxLayout()
@@ -236,14 +212,43 @@ class PartSettings(QDialog):
         owner.skin_controller.layer.frameReady.connect(self._update_background)
         from . import theme
         theme.signals().changed.connect(self._update_preview)
+        if professional or not embedded:
+            self._create_fields()
+        measure('parts.initial-selection', self.load_part)
+        self._update_background()
+
+    def _create_fields(self):
+        from .skin_parts import NUMBERS
+        for key, label in (('background', '底色'), ('foreground', '文字颜色'),
+                ('border_color', '边框颜色'), ('border_width', '边框宽度'),
+                ('radius', '圆角'), ('image', '背景图片'), ('icon', '图标图片')):
+            if not self.professional and key not in ('image', 'icon'):
+                continue
+            check = QCheckBox(label, self.parameter_box)
+            row = QHBoxLayout()
+            if key in NUMBERS:
+                edit = QSpinBox(self.parameter_box)
+                edit.setRange(*NUMBERS[key])
+            else:
+                edit = QLineEdit(self.parameter_box)
+                edit.setPlaceholderText('#RRGGBB / #AARRGGBB' if key not in ('image', 'icon') else '导入本地图片')
+                edit.setReadOnly(key in ('image', 'icon'))
+            row.addWidget(edit)
+            if key in ('image', 'icon'):
+                button = SkinAssetDropArea(self.parameter_box)
+                button.setAutoDefault(False)
+                button.clicked.connect(lambda _checked=False, field=key: self._choose(field))
+                button.fileDropped.connect(lambda source, field=key: self._import_part_asset(field, source))
+                row.addWidget(button)
+                self.asset_buttons[key] = button
+            self.form.addRow(check, row)
+            self.fields[key] = (check, edit)
         for check, edit in self.fields.values():
             check.toggled.connect(self._update_preview)
             if isinstance(edit, QSpinBox):
                 edit.valueChanged.connect(self._update_preview)
             else:
                 edit.textChanged.connect(self._update_preview)
-        measure('parts.initial-selection', self.load_part)
-        self._update_background()
 
     def keyPressEvent(self, event):
         if self.embedded:
@@ -297,7 +302,7 @@ class PartSettings(QDialog):
                       and key not in self._editable_fields()} | target
         try:
             values = self._draft_values(None if background else target)
-            self.preview.personal = validate_parts(values, Path(config.data_root())/'utils/skins')
+            self.preview.personal = validate_parts(values, Path(config.data_root()) / 'utils/skins')
         except (OSError, ValueError) as error:
             if not self.professional and self.preview.scene != 'main':
                 self.preview.capture_interface(self.owner)
@@ -334,7 +339,8 @@ class PartSettings(QDialog):
     def load_part(self):
         from .skin_parts import PARTS
         part = self.part.currentData()
-        if getattr(self, '_loaded_part', None) != part:
+        previous_part = getattr(self, '_loaded_part', None)
+        if previous_part != part:
             previous = self.variant.blockSignals(True)
             self.variant.setCurrentIndex(0)
             self.variant.blockSignals(previous)
@@ -348,6 +354,9 @@ class PartSettings(QDialog):
             self.scenes.setCurrentIndex(('main', 'settings', 'popups').index(self.preview.scene))
         self.scenes.blockSignals(blocked)
         self.selection_title.setText(self.part.currentText())
+        # The embedded background editor has no per-part fields until a hotspot is selected.
+        if not background and not self.fields:
+            self._create_fields()
         self.background_controls.setVisible(background)
         if self.embedded:
             self.background_controls.clear.setVisible(background)
@@ -385,7 +394,8 @@ class PartSettings(QDialog):
                            '修改后自动保存。' if self.embedded else
                            '预览已同步；点击应用并保存后生效。')
         self._update_preview()
-        if self.embedded:
+        # The first show will lay out the columns at their actual width.
+        if self.embedded and previous_part is not None:
             self._refresh_editor_layout()
 
     def _refresh_editor_layout(self):
@@ -421,11 +431,13 @@ class PartSettings(QDialog):
     def save_changes(self):
         if not self.professional and not self._drafts:
             part = self.part.currentData()
+            if part == 'background':
+                return True
             field = 'icon' if part.startswith('buttons.') else 'image'
             check, edit = self.fields[field]
             current = edit.text().strip() if check.isChecked() else None
             saved = self.owner.settings.get('skin_parts', {}).get(part, {}).get(field)
-            if part == 'background' or current == saved:
+            if current == saved:
                 return True
         if not self._update_preview():
             return False

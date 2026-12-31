@@ -53,7 +53,8 @@ class PluginDetailsPanel(QFrame):
 
     def refresh_action(self):
         store = self.page.store_page if self.installed_entry is not None else self.page
-        current = next((offer for offer in store._display_offers if offer['id'] == self.plugin_id), None)
+        offers = store.offers if self.installed_entry is not None else store._display_offers
+        current = next((offer for offer in offers if offer['id'] == self.plugin_id), None)
         if current is not None:
             self.offer = dict(current)
         author = str(self.offer.get('author') or '').strip().lstrip('@')

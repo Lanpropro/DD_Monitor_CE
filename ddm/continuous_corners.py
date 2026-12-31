@@ -30,6 +30,7 @@ _compiled = {}
 _roots = set()
 _ancestor_properties = set()
 _filter = None
+_repaint_trace = None
 _POPUP_GEOMETRY_EVENTS = (QEvent.Polish, QEvent.Resize, QEvent.Show, QEvent.StyleChange)
 _SURFACE_EVENTS = frozenset((*_POPUP_GEOMETRY_EVENTS, QEvent.DynamicPropertyChange, QEvent.ParentChange,
                              QEvent.EnabledChange, QEvent.Paint))
@@ -372,7 +373,7 @@ class SurfaceFilter(QObject):
         self.changing = False
         self.global_style = None
 
-    def values(self, widget, subcontrol='', overrides=None):
+    def values(self, widget, subcontrol='', overrides=None, *, sample=None):
         states = _states(widget)
         states.update(overrides or {})
         if self.global_style is None:
@@ -388,6 +389,8 @@ class SurfaceFilter(QObject):
         cached = self.cache.setdefault(widget, {})
         if key in cached:
             return cached[key]
+        if sample is not None:
+            sample['misses'] += 1
         result = {}
         for source in sources:
             by_id, by_type = _indexed(source)
@@ -419,8 +422,12 @@ class SurfaceFilter(QObject):
             if QApplication.platformName() == 'windows' and not widget.isVisible():
                 # The Win32 CS_DROPSHADOW follows the HWND's bounding box.
                 flags = widget.windowFlags()
-                if not flags & Qt.NoDropShadowWindowHint:
-                    widget.setWindowFlags(flags | Qt.NoDropShadowWindowHint)
+                hints = Qt.NoDropShadowWindowHint
+                if isinstance(widget, QMenu):
+                    # Windows needs a frameless menu for per-pixel alpha at the corners.
+                    hints |= Qt.FramelessWindowHint
+                if flags & hints != hints:
+                    widget.setWindowFlags(flags | hints)
                 widget.setAttribute(Qt.WA_TranslucentBackground)
             rect = widget.rect()
             translucent = widget.testAttribute(Qt.WA_TranslucentBackground)
@@ -463,9 +470,16 @@ class SurfaceFilter(QObject):
                 self.cache.pop(widget, None)
         elif kind == QEvent.Paint and not widget.property('customControlSurface'):
             observer = startup_timing.surface_observer
-            if observer is not None:
+            trace = _repaint_trace
+            if trace is not None:
+                sample = trace.surface(widget)
+            if observer is not None or trace is not None:
                 started = time.perf_counter()
-            values = self.values(widget)
+            if trace is None:
+                values = self.values(widget)
+            else:
+                values = self.values(widget, sample=sample)
+                resolved = time.perf_counter()
             adapted = widget.objectName() == 'Tile' and widget.property('videoAdapted')
             if adapted or (not widget.property('tileButton') and any(key.endswith('radius') for key in values)):
                 with QPainter(widget) as painter:
@@ -475,8 +489,12 @@ class SurfaceFilter(QObject):
                             # A native tile can repaint over its previous tinted pixels.
                             backdrop(widget, painter, event.rect())
                     _paint(painter, widget.rect(), values, widget.palette())
+            if observer is not None or trace is not None:
+                ended = time.perf_counter()
+            if trace is not None:
+                trace.paint(sample, values, started, resolved, ended)
             if observer is not None:
-                observer(widget, started, time.perf_counter())
+                observer(widget, started, ended)
             if isinstance(widget, QMenu) and widget.activeAction() is not None:
                 painter = QPainter(widget)
                 _paint(painter, widget.actionGeometry(widget.activeAction()),

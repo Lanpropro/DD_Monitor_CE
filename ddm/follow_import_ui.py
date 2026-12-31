@@ -296,6 +296,7 @@ class FollowImportDelegate(QStyledItemDelegate):
             status = ' · '.join(filter(None, (room.get('import_group'), room.get('import_source'))))
         else:
             status = room.get('legacy_status') or (
+                '尚未开通直播间' if room.get('no_live_room') else
                 '待识别' if not room.get('room_id') else '状态待刷新' if room.get('live_known') is False
                 else follow_live_label(room))
             if room.get('legacy_pin'):

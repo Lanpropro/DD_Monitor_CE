@@ -29,6 +29,7 @@ class FollowImportDialog(QDialog):
                  folder_creator=None, room_menu=False, channels=False, sidebar_avatars=None):
         super().__init__(parent)
         self.room_menu = room_menu
+        self.bili_lookup = None
         self.channels = channels
         self.setObjectName("FollowImportPage")
         self.setWindowTitle("导入频道" if channels else "导入关注")
@@ -237,11 +238,15 @@ class FollowImportDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self.bili_lookup:
+            self._update_header()
         if self._populating:
             self._populate_timer.start()
         self._avatar_timer.start()
 
     def hideEvent(self, event):
+        if self.bili_lookup:
+            self.bili_lookup.stop()
         self._populate_timer.stop()
         self._avatar_timer.stop()
         super().hideEvent(event)
@@ -356,7 +361,8 @@ class FollowImportDialog(QDialog):
             self.empty_label.setText('没有匹配的频道，请调整搜索或分组。')
             self.empty_label.setVisible(not shown)
             return
-        pending = sum(not room.get("room_id") for room in self.rooms)
+        no_room = sum(bool(room.get("no_live_room")) for room in self.rooms)
+        pending = sum(not room.get("room_id") for room in self.rooms) - no_room
         pending_chosen = sum(not room.get("room_id") for room in chosen)
         added = len(chosen) - pending_chosen
         parts = [f"已选 {len(chosen)} 位主播"]
@@ -365,7 +371,7 @@ class FollowImportDialog(QDialog):
         self.header.setText(" · ".join(parts))
         references = sum(bool(room.get("follow_account_ref")) for room in self.rooms)
         self.header.setToolTip(f"共 {len(self.rooms)} 个关注，当前显示 {shown} 个；"
-                               f"{len(self.rooms) - pending - references} 个直播间，{pending} 个待识别，"
+                               f"{len(self.rooms) - pending - references - no_room} 个直播间，{pending} 个待识别，"
                                f"{references} 个按账号关注")
         if pending_chosen and hasattr(self, "bili_read"):
             action = "添加并保存" if added else "保存待识别"
@@ -375,6 +381,8 @@ class FollowImportDialog(QDialog):
             action = f"添加 {added} 位主播"
         self.import_button.setText(action)
         self.import_button.setEnabled(bool(chosen))
+        if self.bili_lookup:
+            self.bili_lookup.sync(chosen)
         if self.room_menu:
             self.show_pending.setText(f"待识别 {pending}")
             self.show_pending.setVisible(bool(pending))
@@ -406,6 +414,7 @@ class FollowImportDialog(QDialog):
         if room.get('platform') and 'import_group' in room:
             return '　'.join(filter(None, (room['uname'], room['import_group'], room.get('import_source'))))
         status = room.get("legacy_status") or (
+            "尚未开通直播间" if room.get("no_live_room") else
             "直播间待识别" if not room.get("room_id") else
             "直播状态待刷新" if room.get("live_known") is False else
             follow_live_label(room))
@@ -441,6 +450,8 @@ class FollowImportDialog(QDialog):
         if not self.channels:
             if str(room["room_id"]) in self.existing:
                 badge = "已添加"
+            elif room.get("no_live_room"):
+                badge = "未开通"
             elif not room.get("room_id") and room.get("pending_import"):
                 badge = "已保存"
         flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
