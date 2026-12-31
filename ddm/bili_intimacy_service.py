@@ -136,6 +136,7 @@ class BiliIntimacyService:
     def __init__(self, host):
         self.host = host
         self.medals = MedalCatalog(host)
+        self.detail_key = None
         self.enabled = False
         self.login_required = False
         self._day_checks = []
@@ -254,6 +255,29 @@ class BiliIntimacyService:
         else:
             self.medals.request(cookies, reply)
 
+    def open_detail(self, key):
+        """Share an explicit medal read with the task row, even for sidebar-only rooms."""
+        cookies = bili._cookies()
+        self.sync_account(cookies)
+        if (not cookies.get('SESSDATA') or self.login_required or self._verification
+                or not self._has_medal(key)):
+            return
+        self.detail_key = key
+        entry = self.entries.setdefault(key, _Entry(target_uid=key[1]))
+        now = time.monotonic()
+        if (not entry.loading and not entry.liking and entry.action_refresh_at is None
+                and (entry.retry_at is None or now >= entry.retry_at)
+                and (entry.last_request_at is None or now - entry.last_request_at >= SHOW_REFRESH_MIN_SECONDS)):
+            self._start_load(key, entry, cookies)
+        if not self.timer.isActive():
+            self.timer.start()
+
+    def close_detail(self):
+        self.detail_key = None
+        if not self.enabled and not self._jobs:
+            self.timer.stop()
+            self.entries.clear()
+
     def refresh_queue(self):
         # Explicit sidebar refresh can discover medals lit on another device.
         if self.enabled and not self.login_required:
@@ -323,6 +347,12 @@ class BiliIntimacyService:
     def tick(self) -> None:
         """Drain results, refresh rows shown again and update their views."""
         if not self.enabled:
+            # The panel may read medal details without enabling watch reports or likes.
+            if self.detail_key or self._jobs:
+                self.sync_account(bili._cookies())
+                self._drain_results()
+            if not self.detail_key and not self._jobs:
+                self.close_detail()
             return
         cookies = dict(bili._cookies())
         self.sync_account(cookies)
@@ -382,6 +412,13 @@ class BiliIntimacyService:
                     entry.show_refresh_pending = False
             view = self._view_for(tile, entry, cookies, now, can_act)
             self._display(tile, bar, view)
+        detail = self.entries.get(self.detail_key)
+        if detail is not None:
+            used_keys.add(self.detail_key)
+            if (detail.action_refresh_at is not None and now >= detail.action_refresh_at
+                    and not detail.loading and not detail.liking and self._has_medal(self.detail_key)):
+                detail.action_refresh_at = None
+                self._start_load(self.detail_key, detail, cookies)
         for key in list(self.entries):
             if key not in used_keys:
                 entry = self.entries[key]
@@ -501,9 +538,11 @@ class BiliIntimacyService:
         No-op when disabled, loading, already liking, offline, signed out, or when
         the latest server snapshot has no actionable like task.
         """
+        self.request_room_like(self._identity(tile), tile.room.get('live'))
+
+    def request_room_like(self, identity, live):
         if not self.enabled or self.login_required or bili_request_policy.policy.verification_required():
             return
-        identity = self._identity(tile)
         cookies = dict(bili._cookies())
         self.sync_account(cookies)
         if not self._has_medal(identity):
@@ -513,7 +552,7 @@ class BiliIntimacyService:
             return
         progress = entry.progress
         if (progress is None or progress.like is None
-                or not progress.like.actionable or not tile.room.get('live')):
+                or not progress.like.actionable or not live):
             return
         if not (cookies.get('SESSDATA') and cookies.get('bili_jct')):
             return

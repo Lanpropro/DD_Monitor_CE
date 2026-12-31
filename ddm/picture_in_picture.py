@@ -1,6 +1,9 @@
 """A selected group of existing playback panes in one independent floating window."""
 import math
 import sys
+from contextlib import contextmanager
+
+from shiboken6 import isValid
 
 from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QRect, QRectF, QSignalBlocker, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QPainter, QPainterPath, QPen, QRegion, QShortcut
@@ -28,6 +31,81 @@ from .pip_picker import (RoomChoice, PictureInPictureDialog)
 
 
 from .pip_window import (PictureInPictureButton, PictureInPictureTools, PictureInPictureWindow)
+
+
+class _WallMountChanges(QObject):
+    # Reparenting a styled wall repeatedly resets and reapplies each child's
+    # font and palette. Only the final values matter before layout and show.
+    _kinds = frozenset((QEvent.FontChange, QEvent.PaletteChange))
+
+    def __init__(self, wall):
+        super().__init__()
+        self.widgets = {child for child in wall.findChildren(QWidget) if not child.isVisible()}
+        self.pending = {}
+
+    def eventFilter(self, widget, event):
+        kind = event.type()
+        if kind in self._kinds and widget in self.widgets:
+            self.pending[widget, kind] = None
+            return True
+        return False
+
+
+def _mount_wall(content, wall):
+    app = QApplication.instance()
+    changes = _WallMountChanges(wall)
+    app.installEventFilter(changes)
+    try:
+        content.insertWidget(0, wall, 1)
+    finally:
+        app.removeEventFilter(changes)
+        for widget, kind in changes.pending:
+            if isValid(widget):
+                QApplication.sendEvent(widget, QEvent(kind))
+
+
+@contextmanager
+def _defer_tile_layout(tiles):
+    # Reparenting delivers resize and show events before the wall has its final size.
+    previous = {tile: getattr(tile, '_presentation_changing', False) for tile in tiles}
+    for tile in previous:
+        tile._presentation_changing = True
+    try:
+        yield
+    finally:
+        for tile, changing in previous.items():
+            tile._presentation_changing = changing
+
+
+@contextmanager
+def _layout_after_transition(tiles):
+    with _defer_tile_layout(tiles):
+        yield
+    for tile in tiles:
+        tile._layout_areas()
+
+
+def _show_restored_wall(wall):
+    # Map the video HWNDs with their final wall geometry and clips. Only
+    # visibility-dependent stacking and overlay masks need the mapped windows.
+    sizes = {}
+    for tile in wall.tiles:
+        tile.presentation_control.layout_areas(defer_restack=True)
+        sizes[tile] = tile.size()
+    with _defer_tile_layout(wall.tiles):
+        wall.show()
+    for tile in wall.tiles:
+        if tile.size() != sizes.get(tile) or tile._video_mask_key is None:
+            tile.presentation_control.layout_areas(visible_overlays_only=True)
+        else:
+            tile.bottom.sync_windowed_visibility()
+            tile.controls.sync_windowed_visibility()
+            if tile.video_caption is not None:
+                tile.video_caption.sync_geometry()
+            tile.presentation_control.raise_overlays(visible_only=True)
+        if tile._move_repaint_timer.isActive():
+            # Merge the moved-text repair into the already pending first frame.
+            tile._refresh_moved_overlays(queued=True)
 
 
 class PictureInPicture(QObject):
@@ -491,11 +569,12 @@ class PictureInPicture(QObject):
                    else self.selection.index(self.primary))
         previous_panels = bool(self.danmaku_panels)
         chat_widgets = self.floating.set_danmaku_panes(self.chat_slots or (), wall)
-        wall.presentation_control.set_picture_in_picture(
-            tiles, columns, aspects, primary, placement=self.placement, chat_widgets=chat_widgets)
-        mixed, main = composition_inputs(aspects, chat_widgets, primary)
-        self.floating.set_composition(mixed, columns, main, placement=self.placement)
-        wall.show()
+        with _layout_after_transition(tiles):
+            wall.presentation_control.set_picture_in_picture(
+                tiles, columns, aspects, primary, placement=self.placement, chat_widgets=chat_widgets)
+            mixed, main = composition_inputs(aspects, chat_widgets, primary)
+            self.floating.set_composition(mixed, columns, main, placement=self.placement)
+            wall.show()
         if previous_panels or chat_widgets:
             self.host.sync_danmaku()
         self.host._tray.sync_picture_in_picture()
@@ -583,25 +662,17 @@ class PictureInPicture(QObject):
         target_geometry = self.placeholder.geometry()
         content.removeWidget(self.placeholder)
         self.placeholder.hide()
-        content.insertWidget(0, wall, 1)
+        _mount_wall(content, wall)
         for tile, minimum in self._minimums.items():
             tile.setMinimumSize(minimum)
-        # Resize and show events would each lay out native video and controls.
-        # Apply their final geometry once, under the restored wall.
-        previous = {tile: getattr(tile, '_presentation_changing', False) for tile in wall.tiles}
-        for tile in previous:
-            tile._presentation_changing = True
-        try:
+        with _defer_tile_layout(wall.tiles):
             wall.setGeometry(target_geometry)
             wall.set_picture_in_picture(None)
             floating.hide()
             floating.deleteLater()
-            wall.show()
-        finally:
-            for tile, changing in previous.items():
-                tile._presentation_changing = changing
-        for tile in wall.tiles:
-            tile._layout_areas()
+            # Automatic layouts let QGridLayout assign the tile rectangles.
+            wall.grid.activate()
+        _show_restored_wall(wall)
         self.host._tray.sync_picture_in_picture()
         self._sync_overlays()
         self.host.sidebar.picture_in_picture_button.setToolTip('选择多路画面，组合为置顶小窗')

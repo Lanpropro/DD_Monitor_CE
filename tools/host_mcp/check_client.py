@@ -28,6 +28,11 @@ async def check_bili_follow_tools():
             response = await server.call_tool(name, {'pid': 42, 'import': True})
             pipe.assert_awaited_once_with(42, dict(protocol=1, mode='host-mcp', action=action))
             assert json.loads(response[0].text) == result
+    with patch('server.pipe_request', return_value={'result': {'selected': 'youtube'}}) as pipe:
+        response = await server.call_tool('probe_follow_import_switch', {'pid': 42, 'platform': 'youtube'})
+        pipe.assert_awaited_once_with(42, dict(protocol=1, mode='host-mcp', action='bili_follow_switch',
+                                               platform='youtube'))
+        assert json.loads(response[0].text) == {'selected': 'youtube'}
 
 
 async def check(pid):
@@ -74,7 +79,8 @@ async def check_tools(pid, root):
         await session.initialize()
         tools = await session.list_tools()
         assert {'list_settings_pages', 'get_settings_state', 'open_settings_page', 'close_settings',
-                'measure_sidebar_interactions', 'capture_diagnostics', 'capture_wall_buffers',
+                'measure_sidebar_interactions', 'measure_gift_panel_interactions',
+                'capture_diagnostics', 'capture_wall_buffers',
                 'get_wall_playback_status', 'reconnect_wall_slot',
                 'remove_wall_slots', 'undo_wall_removal',
                 'list_startup_diagnostics', 'prepare_startup_diagnostics', 'measure_release_startup'} <= {
@@ -90,6 +96,10 @@ async def check_tools(pid, root):
         for name in BILI_FOLLOW_ACTIONS:
             assert set(schemas[name]['properties']) == {'pid'} and schemas[name]['required'] == ['pid']
             assert schemas[name]['properties']['pid']['type'] == 'integer'
+        switch = schemas['probe_follow_import_switch']
+        assert set(switch['required']) == {'pid', 'platform'}
+        assert set(switch['properties']['platform']['enum']) == {'youtube', 'legacy_config', 'bilibili'}
+        assert (await session.call_tool('probe_follow_import_switch', {'pid': pid, 'platform': 'other'})).isError
         invalid_build = await session.call_tool('measure_release_startup', {'build': '../outside'})
         assert invalid_build.isError and 'directory name' in invalid_build.content[0].text
         modes = (await call('list_startup_diagnostics'))['modes']
@@ -119,6 +129,11 @@ async def check_tools(pid, root):
         for trips in (0, 6, True):
             assert (await session.call_tool('drag_main_window', {'pid': pid, 'round_trips': trips})).isError
         sidebar = await call('measure_sidebar_interactions', pid=pid, seconds=1)
+        for seconds in (0, 61, True):
+            assert (await session.call_tool('measure_gift_panel_interactions',
+                                            {'pid': pid, 'seconds': seconds})).isError
+        gifts = await call('measure_gift_panel_interactions', pid=pid, seconds=1)
+        assert gifts['stage'] == 'gift-panel-summary' and not gifts['selections']
         assert sidebar['pid'] == pid and sidebar['heartbeat']['idle']['intervals'] > 0
         assert sidebar['background_start'] == sidebar['background_end'] == (await call('get_state', pid=pid))['background']
         assert sidebar['duration_ms'] > 0 and sidebar['heartbeat']['idle']['total_ms'] > 0
@@ -177,6 +192,8 @@ async def check_tools(pid, root):
         assert not (await call('remove_wall_slot', pid=pid, slot=1))['state']['slots'][0]['occupied']
         pages = (await call('list_settings_pages', pid=pid))['pages']
         assert any(row['id'] == 'general' for row in pages)
+        invalid = await session.call_tool('open_settings_page', {'pid': pid, 'entry': 'gear', 'page': 'shortcuts'})
+        assert invalid.isError and 'invalid-settings-entry' in invalid.content[0].text
 
         async def wait_for(window, page):
             async with asyncio.timeout(12):

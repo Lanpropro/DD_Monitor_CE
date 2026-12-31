@@ -324,6 +324,10 @@ class AppearanceOptionsTests(unittest.TestCase):
         settle()
         combo = page.app_icon_control
         combo.setCurrentIndex(2)
+        self.assertIsNone(combo.findChild(QWidget, 'SelectPopup'))
+        theme.apply('light')
+        settle()
+        self.assertIsNone(combo.findChild(QWidget, 'SelectPopup'))
         popup = combo.view().window()
         popup.setAttribute(Qt.WA_DontShowOnScreen)
         for mode in ('dark', 'light', 'dark', 'light'):
@@ -507,6 +511,26 @@ class AppearanceOptionsTests(unittest.TestCase):
                 widget.removeEventFilter(watch)
             self.assertEqual(len(centers), 1, (width, centers))
 
+    def test_custom_accent_board_is_created_on_demand_and_reused_after_reset(self):
+        from ddm.settings_theme_editor import SettingsThemeEditor
+        from ddm.ui.color_dialog import ColorBoard
+
+        editor = SettingsThemeEditor({})
+        self.addCleanup(dispose, editor)
+        editor.swatch_palette.buttons['#20b976'].click()
+        editor.set_values({'appearance_accent': '#3582c4'})
+        self.assertIsNone(editor.findChild(ColorBoard))
+        # The control library can request the board before the swatch is clicked.
+        board = editor.color_board
+        self.assertTrue(editor.custom_controls.isHidden())
+        editor.swatch_palette.buttons['custom'].click()
+        self.assertEqual(board.currentColor().name(), '#3582c4')
+        editor.set_values({})
+        self.assertTrue(editor.custom_controls.isHidden())
+        editor.swatch_palette.buttons['custom'].click()
+        self.assertIs(editor.color_board, board)
+        self.assertEqual(board.currentColor(), QColor(theme.ACCENT))
+
     def test_palette_reverses_without_resizing_the_color_field(self):
         from ddm.settings_theme_editor import SettingsThemeEditor
 
@@ -539,6 +563,7 @@ class AppearanceOptionsTests(unittest.TestCase):
 
     def test_rainbow_accent_swatch_applies_valid_color_and_restores_saved_selection(self):
         from ddm.settings_search import reveal_setting
+        from ddm.ui.color_dialog import ColorBoard
 
         settings = deepcopy(config.DEFAULT_SETTINGS)
         dialog = SettingsDialog(settings, {}, preview=True)
@@ -563,6 +588,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertNotIn('自定义色值', [label.text() for label in editor.findChildren(QLabel)])
             self.assertTrue(editor.custom_controls.isHidden())
             reveal_setting(page, '主题', '自定义主题色')
+            self.assertIsNone(editor.findChild(ColorBoard))
 
             rainbow.click()
             settle()
@@ -828,6 +854,9 @@ class AppearanceOptionsTests(unittest.TestCase):
                 self.assertEqual(editor.gallery.visualItemRect(editor.gallery.item(0)).size(),
                                  editor.gallery.visualItemRect(item).size())
                 self.assertIs(editor.choose, editor.gallery.import_button)
+                self.assertIs(editor.choose.parentWidget(), editor.gallery.viewport())
+                self.assertIs(editor.video_mode.parentWidget(), editor.video_mode_row)
+                self.assertIs(editor.video_toggle.parentWidget(), editor.video_row)
                 self.assertEqual(editor.gallery.visualItemRect(item).size(), editor.choose.size())
                 self.assertGreater(editor.gallery.gridSize().width(), editor.gallery.gridSize().height())
                 self.assertIn('默认背景', editor.gallery.item(0).toolTip())
@@ -1016,6 +1045,41 @@ class AppearanceOptionsTests(unittest.TestCase):
                 dispose(editor)
                 dispose(root)
                 theme.set_skin_active(False)
+
+    def test_gallery_keeps_managed_paths_and_file_metadata_on_first_show(self):
+        from datetime import datetime
+        from ddm.skin_gallery import SkinGallery
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory), \
+                patch('ddm.skin_gallery.QThreadPool'):
+            folder = Path(directory) / 'utils/skins'
+            folder.mkdir(parents=True)
+            asset = folder / ('a' * 32 + '_wall.PNG')
+            asset.touch()
+            (folder / 'b.png').touch()
+            (folder / 'other.png').mkdir()
+            (folder / 'ignored.txt').touch()
+            gallery = SkinGallery()
+            try:
+                self.assertTrue(gallery.gridSize().isEmpty())
+                relative = asset.relative_to(directory).as_posix()
+                gallery.set_current(relative)
+                gallery.resize(480, gallery.height())
+                gallery.show()
+                width = (gallery.width() - gallery.verticalScrollBar().sizeHint().width() - 1) // 3
+                self.assertEqual(gallery.gridSize().toTuple(), (width, gallery.ROW_HEIGHT))
+                self.assertEqual(gallery.count(), 4)
+                item = gallery.currentItem()
+                self.assertIs(item, gallery.item(1))
+                self.assertEqual(item.text(), 'wall.PNG')
+                self.assertEqual(item.data(Qt.UserRole), relative)
+                modified = datetime.fromtimestamp(asset.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+                self.assertIn('导入时间：' + modified, item.toolTip())
+                self.assertIn('位置：' + str(asset.resolve()), item.toolTip())
+                gallery.set_current('')
+                self.assertIs(gallery.currentItem(), gallery.item(0))
+            finally:
+                dispose(gallery)
 
     def test_gallery_covers_thumbnail_and_keeps_import_drop_contract(self):
         from PySide6.QtCore import QMimeData, QUrl

@@ -74,6 +74,8 @@ def install(mode, directory, *, request_id=None):
                 folder_capture.snapshot()
             if mode == 'danmaku':
                 metadata.trace.arm()
+            elif mode == 'wall-repaint':
+                window._wall_repaint_trace.flush('marker')
             elif mode == 'notices':
                 from .online_ui import UpdateNotice
                 for notice in QApplication.topLevelWidgets():
@@ -97,6 +99,11 @@ def install(mode, directory, *, request_id=None):
         if mode == 'tiles':
             from .tile_diagnostics import TileTrace
             window._tile_trace = TileTrace(window, metadata)
+            links[mode] = metadata.run
+        elif mode == 'wall-repaint':
+            from .diagnostic_wall_repaint import WallRepaintTrace
+            window._wall_repaint_trace = WallRepaintTrace(window, metadata.emit)
+            metadata.probes.append(window._wall_repaint_trace)
             links[mode] = metadata.run
         elif mode == 'dock-hover':
             from .dock_hover_diagnostics import DockHoverTrace

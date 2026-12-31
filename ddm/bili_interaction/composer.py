@@ -1,6 +1,7 @@
 """Per-tile drafts and send2 composer, backed by captured credentials."""
 from functools import partial
 import requests
+from shiboken6 import isValid
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
@@ -111,11 +112,12 @@ class DanmakuComposer(QWidget):
     HEIGHT = 26
 
     def __init__(self, session, parent=None, *, coordinator=None, catalog_cache=None, notifier=None,
-                 recent=None):
+                 recent=None, prepare_medal=None):
         super().__init__(parent)
         self.coordinator = coordinator if coordinator is not None else GiftCoordinator(self)
         self.gift_controller = self.gift_popup = None
         self.session = session
+        self._prepare_medal = prepare_medal
         self.recent = recent if recent is not None else RecentEmoticons()
         self.catalog_cache = catalog_cache if catalog_cache is not None else CatalogCache()
         self._request_pool = composer_pool()
@@ -306,7 +308,7 @@ class DanmakuComposer(QWidget):
         self._feedback("正在检测表情权限…" if check_emoticon else "正在发送…")
         self._update_buttons()
         room_id = self._room_id
-        def send(local, still_current):
+        def send(medal_guard, local, still_current):
             if check_emoticon:
                 try:
                     packages = bili.get_emoticons(
@@ -324,8 +326,20 @@ class DanmakuComposer(QWidget):
                 if emote.get("perm") != 1:
                     raise ValueError("当前账号未解锁该表情，未发送")
             return bili.send_danmaku(room_id, message, dm_type=dm_type, cookies=local,
-                                     still_current=still_current)
-        self._start_request(ComposerTask(self, context, send, cookies))
+                                     still_current=still_current, medal_guard=medal_guard)
+
+        def ready(medal_guard=None, error=''):
+            if not isValid(self) or self._pending is not context or self._closing:
+                return
+            if error:
+                self._send_failed(context, ValueError(error))
+                return
+            self._start_request(ComposerTask(self, context, partial(send, medal_guard), cookies))
+
+        if self._prepare_medal:
+            self._prepare_medal(ready)
+        else:
+            ready()
 
     def _feedback(self, text, *, error=None, login_required=None, send_result=False):
         fullscreen_send = send_result and self.property('fullscreen')

@@ -119,6 +119,8 @@ class NavThumb(QFrame):
         card = self.parentWidget()
         if hasattr(card, '_layout_selection_marker'):
             card._layout_selection_marker()
+            if self._compact or self._portrait_strip:
+                card._layout_medal()
         compact = self._compact_thumb()
         platform.setVisible(not self.preview_visible() and
                             platform.property("showPlatform") is not False)
@@ -158,14 +160,17 @@ class NavThumb(QFrame):
         name_right = right + (28 if getattr(card, 'select_mode', False) else 0)
         name_y = 7 if self._card_mode else 3
         second_y = 29 if self._card_mode else 25
-        badge_y = (height - 24) if self._card_mode else (second_y + 1)
         name.setGeometry(text_left, name_y,
                          max(0, width - text_left - name_right -
                              (platform.width() + 6 if not self._card_mode and
                               platform.property("showPlatform") is not False else 0)), 20)
         badge.adjustSize()
         badge_width = badge.width()
+        badge_y = (platform_pos.y() + (platform.height() - badge.height()) // 2
+                   if self._card_mode else second_y + 1)
         badge.move(max(text_left, width - badge_width - right), badge_y)
+        if getattr(card, 'medal_chip', None) is not None:
+            card._layout_medal()
         title_width = (width - text_left - right if self._card_mode
                        else max(0, badge.x() - text_left - 6))
         title.setGeometry(text_left, second_y, max(0, title_width), 18)
@@ -432,6 +437,8 @@ class NavThumb(QFrame):
     def _set_overlay_visible(self, visible: bool) -> None:
         if self._overlay_widgets is None:
             return
+        if getattr(self.parentWidget(), 'medal_chip', None) is not None:
+            self.parentWidget()._layout_medal()
         for widget in self._overlay_widgets:
             widget.setVisible(bool(visible) and (not self._compact or widget is self._overlay_widgets[3])
                               and (not self._portrait_strip or widget is not self._overlay_widgets[2])

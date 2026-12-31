@@ -79,18 +79,9 @@ class SettingsHost(QObject):
     def _prepare_after_paint(self):
         if not self.timer.isActive() or self.embedded:
             return
+        # Prepare only the native surface. The normal page factory builds the
+        # appearance editor on first visit, without blocking other categories.
         self._prepare_surface()
-        QTimer.singleShot(0, self, self._prepare_appearance)
-
-    def _prepare_appearance(self):
-        if not self.timer.isActive() or self.embedded:
-            return
-        # Keep the hidden editor out of settings collection and autosave until visited.
-        index = PAGE_INDEX['appearance']
-        page = self.dialog._page_factories[index]()
-        page.setParent(self.stack)
-        page.hide()
-        self.dialog._page_factories[index] = lambda: page
 
     def _auto_status(self, state, error):
         self.client._send({'kind': 'auto-status', 'state': state, 'error': error})
@@ -147,20 +138,14 @@ class SettingsHost(QObject):
             from .settings_material import apply_properties
             apply_properties(self.stack, message['settings'])
             self.stack_input_focus.set_wheel_speed(message['settings'].get('settings_wheel_speed'))
-            self.dialog.nav.setCurrentRow(message['index'])
-            self.stack.finish_transition()
-            self.stack.layout().activate()
-            direction = message.get('direction', 0)
-            if self.stack.isVisible() and self.stack.updatesEnabled():
-                self.stack.reveal_page(direction)
-                self.stack.repaint()
+            index = message['index']
+            self.pending_request = message['request']
+            self.pending_direction = message.get('direction', 0)
+            if index in (PAGE_INDEX['appearance'], PAGE_INDEX['recording']) and index not in self.dialog._loaded_pages:
+                self.dialog.stage_editor(index)
+                QTimer.singleShot(1, self, lambda: self._finish_editor(index, message['request']))
             else:
-                self.pending_request = message['request']
-                self.pending_direction = direction
-            self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId()),
-                               'attach': self.pending_request is not None,
-                               'index': message['index'], 'request': message['request']})
-            self.sync()
+                self._present_page(index, message['request'])
         elif kind == 'host-find-setting':
             target = (message['index'], message['section'], message['label'])
             if self.pending_request is None:
@@ -189,12 +174,7 @@ class SettingsHost(QObject):
             self.stack.setUpdatesEnabled(True)
             self.stack.resize(*message['size'])
             self.stack.show()
-            if self.pending_search is not None:
-                self.dialog._reveal_search_result(*self.pending_search)
-                self.pending_search = None
-            else:
-                self.stack.reveal_page(self.pending_direction)
-            self.pending_direction = 0
+            self._reveal_page()
             self.client._send({'kind': 'host-shown'})
         elif kind == 'host-hidden':
             self.pending_request = None
@@ -211,6 +191,10 @@ class SettingsHost(QObject):
             self.dialog.auto_save.flush()
         elif kind == 'host-save':
             self.save(message['changes'])
+        elif kind == 'host-detached':
+            # Applying a save and opening plugin settings still require result.
+            if self.pending_apply is None and self.recording_settings_entry is None:
+                self.window._close_settings_host()
         elif kind == 'result':
             if self.pending_apply is not None and message.get('host_saved'):
                 adapter, before = self.pending_apply, self.before
@@ -221,6 +205,35 @@ class SettingsHost(QObject):
             open_settings, self.recording_settings_entry = self.recording_settings_entry, None
             if open_settings is not None:
                 QTimer.singleShot(0, open_settings)
+
+    def _finish_editor(self, index, request):
+        if request != self.pending_request or not self.timer.isActive():
+            return
+        self.dialog._page(index)
+        # Let overdue playback and input events run before native layout.
+        QTimer.singleShot(1, self, lambda: self._present_page(index, request))
+
+    def _present_page(self, index, request):
+        if request != self.pending_request or not self.timer.isActive():
+            return
+        self.dialog.nav.setCurrentRow(index)
+        self.stack.finish_transition()
+        self.stack.layout().activate()
+        if self.stack.isVisible() and self.stack.updatesEnabled():
+            self.pending_request = None
+            self._reveal_page()
+            self.stack.repaint()
+        self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId()),
+                           'attach': self.pending_request is not None, 'index': index, 'request': request})
+        self.sync()
+
+    def _reveal_page(self):
+        if self.pending_search is not None:
+            self.dialog._reveal_search_result(*self.pending_search)
+            self.pending_search = None
+        else:
+            self.stack.reveal_page(self.pending_direction)
+        self.pending_direction = 0
 
     def _flushed(self):
         self.client._send({'kind': 'host-flushed'})
@@ -299,15 +312,18 @@ class SettingsHost(QObject):
             self.embedded_parent.setScreen(screen)
 
     def close(self):
+        from .settings_performance import measure
         self.timer.stop()
         self.dialog.auto_save.stop()
         if self.embedded_parent is not None and QApplication.platformName() == 'windows':
             self.stack.stop_tracking_position()
-        self.stack.close()
+        measure('close.stack', self.stack.close)
         if self.embedded_parent is not None:
-            self.stack.windowHandle().setParent(None)
+            measure('close.host-detach', self.stack.windowHandle().setParent, None)
             self.embedded_parent.deleteLater()
-        self.stack.setParent(self.dialog)
-        self.dialog.reject()
+        measure('close.host-reject', self.dialog.reject)
+        # reject() returns the shared update page. Only a detached stack needs its own deletion.
+        if self.stack.parentWidget() is None:
+            self.stack.deleteLater()
         self.dialog.deleteLater()
         self.deleteLater()

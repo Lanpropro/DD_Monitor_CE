@@ -92,6 +92,7 @@ class MenuCategories(QWidget):
     def _group(self, key, title, labels):
         group = MenuGroup(title, labels)
         self.groups[key] = group
+        group.header.toggled.connect(group.layout().activate)
         group.header.toggled.connect(self.resized)
         for item, check in group.checks.items():
             check.toggled.connect(lambda on, k=key, i=item: self.toggled.emit(k, i, on))

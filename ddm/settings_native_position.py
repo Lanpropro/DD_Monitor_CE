@@ -27,6 +27,9 @@ class WindowsHostedSettingsStack(SettingsStack):
         self._embedded_window = None
 
     def event(self, event):
+        if event.type() == QEvent.DeferredDelete:
+            from .settings_performance import measure
+            return measure('close.stack-delete', super().event, event)
         handled = super().event(event)
         if event.type() == QEvent.UpdateRequest and self._embedded_window is not None:
             # Hover can repaint every frame. Correct the HWND before returning

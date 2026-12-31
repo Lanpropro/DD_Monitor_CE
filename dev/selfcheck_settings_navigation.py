@@ -669,6 +669,10 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('发送栏')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['danmaku'], '弹幕浮窗', '浮窗弹幕发送栏'))
+        for term in ('自动佩戴', '自动换牌', '切换粉丝牌'):
+            search.setText(term)
+            self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                             (PAGE_INDEX['danmaku'], 'B 站弹幕发送', '发送前自动佩戴本房粉丝牌'))
         search.setText('最低直播荣耀等级')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['danmaku'], '屏蔽管理', '最低直播荣耀等级'))

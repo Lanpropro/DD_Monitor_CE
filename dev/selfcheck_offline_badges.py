@@ -82,8 +82,8 @@ def check_badges(tile, label) -> None:
     if badge.isVisible():
         assert badge.x() + badge.width() <= controls.x() - 4, "LIVE 浮标压到控制条了"
     if title.isVisible():
-        assert badge.x() + badge.width() <= title.x() - 2, "标题压到 LIVE 了"
-        limit = controls.x() if not stacked else tile.video.width()
+        assert not (badge.isVisible() and badge.geometry().intersects(title.geometry())), "标题压到 LIVE 了"
+        limit = controls.x() if title.y() == controls.y() else tile.video.width()
         assert title.x() + title.width() <= limit - 2, "标题压到控制条了"
 
 
@@ -100,7 +100,7 @@ def main() -> None:
     app.setStyleSheet(theme.qss())
 
     window = MainWindow([dict(room) for room in ROOMS], [dict(room) for room in ROOMS],
-                        layout_id="main2")
+                        layout_id="main2", state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
     window.setGeometry(-8000, -8000, 1500, 860)
     window.show()
     settle(app, 1.2)
@@ -135,7 +135,7 @@ def main() -> None:
           f" 播放器已释放={fake.released} room_id={tile.room.get('room_id')}"
           f" live={tile.room.get('live')} 浮标={tile.stream_badge._text()}"
           f" 格子还在墙上={tile in window.wall.tiles}")
-    assert tile.cover.text() == "已下播", "下播后画面要清成黑的并写已下播"
+    assert tile.offline_room_status.text() == "已下播" and tile.offline_room_status.isVisible()
     assert tile._cover_source is None
     assert fake.released, "下播要停掉播放器（不然留着最后一帧）"
     assert tile.room.get("room_id") == room_id_before, "格子要继续留给这个直播间"

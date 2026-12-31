@@ -320,6 +320,9 @@ class LayoutPicker(QFrame):
             if (self._resize_gesture is None
                     and not self.frameGeometry().contains(event.globalPosition().toPoint())
                     and not self._owns_click_target(watched)):
+                # We consume the press here. Do not leave a replay pending for the next popup.
+                if event.button() == Qt.LeftButton:
+                    self.setAttribute(Qt.WA_NoMouseReplay)
                 self.close()
                 return True
         return super().eventFilter(watched, event)

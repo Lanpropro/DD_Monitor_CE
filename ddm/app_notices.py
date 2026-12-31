@@ -106,9 +106,44 @@ class AppNotices:
         send_recording_notification(title, name, room_id=room_id, room_title=room.get('title') or '',
                                     tag=tag, suppress_popup=tag is not None)
 
+    def show_recording_interruptions(self):
+        host = self.host
+        history = host.recorder.history
+        if host._closing or not host.isVisible() or host.isMinimized() or not history.startup_ids:
+            return
+        pending = set(history.startup_ids)
+        records = [item for item in history.entries() if item['id'] in pending]
+        if records:
+            from .settings_pages import RECORDING_HISTORY
+            target = next((item for item in records if item['retryable']), records[0])
+            destination = f"{RECORDING_HISTORY}:{target['id']}"
+            message = f'上次有 {len(records)} 条录制异常停止'
+            message += '，可尝试恢复。' if target['retryable'] else '，请查看详情。'
+            self.show_notice(message, kind='warning', action_text='查看录制历史',
+                             on_click=lambda: host._open_sidebar_settings(destination))
+        history.acknowledge_startup()
+
     def record_notice(self, message: str, room=None) -> None:
         host = self.host
         if host._closing:
+            return
+        folder = (room or {}).get('_recording_folder')
+        if isinstance(folder, Path):
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            room = dict(room)
+            room.pop('_recording_folder')
+
+            def open_folder():
+                try:
+                    if folder.is_dir() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                        return
+                except OSError:
+                    pass
+                host._show_notice('无法打开录制文件夹，请检查路径和权限。', kind='warning')
+
+            self.show_notice(f'{message}，保存到 {folder}', rooms=[room], on_click=open_folder,
+                             action_text='打开文件夹')
             return
         prefix, separator, path = message.partition('：')
         if separator and path and prefix in (
@@ -130,7 +165,7 @@ class AppNotices:
                           auto_room_link=False)
 
     def show_notice(self, message: str, *, rooms=(), kind="info", on_click=None, file_path=None,
-                     notice_key=None, pending=False, auto_room_link=True, card=None) -> None:
+                     notice_key=None, pending=False, auto_room_link=True, card=None, action_text='') -> None:
         host = self.host
         if host._closing:
             return
@@ -155,7 +190,7 @@ class AppNotices:
             return show_card(host, card, message, rooms, kind, persistent)
         show_result(host, message, rooms=rooms, kind=kind, on_click=on_click,
                     persistent=persistent or pending, file_path=file_path,
-                    notice_key=notice_key, pending=pending)
+                    notice_key=notice_key, pending=pending, action_text=action_text)
 
     def dismiss_cards(self, owner, key=None, *, history=True, group=None):
         host = self.host

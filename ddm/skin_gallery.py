@@ -1,4 +1,5 @@
 """Thumbnail choices for already imported local backgrounds."""
+import os
 from pathlib import Path
 from datetime import datetime
 
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import QListView, QListWidget, QListWidgetItem, QStyle, Q
 from . import theme
 from .settings_material import base_color
 from .settings_material_paint import glass_control_tint
-from .skin_controls import SkinAssetDropArea
+from .skin_controls import SkinAssetDropArea, _background_name
 
 
 def _paint_placeholder(painter, rect, kind):
@@ -124,7 +125,6 @@ class SkinGallery(QListWidget):
         self.setMouseTracking(True)
         # Keep the enclosing settings card's height stable across column changes.
         self.setFixedHeight(self.ROW_HEIGHT * 2)
-        self._update_metrics()
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.itemClicked.connect(self._activate)
         self.itemActivated.connect(self._activate)
@@ -137,7 +137,7 @@ class SkinGallery(QListWidget):
         self.import_item = QListWidgetItem('导入背景', self)
         self.import_item.setData(Qt.UserRole + 1, '导入')
         self.import_item.setFlags(Qt.ItemIsEnabled)
-        self.import_button = _GalleryImportButton(self)
+        self.import_button = _GalleryImportButton(self.viewport())
         self.setItemWidget(self.import_item, self.import_button)
 
     def _activate(self, item):
@@ -168,19 +168,24 @@ class SkinGallery(QListWidget):
             self.takeItem(0)
         item = self._append_asset('默认背景', '', '默认')
         item.setToolTip('默认背景\n清除自定义背景，恢复默认背景')
-        paths = sorted(folder.iterdir(), key=lambda path: path.name) if folder.is_dir() else []
-        for path in paths:
-            if not path.is_file() or path.suffix.lower() not in IMAGES | VIDEOS:
+        entries = []
+        if folder.is_dir():
+            with os.scandir(folder) as scan:
+                entries = sorted(scan, key=lambda entry: entry.name)
+        resolved_folder = folder.resolve() if entries else None
+        formats = IMAGES | VIDEOS
+        for entry in entries:
+            path = Path(entry.path)
+            suffix = path.suffix.lower()
+            if suffix not in formats or not entry.is_file():
                 continue
-            name = path.name
-            prefix, separator, suffix = name.partition('_')
-            if separator and len(prefix) == 32 and all(c in '0123456789abcdef' for c in prefix):
-                name = suffix
-            kind = '视频' if path.suffix.lower() in VIDEOS else '图片'
+            name = _background_name(path)
+            kind = '视频' if suffix in VIDEOS else '图片'
             relative = path.relative_to(root).as_posix()
             item = self._append_asset(name, relative, kind)
-            imported = datetime.fromtimestamp(path.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
-            item.setToolTip(f'{name}\n类型：{kind}\n导入时间：{imported}\n位置：{path.resolve()}')
+            imported = datetime.fromtimestamp(entry.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+            location = path.resolve() if entry.is_symlink() else resolved_folder / entry.name
+            item.setToolTip(f'{name}\n类型：{kind}\n导入时间：{imported}\n位置：{location}')
             self._thumbnail_items[relative] = item
             thumbnails.append((path, relative))
         self._loaded = True
@@ -201,13 +206,13 @@ class SkinGallery(QListWidget):
         self._current = path
         if self._loaded:
             self.clearSelection()
-            for index in range(self.count()):
-                item = self.item(index)
-                if item is not self.import_item and item.data(Qt.UserRole) == path:
-                    self.setCurrentItem(item)
-                    break
+            item = self.item(0) if path == '' else self._thumbnail_items.get(path)
+            if item is not None:
+                self.setCurrentItem(item)
 
     def showEvent(self, event):
+        if self.gridSize().isEmpty():
+            self._update_metrics()
         super().showEvent(event)
         if not self._loaded:
             self.refresh()

@@ -171,7 +171,7 @@ class MoveRestoreTests(unittest.TestCase):
     def test_hidden_indicators_create_native_windows_only_on_demand(self):
         tile = self.window.wall.tiles[0]
         video = int(tile.video.winId())
-        for widget in (tile.spinner, tile.pause_overlay, tile.time_badge):
+        for widget in (tile.spinner, tile.pause_overlay):
             self.assertTrue(widget.isHidden())
             self.assertFalse(widget.internalWinId(), type(widget).__name__)
             widget.show()
@@ -193,10 +193,10 @@ class MoveRestoreTests(unittest.TestCase):
         self.assertIs(window.wall.parentWidget(), window._content)
         self.assertEqual(self.user32.GetParent(int(window.wall.internalWinId())),
                          int(window._content.internalWinId()))
-        for widget in (tile.video, tile.bottom, tile.controls, tile.stream_badge):
+        for widget in (tile.video, tile.bottom, tile.controls, tile.info_rail):
             self.assertTrue(widget.internalWinId(), type(widget).__name__)
         for widget in (tile.pause_button, tile.volume_slider, tile.volume_label,
-                       tile.danmaku_button, tile.recording_button):
+                       tile.danmaku_button, tile.recording_button, *tile.info_rail.sections):
             self.assertFalse(widget.internalWinId(), type(widget).__name__)
         paused = []
         tile.pauseToggled.connect(paused.append)

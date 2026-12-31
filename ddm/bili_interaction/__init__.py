@@ -56,13 +56,26 @@ class BiliInteraction:
 
     def _make_control(self, context):
         composer = DanmakuComposer(self.session, context.parent, coordinator=self.coordinator,
-                                   notifier=NotificationReporter(self.context), recent=self.recent)
+                                   notifier=NotificationReporter(self.context), recent=self.recent,
+                                   prepare_medal=self._prepare_medal)
         composer.danmakuSent.connect(self._danmaku_sent)
         composer.localSent.connect(lambda generation, rid, text:
                                    confirmed(self.context.manager, generation, rid, 'danmu', text=text))
         control = BiliTileControl(composer, context)
         self.controls.add(control)
         return control
+
+    def _prepare_medal(self, ready):
+        # Controls can be registered before the host's room panels exist.
+        host = self._host_window() if self._host_window is not None else None
+        if getattr(host, 'settings', {}).get('bili_auto_wear_medal') is not True:
+            ready()
+            return
+        medals = getattr(getattr(host, 'room_info', None), 'medals', None)
+        if medals is None or host._closing:
+            ready(error='暂时无法确认粉丝牌，弹幕未发送')
+            return
+        medals.prepare_send(ready)
 
     def _danmaku_sent(self, room_id):
         """Tell the host that the existing composer completed a send."""

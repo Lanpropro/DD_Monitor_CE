@@ -162,6 +162,12 @@ def extra(key):
         bar.setFixedWidth(410)
         bar.setValue(64)
         return bar
+    if key == 'loading-placeholder':
+        from ddm.ui import LoadingPlaceholder
+        sample = LoadingPlaceholder('正在加载…')
+        sample.setFixedSize(360, 200)
+        sample.setProperty('displayOnly', True)
+        return sample
     if key == 'plugin-disclosure':
         button = DisclosureButton()
         button.setText('详情')

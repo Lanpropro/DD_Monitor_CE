@@ -22,6 +22,8 @@ def pending_tasks(window):
             yield session.save_task, '正在收尾' if session.stopping else '录制中'
     for task in recorder.export_tasks.values():
         yield task, '正在导出'
+    for job in recorder.history.jobs.values():
+        yield job.task, '正在导出'
     memory = window.wall_replay.memory
     for job in memory.exports:
         if job.is_alive():
@@ -36,7 +38,8 @@ def counts(window):
                 stopping += 1
             else:
                 active += 1
-    exports = len(window.recorder.exports) + sum(job.is_alive() for job in window.wall_replay.memory.exports)
+    exports = (len(window.recorder.exports) + len(window.recorder.history.jobs)
+               + sum(job.is_alive() for job in window.wall_replay.memory.exports))
     return active, stopping, exports
 
 

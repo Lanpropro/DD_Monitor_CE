@@ -160,8 +160,7 @@ def check_masks(app, wall):
 
 def check_decoration_pass(wall):
     tile = wall.tiles[0]
-    overlays = (tile.video_danmaku, *tile.video_corners, tile.controls,
-                tile.stream_badge, tile.title_badge, tile.time_badge,
+    overlays = (tile.video_danmaku, *tile.video_corners, tile.controls, tile.info_rail,
                 tile.spinner, tile.pause_overlay, tile.bottom)
     for available in (True, False):
         tile.set_recording_available(available)
@@ -219,7 +218,7 @@ def check_interactive_decorations(app, wall):
         tile.set_interactive_resize(active)
         assert not tile._normal_cursor_hidden and tile.video.cursor().shape() != Qt.BlankCursor
 
-    overlays = (tile.controls, tile.stream_badge, tile.title_badge, tile.time_badge,
+    overlays = (tile.controls, tile.info_rail,
                 tile.spinner, tile.pause_overlay, tile.bottom)
     with ExitStack() as stack:
         raises = [stack.enter_context(patch.object(widget, 'raise_', wraps=widget.raise_))

@@ -737,6 +737,58 @@ def check_live_resize(pip, players, layer):
         wait_ms(100)
 
 
+def check_mount_changes():
+    from ddm.picture_in_picture import _mount_wall
+
+    wall = QWidget()
+    label = QLabel(wall)
+    other = QWidget(wall, Qt.Tool)
+    other.setAttribute(Qt.WA_ShowWithoutActivating)
+    other.show()
+    assert other.isVisible()
+    seen = []
+
+    class Probe(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() in (QEvent.FontChange, QEvent.PaletteChange):
+                seen.append((obj, event.type()))
+            return False
+
+    probe = Probe()
+    label.installEventFilter(probe)
+    other.installEventFilter(probe)
+
+    def insert(index, widget, stretch):
+        assert (index, widget, stretch) == (0, wall, 1)
+        for size in (13, 17):
+            font = label.font()
+            font.setPixelSize(size)
+            label.setFont(font)
+            palette = label.palette()
+            palette.setColor(label.foregroundRole(), QColor(size, 42, 65))
+            label.setPalette(palette)
+            QApplication.sendEvent(other, QEvent(QEvent.FontChange))
+        assert seen == [(other, QEvent.FontChange)] * 2
+
+    _mount_wall(Mock(insertWidget=insert), wall)
+    assert seen[2:] == [(label, QEvent.FontChange), (label, QEvent.PaletteChange)]
+    assert label.font().pixelSize() == 17
+    assert label.palette().color(label.foregroundRole()) == QColor(17, 42, 65)
+    QApplication.sendEvent(label, QEvent(QEvent.FontChange))
+    assert seen[4:] == [(label, QEvent.FontChange)]
+    other.close()
+
+
+def check_video_roots(handles, owner):
+    import ctypes
+    from ctypes import wintypes
+
+    root = ctypes.windll.user32.GetAncestor
+    root.argtypes = (wintypes.HWND, wintypes.UINT)
+    root.restype = wintypes.HWND
+    assert all(root(handle, 2) == int(owner.winId()) for handle in handles), 'Unexpected video HWND root'
+
+
 def exercise(app, window, native, directory):
     pip, wall = window.picture_in_picture, window.wall
     tiles = list(wall.tiles)
@@ -814,6 +866,8 @@ def exercise(app, window, native, directory):
     assert window.isMinimized(), 'Opening PiP must minimize the main window after accepting the picker'
     assert pip.floating.isVisible() and not pip.floating.isMinimized()
     assert wall.window() is pip.floating and wall.visible_tiles() == tiles[:2]
+    if native:
+        check_video_roots(handles, pip.floating)
     assert not any(tile.bottom.isVisible() for tile in tiles[:2])
     assert wall.layout_id == original_layout
     if native:
@@ -974,12 +1028,28 @@ def exercise(app, window, native, directory):
         assert selection is None and wall.isHidden()
         assert wall.geometry() == target and wall.parentWidget() is window._content
         return restore_layout(selection)
-    with patch.object(wall, 'set_picture_in_picture', side_effect=check_return_layout) as layout:
+    show = wall.show
+    before_show = []
+
+    def check_return_show():
+        assert wall.isHidden()
+        for tile in tiles:
+            assert tile.video.geometry() == tile.video_danmaku.geometry()
+            assert tile.video.mask().boundingRect() == tile.video.rect()
+            before_show.append((tile.video.geometry(), tile.bottom.geometry()))
+        show()
+
+    with patch.object(wall, 'set_picture_in_picture', side_effect=check_return_layout) as layout, \
+            patch.object(wall, 'show', side_effect=check_return_show):
         pip.restore()
         layout.assert_called_once_with(None)
+    assert before_show == [(tile.video.geometry(), tile.bottom.geometry()) for tile in tiles]
+    assert not any(tile._move_repaint_timer.isActive() for tile in tiles)
     wait_ms(100)
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     assert not pip.active and wall.parentWidget() is window._content
+    if native:
+        check_video_roots(handles, window)
     assert wall.visible_tiles() == tiles and all(tile.bottom.isVisible() for tile in tiles)
     assert wall.layout_id == original_layout and (wall.corner_ratios(), wall.layout_ratios()) == original_ratios
     assert tiles[1].volume == 73 and tiles[1].muted, 'Returning must retain PiP audio edits in the monitor'
@@ -996,6 +1066,8 @@ def exercise(app, window, native, directory):
     assert pip.active and pip.floating is not None
     wait_for_start(pip)
     assert tiles[0].y() < tiles[1].y() and tiles[0].x() == tiles[1].x()
+    tiles[0].set_translation_caption('Caption on return')
+    assert not tiles[0].video_caption.isVisible()
     attach = window._content.layout().insertWidget
     def check_return_attach(*args):
         assert not window.isMinimized(), 'Expose the main window before mounting native panes'
@@ -1003,6 +1075,10 @@ def exercise(app, window, native, directory):
     with patch.object(window._content.layout(), 'insertWidget', side_effect=check_return_attach) as mount:
         pip.floating.tools.back.click()
         mount.assert_called_once()
+    caption = tiles[0].video_caption
+    assert caption.isVisible(), 'Restore captions before the next event-loop turn'
+    assert tiles[0].video.rect().contains(tiles[0].video.mapFromGlobal(caption.mapToGlobal(caption.rect().center())))
+    tiles[0].clear_translation_caption()
     wait_ms(80)
     assert not pip.active and window.isVisible()
     assert not window.isMinimized(), 'Closing PiP must restore the main window'
@@ -1612,6 +1688,7 @@ def main():
     if '--resize-geometry' in sys.argv:
         print('PASS: continuous PiP corner resizing and final pointer geometry')
         return
+    check_mount_changes()
     check_quick_mask_batch()
     check_focus_geometry()
     check_adaptive_geometry()

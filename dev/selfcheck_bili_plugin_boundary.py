@@ -21,15 +21,17 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QWidget
-from ddm import bili, config, plugins
+from ddm import bili, bili_intimacy, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction import bili_api
 from ddm.bili_interaction.workers import request_message
 from ddm.bili_interaction.composer import DanmakuComposer
 from ddm.bili_interaction.emoticon_order import EmoticonOrder
 from ddm.bili_interaction.emoticons import EmoticonPopup
-from ddm.bili_interaction.gift_api import GiftItem
-from ddm.bili_interaction.gift_controller import GiftController
+from ddm.bili_interaction.gift_api import GiftItem, GiftTab
+from ddm.bili_interaction.gift_controller import GiftController, GiftPanelState
+from ddm.bili_interaction.gift_media import GiftImageLabel
+from ddm.bili_interaction.gift_popup import GiftPopup
 from ddm.bili_interaction.popup import upward_popup_geometry
 from ddm.bili_interaction import super_chat_api as sc
 from ddm.danmaku_widgets import DanmakuPanel
@@ -196,6 +198,147 @@ class BiliChargeCatalogTests(unittest.TestCase):
             self.assertEqual(bili_api.get_emoticons('5', cookies=cookies), [native])
         with patch.object(bili_api.requests, 'get', side_effect=(room, standard)):
             self.assertEqual(bili_api.get_emoticons('5', cookies=cookies, include_charge=False), [native])
+
+
+class GiftPanelBatchTests(unittest.TestCase):
+    def setUp(self):
+        # Force one card per batch independently of the machine's speed.
+        self.enterContext(patch('ddm.bili_interaction.gift_popup._BUILD_BUDGET_SECONDS', 0))
+        self.anchor = QWidget()
+        self.addCleanup(self.anchor.close)
+        self.anchor.show()
+        # Deliver any deactivation from closing the previous window before
+        # installing a new picker, which correctly hides on that event.
+        APP.processEvents()
+        self.popup = GiftPopup(self.anchor, cache_dir=self.enterContext(tempfile.TemporaryDirectory()))
+        self.addCleanup(self.popup.shutdown)
+        self.items = tuple(GiftItem(f'gold:{n}', 'gold', n, f'礼物 {n}', 100, '', '', (1,), 1, False, '')
+                           for n in range(1, 37))
+        bag = replace(self.items[0], key='bag:1', source='bag', stock=1)
+        self.state = GiftPanelState((GiftTab('main', '礼物', self.items), GiftTab('bag', '背包', (bag,))),
+                                    wallet=1000)
+
+    def finish_batches(self):
+        for _ in self.items:
+            if not self.popup._build_timer.isActive():
+                break
+            APP.processEvents()
+        self.assertFalse(self.popup._build_timer.isActive())
+        APP.processEvents()
+        self.assertTrue(self.popup.isVisible())
+        self.assertEqual(tuple(card.item for card in self.popup._cards), self.items)
+
+    def test_partial_grid_reserves_final_size_and_obeys_latest_send_state(self):
+        popup = self.popup
+        popup.open_at(self.anchor)
+        popup.set_state(self.state)
+        self.assertEqual(len(popup._cards), 1)
+        first = popup._cards[0]
+        self.assertTrue(first.isEnabled())
+        APP.processEvents()
+        bar = popup.scroll.verticalScrollBar()
+        extent, width = bar.maximum(), first.width()
+        self.assertGreater(extent, 0)
+        bar.setValue(extent)
+        popup.set_state(replace(self.state, sending=True))
+        self.assertFalse(first.isEnabled())
+        self.finish_batches()
+        self.assertIs(first, popup._cards[0])
+        self.assertEqual((bar.maximum(), bar.value(), first.width()), (extent, extent, width))
+        self.assertFalse(any(card.isEnabled() for card in popup._cards))
+        popup.set_state(self.state)
+        self.assertTrue(all(card.isEnabled() for card in popup._cards))
+
+    def test_switch_cancels_pending_cards_and_keeps_bag_independent_of_wallet(self):
+        popup = self.popup
+        popup.open_at(self.anchor)
+        popup.set_state(self.state)
+        self.assertTrue(popup._build_timer.isActive())
+        popup.tabs.setCurrentIndex(1)
+        popup.set_state(replace(self.state, wallet_valid=False))
+        APP.processEvents()
+        self.assertFalse(popup._build_timer.isActive())
+        self.assertEqual([card.item.key for card in popup._cards], ['bag:1'])
+        self.assertTrue(popup._cards[0].isEnabled())
+        self.assertEqual(popup.scroll.verticalScrollBar().maximum(), 0)
+        popup.tabs.setCurrentIndex(0)
+        self.assertFalse(popup._cards[0].isEnabled())
+        popup.set_state(self.state)
+        self.finish_batches()
+        self.assertTrue(all(card.isEnabled() for card in popup._cards))
+
+    def test_hidden_panel_and_super_chat_pause_work_until_return(self):
+        from ddm.bili_interaction.super_chat_purchase import SuperChatPurchasePage
+        popup = self.popup
+        popup.set_state(self.state)
+        APP.processEvents()
+        self.assertFalse(popup._cards)
+        popup.open_at(self.anchor)
+        self.assertTrue(popup._build_timer.isActive())
+        popup.hide()
+        self.assertFalse(popup._build_timer.isActive())
+        popup.open_at(self.anchor)
+        session = Mock()
+        session.display_profile.return_value = ('', '', None)
+        page = SuperChatPurchasePage({'room_id': '101'}, session, Mock(generation=1), Mock(busy=False), popup)
+        popup.show_super_chat(page)
+        count = len(popup._cards)
+        APP.processEvents()
+        self.assertFalse(popup._build_timer.isActive())
+        self.assertEqual(len(popup._cards), count)
+        page.back_button.click()
+        self.finish_batches()
+        popup.tabs.setCurrentIndex(1)
+        popup.tabs.setCurrentIndex(0)
+        self.assertTrue(popup._build_timer.isActive())
+        popup.shutdown()
+        self.assertFalse(popup._build_timer.isActive())
+
+    def test_reopening_keeps_equivalent_style_but_applies_a_changed_theme(self):
+        from ddm.continuous_corners import source_stylesheet, stylesheet
+        popup = self.popup
+        popup.setStyleSheet(stylesheet(popup.styleSheet()))
+        with patch.object(popup, 'setStyleSheet', wraps=popup.setStyleSheet) as apply:
+            popup.open_at(self.anchor)
+            apply.assert_not_called()
+            popup.hide()
+            with patch('ddm.bili_interaction.gift_popup.theme.ACCENT', '#010203'):
+                popup.open_at(self.anchor)
+                self.assertIn('#010203', source_stylesheet(popup.styleSheet()))
+                apply.reset_mock()
+                popup.hide()
+                popup.open_at(self.anchor)
+                apply.assert_not_called()
+
+    def test_partial_grid_resize_keeps_slots_and_order(self):
+        popup = self.popup
+        popup.open_at(self.anchor)
+        popup.set_state(self.state)
+        popup.resize(280, 340)
+        APP.processEvents()
+        self.assertLess(popup.columns, 5)
+        self.finish_batches()
+        for i, card in enumerate(popup._cards):
+            self.assertIs(popup.grid.itemAtPosition(*divmod(i, popup.columns)).widget(), card)
+        popup.resize(400, 340)
+        APP.processEvents()
+        self.assertEqual(popup.columns, 5)
+        self.assertEqual(popup.grid.count(), len(self.items))
+
+    def test_shared_thumbnail_reaches_every_visible_card_from_a_single_request(self):
+        popup = self.popup
+        self.items = tuple(replace(item, image_url='fixture') for item in self.items)
+        with patch.object(popup.media, 'enqueue') as enqueue:
+            popup.open_at(self.anchor)
+            popup.set_state(GiftPanelState((GiftTab('main', '礼物', self.items),)))
+            self.finish_batches()
+            self.assertEqual([url for call in enqueue.call_args_list for url in call.args[0]], ['fixture'])
+            visible = [card.image for card in popup._cards if not card.visibleRegion().isEmpty()]
+            self.assertGreater(len(visible), 1)
+            self.assertLess(len(visible), len(self.items))
+            with patch.object(GiftImageLabel, 'set_file', autospec=True) as apply:
+                popup._media_loaded(popup._generation, 'fixture', 'thumbnail')
+                self.assertCountEqual([call.args[0] for call in apply.call_args_list], visible)
 
 
 class BiliPluginBoundaryTests(unittest.TestCase):
@@ -839,6 +982,113 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.assertLess(panel.body.viewport().width(), 172)
         self.assertEqual(panel.body.horizontalScrollBar().maximum(), 0)
 
+    def _wait_for_send(self, composer):
+        for _ in range(400):
+            if not composer.busy:
+                return
+            QTest.qWait(10)
+        self.assertFalse(composer.busy)
+
+    def test_auto_wear_at_send_only_and_keep_draft_on_failure(self):
+        composer, = self.window.wall.tiles[0].bottom.findChildren(DanmakuComposer)
+        medals = self.window.room_info.medals
+        index = bili_intimacy.MedalIndex({'201': False}, {})
+        index.remember('201', '5001', {'medal_name': '星光', 'medal_id': 8}, '')
+        events = []
+        response = Mock(status_code=200)
+        response.json.return_value = {'code': 0}
+
+        def submit(text):
+            composer.edit.setText(text)
+            composer.send_text()
+            self._wait_for_send(composer)
+
+        def post(_url, **kwargs):
+            events.append(('send', kwargs['data']['roomid']))
+            return response
+
+        with patch.object(bili_intimacy, 'fetch_my_medals', return_value=index) as read, \
+                patch.object(bili_intimacy, 'wear_medal') as wear, \
+                patch.object(bili_api, 'resolve_room', return_value=('5001', 201)) as resolve, \
+                patch.object(bili_api.requests, 'post', side_effect=post):
+            submit('default')
+            read.assert_not_called()
+            wear.assert_not_called()
+            self.window.settings['bili_auto_wear_medal'] = True
+            wear.side_effect = lambda mid, cookies, **kwargs: events.append(('wear', mid))
+            submit('short room id')
+            self.assertEqual(medals.worn()['id'], 8)
+            submit('same room')
+            resolve.return_value = ('5001', 202)  # Different owner, no medal.
+            submit('no medal')
+            self.assertEqual(events, [('send', '5001'), ('wear', 8)] + [('send', '5001')] * 3)
+            self.assertFalse(composer.edit.text())
+            read.assert_called_once()
+            self.assertEqual(resolve.call_count, 4)
+            self.assertEqual(medals.worn()['id'], 8)
+            resolve.return_value = ('5001', 201)
+            index.worn_id = 3
+            wear.side_effect = requests.Timeout()
+            submit('keep my draft')
+            self.assertEqual(composer.edit.text(), 'keep my draft')
+            self.assertIn('粉丝牌切换失败', composer.feedback.text())
+            self.assertIn('未发送', composer.feedback.text())
+            self.assertIsNone(medals.worn())
+            self.assertEqual(len(events), 5)
+            self.assertEqual(wear.call_count, 2)
+            wear.side_effect = None
+            response.json.return_value = {'code': 1, 'message': 'fixture refusal'}
+            submit('still here')
+            self.assertEqual(composer.edit.text(), 'still here')
+            self.assertEqual(medals.worn()['id'], 8)
+            self.assertEqual(len(events), 6)
+
+    def test_auto_wear_does_not_run_for_locked_emotes(self):
+        self.window.settings['bili_auto_wear_medal'] = True
+        composer, = self.window.wall.tiles[0].bottom.findChildren(DanmakuComposer)
+        index = bili_intimacy.MedalIndex({'201': True}, {})
+        index.remember('201', '5001', {'medal_name': '星光', 'medal_id': 8}, '')
+        with patch.object(bili_intimacy, 'fetch_my_medals', return_value=index), \
+                patch.object(bili_intimacy, 'wear_medal') as wear, \
+                patch.object(bili_api, 'get_emoticons', return_value=[]), \
+                patch.object(bili_api, 'send_danmaku') as send:
+            self.assertTrue(composer.repeat_message({'dm_type': 1, 'emoticon_unique': 'locked'}))
+            self._wait_for_send(composer)
+            self.assertIn('未发送', composer.feedback.text())
+            send.assert_not_called()
+            wear.assert_not_called()
+
+    def test_auto_wear_list_failure_does_not_mean_no_medal(self):
+        self.window.settings['bili_auto_wear_medal'] = True
+        composer, = self.window.wall.tiles[0].bottom.findChildren(DanmakuComposer)
+        with patch.object(bili_intimacy, 'fetch_my_medals', side_effect=requests.Timeout()), \
+                patch.object(bili_api, 'send_danmaku') as send:
+            composer.edit.setText('draft')
+            composer.send_text()
+            self._wait_for_send(composer)
+            send.assert_not_called()
+            self.assertEqual(composer.edit.text(), 'draft')
+            self.assertIn('粉丝牌读取失败', composer.feedback.text())
+
+    def test_changing_room_during_catalog_read_drops_pending_send(self):
+        self.window.settings['bili_auto_wear_medal'] = True
+        composer, = self.window.wall.tiles[0].bottom.findChildren(DanmakuComposer)
+        service = self.window.bili_intimacy
+        replies = []
+        with patch.object(service, 'request_medals', side_effect=replies.append), \
+                patch.object(composer, '_start_request') as start:
+            composer.edit.setText('old room')
+            composer.send_text()
+            self.assertTrue(composer.busy)
+            composer.set_room('102')
+            composer.edit.setText('new room')
+            service.medals.rooms = bili_intimacy.MedalIndex({}, {})
+            for reply in replies:
+                reply(service.medals.rooms, '')
+            start.assert_not_called()
+            self.assertFalse(composer.busy)
+            self.assertEqual(composer.edit.text(), 'new room')
+
     def test_fullscreen_send_distinguishes_rejection_and_local_filter(self):
         window = self.window
         window.settings.update(close_behavior='exit', notifications_enabled=True, notice_hide_fullscreen=False,
@@ -858,7 +1108,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         def submit(payload):
             response = Mock(status_code=200)
             response.json.return_value = payload
-            with patch.object(bili_api, '_sending_room_id', return_value='101'), \
+            with patch.object(bili_api, 'resolve_room', return_value=('101', 201)), \
                     patch.object(bili_api.requests, 'post', return_value=response) as post, \
                     patch.object(composer._request_pool, 'start', side_effect=lambda run: run()):
                 composer.send_text()

@@ -98,8 +98,6 @@ def replay(host, tile, action, *, at=None, offset=None, end=None, cache_id=None)
                    if clip.captured_until > stamp and clip.captured_until - clip.duration < end]
         if timeline.capture:
             return wall.memory.save(tile, numbers=tuple(timeline.parts[i][0] for i in indexes))
-        if not host.recorder.directory_setting:
-            raise RuntimeError('Recording directory unavailable')
         recorder = wall.recorder if room in wall.sources else host.recorder
         output = copy(session)
         output.folder = Path(host.recorder.directory_setting)

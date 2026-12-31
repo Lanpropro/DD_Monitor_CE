@@ -8,7 +8,7 @@ import sys
 from threading import get_ident
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -175,7 +175,8 @@ class SettingsControlTests(unittest.TestCase):
                 patch.dict('os.environ', {'DDM_SETTINGS_PROCESS': '1'}):
             self.assertFalse(host._open_sidebar_settings())
         host._settings_process.open.assert_called_once_with(
-            host.settings, host.shortcuts, {'fixture': True}, streamer_rooms=host.settings_control.streamer_rooms())
+            host.settings, host.shortcuts, {'fixture': True}, streamer_rooms=host.settings_control.streamer_rooms(),
+            requested_at=ANY)
         room = host._settings_process.open.call_args.kwargs['streamer_rooms']['1001']
         self.assertEqual((room['name'], room['followed']), ('主播', True))
         self.assertTrue(room['clip_recording_available'])
@@ -394,6 +395,22 @@ class SettingsControlTests(unittest.TestCase):
             self.assertEqual(apply.call_args.args[0].settings(), {'default_volume': 21})
             process._send.assert_called_once_with({'kind': 'auto-saved', 'error': ''})
         host.close.assert_not_called()
+
+    def test_worker_auto_wear_medal_round_trips_without_refreshing_danmaku(self):
+        from ddm.settings_process import SettingsProcess
+
+        host = self.host
+        key = 'bili_auto_wear_medal'
+        self.assertIs(SettingsProcess._snapshot(host.settings, {}, {})['settings'][key], False)
+        with patch('ddm.settings_process.SettingsProcess', Process):
+            process = host._get_settings_process()
+        for enabled in (True, False):
+            process.autoSaveRequested.emit({'changes': {'settings': {key: enabled}}})
+            process._send.assert_called_with({'kind': 'auto-saved', 'error': ''})
+            self.assertIs(host.settings[key], enabled)
+            saved = self.save.call_args.args[0]['settings']
+            self.assertIs(SettingsProcess._snapshot(saved, {}, {})['settings'][key], enabled)
+        host.apply_danmaku_settings.assert_not_called()
 
     def test_remote_save_merges_current_shortcuts_and_ignores_empty_or_closing(self):
         host = self.host

@@ -80,29 +80,33 @@ def _medal_chip(name: str, level: str, color: str, font_size: int, *,
     gap = max(2, round(font_size * 0.14)) if level else 0
     padding = max(3, round(font_size * 0.33))
     height = max(12, round(font_size * 1.2))
-    inset = height - padding + 3 if guard in _GUARD_COLORS else 0
-    width = padding * 2 + name_width + gap + level_width + inset
-    pixmap = QPixmap(round(width * dpr), round(height * dpr))
+    # Shift by whole device pixels so toggling the icon leaves the badge intact.
+    inset = round((height + 3) * dpr) if guard in _GUARD_COLORS else 0
+    width = padding * 2 + name_width + gap + level_width
+    pixmap = QPixmap(inset + round(width * dpr), round(height * dpr))
     pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setRenderHint(QPainter.TextAntialiasing, True)
+    if inset:
+        _paint_guard(painter, height, guard)
+        painter.translate(inset / dpr, 0)
     rect = QRectF(0, 0, width, height)
+    radius = theme.RADIUS_SM
     if palette:
         start, end, border, text_color = palette
         fallback = QColor(151, 158, 189, 204)
-        # CSS 45 degrees points up and right, even for a wide pill.
+        # CSS 45 degrees points up and right, even for a wide badge.
         reach = (width + height) / 4
         gradient = QLinearGradient(width / 2 - reach, height / 2 + reach,
                                    width / 2 + reach, height / 2 - reach)
         gradient.setColorAt(0, _medal_css_color(start, fallback))
         gradient.setColorAt(1, _medal_css_color(end, fallback))
         outline = rect.adjusted(.25, .25, -.25, -.25)
-        radius = outline.height() / 2
         path = QPainterPath()
         path.addRoundedRect(outline, radius, radius)
-        # The web badge paints its gradient on the pill and the border layer.
+        # The web badge paints its gradient on the fill and the border layer.
         painter.fillPath(path, gradient)
         painter.fillPath(path, gradient)
         painter.setPen(QPen(_medal_css_color(border, fallback), .5))
@@ -111,11 +115,8 @@ def _medal_chip(name: str, level: str, color: str, font_size: int, *,
     else:
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(color))
-        painter.drawRoundedRect(rect, height / 2, height / 2)
+        painter.drawRoundedRect(rect, radius, radius)
         painter.setPen(QColor("#14161a" if _brightness(color) > 150 else "#ffffff"))
-    if inset:
-        _paint_guard(painter, height, guard)
-        painter.translate(inset, 0)
     painter.setFont(name_font)
     painter.drawText(QRectF(padding, 0, name_width, height), Qt.AlignCenter, name)
     if level:

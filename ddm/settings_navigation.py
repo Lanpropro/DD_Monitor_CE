@@ -75,30 +75,36 @@ class SettingsLinkButton(ActionButton):
         painter.drawPath(arrow)
 
 
+def add_setting_link_row(grid, text, action):
+    parent = grid.parentWidget()
+    divider = QFrame(parent)
+    divider.setObjectName('SettingsRelatedDivider')
+    divider.setFixedHeight(1)
+    grid.addWidget(divider, grid.rowCount(), 0, 1, -1)
+
+    caption = QLabel(text, parent)
+    caption.setWordWrap(True)
+    button = SettingsLinkButton(action, parent)
+    button.setObjectName('SettingsRelatedAction')
+    button.setProperty('textActionKind', 'navigation')
+    button.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
+    button.setAccessibleName(f'{text}，{action}')
+    caption.setBuddy(button)
+    row = QHBoxLayout()
+    row.setSpacing(12)
+    row.addWidget(caption, 1)
+    row.addWidget(button, 0, Qt.AlignRight)
+    grid.addLayout(row, grid.rowCount(), 0, 1, -1)
+    return button
+
+
 def add_setting_links(key, page, requested):
     for source, text, target, section, label in LINKS.get(key, ()):
         card = page.sections.section(source)
-        divider = QFrame(card)
-        divider.setObjectName('SettingsRelatedDivider')
-        divider.setFixedHeight(1)
-        card.grid.addWidget(divider, card.grid.rowCount(), 0, 1, -1)
-
-        caption = QLabel(text, card)
-        caption.setWordWrap(True)
         action = '管理菜单' if target == 'tray' else '前往' + SETTINGS_PAGES[PAGE_INDEX[target]][1]
-        button = SettingsLinkButton(action, card)
-        button.setObjectName('SettingsRelatedAction')
+        button = add_setting_link_row(card.grid, text, action)
         button.setProperty('settingsLink', (target, section, label))
-        button.setProperty('textActionKind', 'navigation')
-        button.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
-        button.setAccessibleName(f'{text}，{action}')
-        caption.setBuddy(button)
         button.clicked.connect(lambda _checked=False, args=(target, section, label): requested.emit(*args))
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        row.addWidget(caption, 1)
-        row.addWidget(button, 0, Qt.AlignRight)
-        card.grid.addLayout(row, card.grid.rowCount(), 0, 1, -1)
 
 
 def _icon(painter, key, rect, color):
