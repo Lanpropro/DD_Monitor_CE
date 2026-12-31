@@ -230,28 +230,25 @@ def check_quick_controller_surface(tile):
             gdi32.DeleteObject(client_region)
 
 
-def caption_images(tile):
-    # Inspect the actual child-window uploads. QWidget.grab() on a native
-    # TitleBadge can crash Qt while inspecting the redirected paint device.
-    images = []
-    for badge in (tile.stream_badge, tile.title_badge):
-        with patch.object(badge, '_copy_layered_pixels', wraps=badge._copy_layered_pixels) as upload:
-            badge._paint_layered()
-            upload.assert_called_once()
-            images.append(upload.call_args.args[0])
-    return images
+def caption_image(tile):
+    # Inspect the complete native upload without grabbing a redirected paint device.
+    rail = tile.info_rail
+    with patch.object(rail, '_copy_layered_pixels', wraps=rail._copy_layered_pixels) as upload:
+        rail._paint_layered()
+        upload.assert_called_once()
+        return upload.call_args.args[0]
 
 
 def check_quick_toggle_badges(tile):
     visible = tile._overlay_visible
     tile.set_controls_visible(True)
-    images = caption_images(tile) + [tile.controls.grab().toImage()]
+    images = caption_image(tile), tile.controls.grab().toImage()
     try:
         for _ in range(3):
             tile.video_danmaku.set_enabled(False)
             tile.video_danmaku.set_enabled(True)
             check_quick_controller_surface(tile)
-            assert images == caption_images(tile) + [tile.controls.grab().toImage()], \
+            assert images == (caption_image(tile), tile.controls.grab().toImage()), \
                 'Opening Quick danmaku must not darken badge backgrounds or lose caption glyphs'
     finally:
         tile.set_controls_visible(visible)
@@ -268,7 +265,7 @@ def check_native_swap_submission(app, owner, layer):
     first._control_hover_timer.stop()
     first._controls_hide_timer.stop()
     settle(app)
-    before = caption_images(first)
+    before = caption_image(first)
     submitted = []
     original = layer.set_group_geometry
     user32 = ctypes.windll.user32
@@ -288,8 +285,7 @@ def check_native_swap_submission(app, owner, layer):
     try:
         with patch.object(layer, 'set_group_geometry', side_effect=submit), \
                 patch('ddm.widgets.QCursor.pos', side_effect=lambda: first.mapToGlobal(first.rect().center())), \
-                patch.object(first.stream_badge, 'repaint', wraps=first.stream_badge.repaint) as live_repaint, \
-                patch.object(first.title_badge, 'repaint', wraps=first.title_badge.repaint) as title_repaint:
+                patch.object(first.info_rail, 'repaint', wraps=first.info_rail.repaint) as rail_repaint:
             owner.wall.tiles[0], owner.wall.tiles[1] = tiles[1], tiles[0]
             owner.wall.relayout(force=True)
             time.sleep(0.12)
@@ -307,8 +303,8 @@ def check_native_swap_submission(app, owner, layer):
             assert {tiles[0].video_danmaku._quick_group,
                     tiles[1].video_danmaku._quick_group} <= set(submitted)
             assert not layer.window._move_regions, 'Fresh frames must restore all moved groups'
-            assert live_repaint.called and title_repaint.called, 'Moved captions must request a fresh native repaint'
-            assert before == caption_images(first), \
+            assert rail_repaint.called, 'Moved captions must request a fresh native repaint'
+            assert before == caption_image(first), \
                 'Caption glyphs and backgrounds must remain intact after native moves'
     finally:
         first.set_controls_visible(overlay_visible)

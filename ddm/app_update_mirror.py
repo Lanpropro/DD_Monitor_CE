@@ -1,14 +1,42 @@
-"""Resolve the website's public 307 for official application ZIPs only."""
+"""Official website backup manifest and 307 gateway for application ZIPs."""
+import json
 import logging
 import re
 from urllib.parse import urlsplit
 
 import requests
 
-from .release_repository import APP_REPOSITORY
+from .release_repository import APP_REPOSITORY, manifest_offer
 
 
 _HOSTS = ('.ctcontents.com', '.ctfile.com', '.ctfile.net', '.ctfile.cn')
+MANIFEST_URL = 'https://ddmonitor.top/app-update.json'
+
+
+def website_offer(client, cancelled):
+    with client.get(MANIFEST_URL, stream=True, allow_redirects=False, timeout=(4, 8),
+                    headers={'Accept': 'application/json'}) as response:
+        if response.status_code != 200:
+            return None
+        body = bytearray()
+        for chunk in response.iter_content(65536):
+            if cancelled():
+                raise InterruptedError('版本查询已取消')
+            body.extend(chunk)
+            if len(body) > 1024 * 1024:
+                raise ValueError('本体更新清单超过大小限制')
+    entry = json.loads(body.decode('utf-8-sig'))
+    if not isinstance(entry, dict) or type(entry.get('size')) is not int:
+        raise ValueError('官网更新清单格式无效')
+    offer = manifest_offer(entry, APP_REPOSITORY)
+    tag = offer['release_tag']
+    releases = f'https://github.com/{APP_REPOSITORY}/releases'
+    if (not gateway_url(offer) or offer['url'] != f"{releases}/download/{tag}/{offer['name']}"
+            or not isinstance(offer.get('notes', ''), str)):
+        raise ValueError('官网更新清单与正式发布不一致')
+    offer.update(release_url=f'{releases}/tag/{tag}', _prefer_mirror=True)
+    offer.setdefault('notes', '暂无更新说明')
+    return offer
 
 
 def gateway_url(offer):

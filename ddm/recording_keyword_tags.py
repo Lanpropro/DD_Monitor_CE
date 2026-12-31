@@ -18,7 +18,7 @@ class _KeywordLineEdit(QLineEdit):
         super().keyPressEvent(event)
 
 
-class _TagLayout(QLayout):
+class TagLayout(QLayout):
     def __init__(self):
         super().__init__()
         self.items = []
@@ -81,7 +81,7 @@ class KeywordTags(QWidget):
         label = QLabel('直播间标题关键词', objectName='SettingsSectionTitle')
         outer.addWidget(label)
         self.tag_area = QWidget(self)
-        self.tag_layout = _TagLayout()
+        self.tag_layout = TagLayout()
         self.tag_area.setLayout(self.tag_layout)
         self.tag_area.hide()
         outer.addWidget(self.tag_area)

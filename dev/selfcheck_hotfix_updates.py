@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 os.environ['DDM_NO_SAVE'] = '1'
@@ -84,6 +84,59 @@ class HotfixTests(unittest.TestCase):
         offer = online.app_release(Client([Response(payload=published)]), '0.7.1', 0)
         self.assertEqual((offer['version'], offer['revision']), ('0.7.1', 10))
         self.assertIsNone(online.app_release(Client([Response(payload=published)]), '0.7.1', 10))
+
+    def test_website_manifest_after_github_timeout_skips_tag_and_notes_requests(self):
+        entry = manifest(2)
+        for failure in (online.requests.ConnectTimeout(), Response(status_code=404)):
+            client = Mock()
+            client.get.side_effect = [failure, Response(data=json.dumps(entry).encode('utf-8-sig'))]
+            offer = online.app_release(client, '0.7.1', 1)
+            self.assertEqual([call.args[0] for call in client.get.call_args_list], [
+                f'https://github.com/{online.APP_REPOSITORY}/releases/latest/download/app-update.json',
+                'https://ddmonitor.top/app-update.json'])
+            self.assertFalse(client.get.call_args.kwargs['allow_redirects'])
+            self.assertTrue(offer['_prefer_mirror'])
+            self.assertEqual((offer['url'], offer['notes'], offer['revision']), (entry['url'], entry['notes'], 2))
+        for current in (2, 3):
+            client.get.side_effect = [online.requests.Timeout(), Response(data=json.dumps(entry).encode())]
+            self.assertIsNone(online.app_release(client, '0.7.1', current))
+        # Release metadata cannot opt into the website route by itself.
+        self.assertNotIn('_prefer_mirror', self.check(dict(entry, _prefer_mirror=True)))
+
+    def test_unusable_website_manifest_falls_back_to_official_api(self):
+        entry = manifest(2)
+        invalid = [dict(entry, sha256='bad'), dict(entry, size=True), dict(entry, release_tag='v0.7.2'),
+                   dict(entry, url=entry['url'].replace('/v0.7.1/', '/v0.7.0/')),
+                   dict(entry, url='https://example.com/app.zip'), dict(entry, notes=[])]
+        failures = [online.requests.Timeout(), Response(status_code=307), Response(data=b'<html>'),
+                    Response(chunks=[b' ' * (1024 * 1024), b'{}'])]
+        failures.extend(Response(data=json.dumps(item).encode()) for item in invalid)
+        for failure in failures:
+            client = Mock()
+            client.get.side_effect = [online.requests.ConnectionError(), failure, Response(payload=[])]
+            self.assertIsNone(online.app_release(client, '0.7.1', 1))
+            self.assertEqual(client.get.call_args.args[0],
+                             f'https://api.github.com/repos/{online.APP_REPOSITORY}/releases')
+        client.get.side_effect = [online.requests.ConnectTimeout()] * 3
+        with self.assertRaises(online.requests.ConnectTimeout):
+            online.app_release(client, '0.7.1', 1)
+
+    def test_cancelled_check_does_not_open_another_source(self):
+        client = Mock()
+        client.get.side_effect = [online.requests.ConnectTimeout()]
+        with self.assertRaises(InterruptedError):
+            online.app_release(client, '0.7.1', cancelled=lambda: client.get.call_count == 1)
+        self.assertEqual(client.get.call_count, 1)
+        client.reset_mock()
+
+        def chunks():
+            yield b'{'
+            self.fail('cancelled manifest was still read')
+
+        client.get.side_effect = [online.requests.ConnectTimeout(), Response(chunks=chunks())]
+        with self.assertRaises(InterruptedError):
+            online.app_release(client, '0.7.1', cancelled=lambda: client.get.call_count == 2)
+        self.assertEqual(client.get.call_count, 2)
 
     def test_api_reads_replaced_release_manifest_with_hash_validation(self):
         entry = manifest(2)

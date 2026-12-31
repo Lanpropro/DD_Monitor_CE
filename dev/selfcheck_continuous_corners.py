@@ -375,6 +375,20 @@ class ContinuousCornersTests(unittest.TestCase):
         self.assertEqual(calls,['open'])
         self.assertIn('border-radius',corners._filter.values(menu,'item',{'selected':True}))
 
+    def test_short_menu_rows_reach_the_right_edge(self):
+        menu = QMenu(self.host)
+        menu.addAction('通过链接播放…')
+        child = menu.addMenu('画质')
+        child.addAction('720P').setCheckable(True)
+        for popup in (menu, child):
+            popup.setAttribute(Qt.WA_DontShowOnScreen)
+            popup.popup(QPoint(20, 20))
+            APP.processEvents()
+            for action in popup.actions():
+                y = popup.actionGeometry(action).center().y()
+                self.assertIs(popup.actionAt(QPoint(popup.width() - 10, y)), action)
+            popup.close()
+
     def test_rounded_popup_windows_clip_corners_on_show_resize_and_reopen(self):
         from ddm.ui import AnimatedMenu, FontSelectControl, SelectControl
 
@@ -405,6 +419,9 @@ class ContinuousCornersTests(unittest.TestCase):
                 self.assertEqual(image.pixelColor(point).alpha(), 0)
             if APP.platformName() == 'windows':
                 self.assertTrue(popup.windowFlags() & Qt.NoDropShadowWindowHint)
+                if isinstance(popup, QMenu):
+                    self.assertTrue(popup.windowFlags() & Qt.FramelessWindowHint)
+                    self.assertTrue(popup.testAttribute(Qt.WA_TranslucentBackground))
 
         for mode in ('dark', 'light'):
             theme.apply(mode)

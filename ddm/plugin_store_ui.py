@@ -8,7 +8,7 @@ from .plugin_card_layout import PluginCardLayout
 from .plugin_catalog_api import plugin_catalog_path, plugin_catalog_retry_at
 from .plugin_icons import decode_catalog_icon
 from . import config, online, plugin_updates, theme, version
-from .ui import SelectControl, SettingsSurface, DisclosureButton, ElidedLabel
+from .ui import SelectControl, SettingsSurface, DisclosureButton, ElidedLabel, LoadingPlaceholder
 from .update_notice import set_update_dot
 from .update_offers import available_plugin_updates
 from .update_version import plugin_version_key
@@ -128,7 +128,7 @@ class PluginStorePage(OnlinePage):
     offersChanged = Signal(object)
     controlsChanged = Signal()
 
-    def __init__(self, manager, parent=None, *, include_preview=False):
+    def __init__(self, manager, parent=None, *, include_preview=False, defer_cards=False):
         super().__init__(parent)
         self.manager = manager
         from .plugin_downloads import PluginDownloads
@@ -151,6 +151,11 @@ class PluginStorePage(OnlinePage):
         self._checked_at = 0
         self._retry_at = 0
         self._catalog_loaded = False
+        self._defer_cards = defer_cards
+        self._card_work = None
+        self._card_timer = QTimer(self)
+        self._card_timer.setInterval(8)
+        self._card_timer.timeout.connect(self._build_next_cards)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 4, 8)
         self.refresh = PluginRefreshButton()
@@ -169,6 +174,9 @@ class PluginStorePage(OnlinePage):
             QUrl(f'https://github.com/{online.PLUGIN_REPOSITORY}/releases')))
         self.open_release.hide()
         layout.addWidget(self.open_release, 0, Qt.AlignLeft)
+        self.loading = LoadingPlaceholder(parent=self)
+        self.loading.hide()
+        layout.addWidget(self.loading, 1)
         self.scroll = QScrollArea(self)
         self.scroll.setObjectName('PluginScroll')
         self.scroll.setWidgetResizable(True)
@@ -201,16 +209,21 @@ class PluginStorePage(OnlinePage):
         cached = online.load_plugin_cache(self.cache_path)
         if cached.get('checked_at'):
             self._checked_at = cached['checked_at']
-            self._catalog_ready(online._compatible_offers(cached['offers'], version.VERSION))
+            self._catalog_ready(online._compatible_offers(cached['offers'], version.VERSION), cached=cached)
         elif (retry_at := plugin_catalog_retry_at(self.cache_path, cached)) > time.time():
             self._show_rate_limit(retry_at)
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self._card_work is not None:
+            self._card_timer.start()
+        elif self._defer_cards and self._catalog_loaded and not self.stopping:
+            self.show_offers(self.offers, initial=True)
         self._refresh_timer.start()
         self._schedule_catalog_retry()
 
     def hideEvent(self, event):
+        self._card_timer.stop()
         self._refresh_timer.stop()
         self._retry_timer.stop()
         super().hideEvent(event)
@@ -233,6 +246,15 @@ class PluginStorePage(OnlinePage):
         self.status.setText(text)
         self.status.setVisible(bool(text))
 
+    def _sync_loading(self):
+        building = self._card_work is not None
+        reading = not self._catalog_loaded and any(task.key is None for task in self._jobs)
+        loading = not self.stopping and (building or reading)
+        if loading:
+            self.loading.setText('正在准备插件列表…' if building else '正在读取官方插件仓库…')
+        self.loading.setVisible(loading)
+        self.scroll.setVisible(not loading)
+
     def _show_rate_limit(self, retry_at):
         self._retry_at = retry_at
         if not self.offers:
@@ -247,6 +269,7 @@ class PluginStorePage(OnlinePage):
 
     def _busy(self, busy):
         self.refresh.setEnabled(not busy)
+        self._sync_loading()
         self._schedule_catalog_retry()
         reading = any(task.key is None for task in self.jobs)
         running = {task.key: task for task in self.jobs}
@@ -296,7 +319,10 @@ class PluginStorePage(OnlinePage):
         self._refresh_timer.stop()
         self._success_timer.stop()
         self.refresh.set_refreshing(False)
+        self._card_timer.stop()
+        self._card_work = None
         super().stop()
+        self._sync_loading()
 
     def _progress(self, percent):
         if self.stopping:
@@ -318,26 +344,31 @@ class PluginStorePage(OnlinePage):
         self._retry_at = 0
         self._success_timer.stop()
         self.refresh.set_refreshing(manual)
-        if manual:
-            self._set_status('正在刷新插件商店…')
         if not self._catalog_loaded:
-            self._set_status('正在读取官方插件仓库…')
+            self._set_status()
             self.open_release.hide()
+        elif manual:
+            self._set_status('正在刷新插件商店…')
         def read(cancelled, progress):
             with online.session() as client:
                 return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force,
                     include_preview=self.include_preview, cancelled=cancelled)
         self.start(read, self._catalog_ready)
 
-    def _catalog_ready(self, offers):
+    def _catalog_ready(self, offers, *, cached=None):
         manual_refresh = self.refresh.is_refreshing()
         self.refresh.set_refreshing(False)
         if not self.include_preview:
             offers = [offer for offer in offers if not offer.get('prerelease')]
-        if offers != self.offers or not self.buttons:
+        if offers != self.offers or not self._catalog_loaded:
             self.offers = [dict(offer) for offer in offers]
-            self.show_offers(offers)
-        cached = online.load_plugin_cache(self.cache_path)
+            # Installed cards and update dots need the offers even before the store is opened.
+            if self._defer_cards and not self.isVisible():
+                self._catalog_loaded = True
+            else:
+                self.show_offers(offers, initial=self._defer_cards or self._card_work is not None)
+        if cached is None:
+            cached = online.load_plugin_cache(self.cache_path)
         self._checked_at = 0 if cached.get('retry_at') else cached.get('checked_at', self._checked_at)
         retry_at = plugin_catalog_retry_at(self.cache_path, cached)
         if retry_at > time.time():
@@ -364,25 +395,71 @@ class PluginStorePage(OnlinePage):
             self._set_status('插件目录加载失败：' + payload[1] + '。')
             self.open_release.setVisible(not self._catalog_loaded)
 
-    def show_offers(self, offers):
-        self._catalog_loaded = True
-        expanded = [key for key, button in self._detail_buttons.items() if button.isChecked()]
+    def _clear_cards(self):
+        self._card_timer.stop()
+        self._card_work = None
         while self.cards.count():
             self.cards.takeAt(0)
         for card in self._offer_cards.values():
+            card.hide()
             card.deleteLater()
         self.buttons = {}
         self._progress_widgets = {}
         self._offer_cards = {}
         self._detail_buttons = {}
         self._details = {}
+        self._display_offers = []
+
+    def show_offers(self, offers, *, initial=False):
+        self._defer_cards = False
+        self._catalog_loaded = True
+        expanded = [key for key, button in self._detail_buttons.items() if button.isChecked()]
+        self._clear_cards()
         self._display_offers = [dict(offer) for offer in offers]
         installed = {entry['id']: entry for entry in self.manager.catalog()} if self.manager else {}
         self._installed_ids = set(installed)
         pending = plugin_updates.pending_versions(self.manager) if self.manager else {}
         self._update_ids = {offer['id'] for offer in available_plugin_updates(installed, pending, offers)}
+        if initial and len(offers) > 2:
+            # Keep the list hidden until all actions are ready. Yield between pairs
+            # so the loading ring, search and tab switches can process events.
+            self._card_work = (0, installed, pending)
+            self.count.hide()
+            self._sync_loading()
+            if self.isVisible():
+                self._card_timer.start()
+            return
+        self._add_cards(offers, installed, pending)
+        self._finish_cards()
+        for key in expanded:
+            if key in self._detail_buttons:
+                self._detail_buttons[key].setChecked(True)
+
+    def _build_next_cards(self):
+        start, installed, pending = self._card_work
+        end = start + 2
+        try:
+            self._add_cards(self._display_offers[start:end], installed, pending)
+            if end < len(self._display_offers):
+                self._card_work = (end, installed, pending)
+                return
+            self._card_timer.stop()
+            self._card_work = None
+            self._finish_cards()
+        except Exception as error:
+            # Timer callbacks run outside OnlinePage's normal failure handler.
+            from .update_errors import error_message
+            self._clear_cards()
+            self._catalog_loaded = False
+            self._defer_cards = True
+            self._checked_at = 0
+            self._sync_loading()
+            self._failed((None, error_message(error)))
+
+    def _add_cards(self, offers, installed, pending):
         for offer in offers:
-            card = SettingsSurface()
+            card = SettingsSurface(self.scroll.widget())
+            self._offer_cards[offer['id']] = card
             card.setObjectName('PluginCard')
             card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
             body = QVBoxLayout(card)
@@ -390,7 +467,7 @@ class PluginStorePage(OnlinePage):
             body.setAlignment(Qt.AlignTop)
             body.setContentsMargins(14, 10, 14, 14)
             body.setSpacing(8)
-            name = (offer['name'] + ('  v' + offer['version'] if offer['version'] else '')
+            name = (offer['name'] + ('  v' + offer['version'] if offer.get('version') else '')
                     + (' · Preview' if offer.get('prerelease') else ''))
             header, credit = plugin_card_header(card, offer, name)
             credit.set_credit(offer, offer)
@@ -417,7 +494,7 @@ class PluginStorePage(OnlinePage):
                 allowed = False
             elif existing:
                 try:
-                    newer = bool(offer['version']) and plugin_version_key(offer['version']) > plugin_version_key(existing['version'])
+                    newer = bool(offer.get('version')) and plugin_version_key(offer['version']) > plugin_version_key(existing['version'])
                 except ValueError:
                     newer = False
                 button.setText('更新' if newer else '已安装')
@@ -450,15 +527,14 @@ class PluginStorePage(OnlinePage):
             actions.addWidget(progress, 1)
             actions.addWidget(details)
             body.addLayout(actions)
-            self._offer_cards[offer['id']] = card
-            self.cards.addWidget(card)
+
+    def _finish_cards(self):
         self._filter_offers()
         self.update_dots()
-        for key in expanded:
-            if key in self._detail_buttons:
-                self._detail_buttons[key].setChecked(True)
 
     def _filter_offers(self, *_args, reset_scroll=True):
+        if self._card_work is not None:
+            return  # Apply the current query once, against the complete list.
         query = self.search.text()
         scope = self.filter.currentIndex()
         visible = []
@@ -492,7 +568,7 @@ class PluginStorePage(OnlinePage):
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
             if event.size().width() != event.oldSize().width():
-                self._filter_offers(reset_scroll=False)
+                self.cards.fit_columns(event.size().width() - 4)
         return super().eventFilter(watched, event)
 
     def show_details(self, offer):
@@ -539,6 +615,9 @@ class PluginStorePage(OnlinePage):
         self._installed_ids.add(plugin_id)
         self._update_ids.discard(plugin_id)
         self.installed.emit(plugin_id)
+        if self._card_work is not None:
+            # A shared download can finish while the store tab is paused.
+            self.show_offers(self.offers, initial=True)
         button = self.buttons.get(plugin_id)
         if button is not None:
             button.setProperty('storeText', '已安装' if new else '待重启')

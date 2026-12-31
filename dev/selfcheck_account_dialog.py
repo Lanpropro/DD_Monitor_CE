@@ -48,6 +48,94 @@ def follows_ready(dialog):
     return isinstance(dialog.page, FollowImportDialog) and not dialog.page.property("loading")
 
 
+def check_background_bili(app, owner):
+    entered, release = threading.Event(), threading.Event()
+
+    def loading(*, read, **kwargs):
+        read.update("正在读取 B 站关注，第 20 页", 11)
+        entered.set()
+        assert release.wait(10)
+        return [dict(ROOMS[0], room_id="123", platform="bilibili")]
+
+    youtube_rooms = [dict(ROOMS[1], room_id="youtube:abc", platform="youtube")]
+    youtube = SimpleNamespace(kind="youtube", label="YouTube", browser_login_url="about:blank",
+                              browser_cookie_domains=("youtube.com",), oauth_provider="youtube",
+                              browser_account_info=lambda *_: {"uid": "fixture"},
+                              browser_follow_rooms=Mock(return_value=youtube_rooms))
+    with patch.object(bili, "follow_rooms", side_effect=loading) as fetch, \
+            patch.dict(owner._accounts, youtube={"uid": "fixture"}), \
+            patch.dict(owner._platform_login_sessions, youtube={"cookies": ["fixture"]}), \
+            patch.object(owner, "_render_account"), \
+            patch("ddm.browser_account_worker.AccountBrowser", side_effect=AssertionError("Unexpected login")):
+        dialog = AccountPlatformDialog(owner, {"YouTube": youtube}, import_follows=True)
+        dialog.show()
+        try:
+            assert entered.wait(2)
+            wait_for(app, lambda: dialog.bili_progress.isVisible())
+            loader, progress = dialog._bili_loader, dialog.page
+            assert not dialog.import_bar.refresh.isEnabled() and not progress.import_button.isEnabled()
+            choose_platform(dialog, "youtube")
+            wait_for(app, lambda: dialog.kind == "youtube" and follows_ready(dialog))
+            subscriptions = dialog.page
+            assert subscriptions.rooms == youtube_rooms and loader.isRunning()
+            subscriptions._check_all(True)
+            subscriptions.search_edit.setText("offline")
+            loader.progress.emit("正在读取 B 站关注，第 21 页", 12)
+            choose_platform(dialog, "bilibili")
+            assert dialog.page is progress and dialog._bili_loader is loader
+            assert dialog.bili_progress.value() == 12 and "第 21 页" in dialog.status.text()
+            choose_platform(dialog, "youtube")
+            release.set()
+            wait_for(app, lambda: dialog._bili_loader is None)
+            assert dialog.page is subscriptions and dialog.kind == "youtube"
+            assert subscriptions.selected() == youtube_rooms and subscriptions.search_edit.text() == "offline"
+            assert dialog.import_bar.refresh.isEnabled() and loader not in owner._platform_info_running
+            choose_platform(dialog, "bilibili")
+            assert follows_ready(dialog) and dialog.page.rooms[0]["room_id"] == "123"
+            fetch.assert_called_once()
+            youtube.browser_follow_rooms.assert_called_once()
+        finally:
+            release.set()
+            wait_for(app, lambda: dialog._bili_loader is None)
+            dispose(app, dialog)
+
+
+def check_background_bili_failure(app, owner, provider):
+    finish_bili, finish_other = threading.Event(), threading.Event()
+
+    def fail(**kwargs):
+        assert finish_bili.wait(10)
+        raise RuntimeError("Bilibili failed")
+
+    def other(*_):
+        assert finish_other.wait(10)
+        return ROOMS
+
+    with patch.object(bili, "follow_rooms", side_effect=fail) as fetch, \
+            patch.dict(owner._accounts, douyu={"uid": "fixture"}), \
+            patch.object(provider, "follow_rooms", other):
+        dialog = AccountPlatformDialog(owner, {"斗鱼": provider}, import_follows=True)
+        dialog.show()
+        try:
+            choose_platform(dialog, "douyu")
+            loading, worker = dialog.page, owner._follow_loader
+            assert loading.property("loading") and worker is not dialog._bili_loader
+            finish_bili.set()
+            wait_for(app, lambda: dialog._bili_loader is None)
+            assert owner._follow_loader is worker and dialog.page is loading
+            assert not dialog.import_bar.platform.isEnabled() and "斗鱼" in loading.header.text()
+            finish_other.set()
+            wait_for(app, lambda: follows_ready(dialog))
+            choose_platform(dialog, "bilibili")
+            assert dialog.retry_button.isEnabled() and "Bilibili failed" in dialog.status.text()
+            fetch.assert_called_once()
+        finally:
+            finish_bili.set()
+            finish_other.set()
+            wait_for(app, lambda: dialog._bili_loader is None and owner._follow_loader is None)
+            dispose(app, dialog)
+
+
 def check_bili_recovery(app, owner):
     from ddm import bili_request_policy as limits
     from ddm.ui.basics import ActionButton
@@ -204,7 +292,7 @@ def main():
         follow_login_url="about:blank", account_login_url="about:blank#login",
         account_info=lambda _s, _c: account, follow_rooms=lambda _s, _c: ROOMS)
     with patch.object(app_module.QTimer, "singleShot"):
-        owner = app_module.MainWindow([], [], state={"plugins_enabled": []})
+        owner = app_module.MainWindow([], [], state={"plugins_enabled": [], "settings": {"close_behavior": "exit"}})
     owner._startup_update_timer.stop()  # Installed plugin catalogs must not trigger network checks.
     owner.plugins.platforms["douyu"] = provider
     owner.show()
@@ -322,6 +410,8 @@ def main():
                 assert not isValid(bili_page) and not isValid(douyu_page)
 
             check_bili_recovery(app, owner)
+            check_background_bili(app, owner)
+            check_background_bili_failure(app, owner, provider)
 
             results = [RuntimeError("test failure"), [], [], RuntimeError("interrupted"), []]
             with patch.object(bili, "follow_rooms", side_effect=results) as fetch:
@@ -450,7 +540,7 @@ def main():
                     preview.close()
                     preview.deleteLater()
 
-            # 已读取的关注可在冷却时保存；自动续读只补未完成的批次。
+            # 批量 412 后同页识别勾选项，暂停后仍可仅保存选择。
             from ddm import bili_request_policy as limits
             from ddm.bili_follow_cache import FollowCache
             def reply(data, status=200):
@@ -466,24 +556,107 @@ def main():
                 wait_for(app, lambda: follows_ready(dialog))
                 assert dialog.page.rooms[0]["room_id"] == ""
                 dialog.page._check_all(True)
+                assert not dialog.page.import_button.isEnabled()
+                dialog.page.bili_lookup.toggle.click()
                 assert dialog.page.import_button.text() == "保存待识别"
                 dialog.page.import_button.click()
                 assert dialog.pending_count == 1 and not dialog.rooms and cache.pending == {87654321: ""}
                 assert request.call_count == 2
                 dispose(app, dialog)
+            several = reply(dict(list=[dict(mid=mid, uname=f"主播{mid}") for mid in (11, 22, 33)], total=3))
+            resolved = reply(dict(roomStatus=1, roomid=87654322, liveStatus=1))
             with patch.object(bili, "my_uid", return_value=55), \
                     patch.object(limits, "policy", limits.RequestPolicy()), \
                     patch.object(bili.requests, "get", side_effect=[
-                        follows, reply({}, 412), reply({"87654321": dict(room_id=87654322)})]) as request:
+                        several, reply({}, 412), resolved, reply(dict(roomStatus=0))]) as request:
                 dialog = AccountPlatformDialog(owner, {}, import_follows=True)
                 dialog.show()
                 wait_for(app, lambda: follows_ready(dialog))
-                dialog.page.search_edit.setText("未完成")
-                dialog.page._check_all(True)
-                wait_for(app, lambda: follows_ready(dialog) and dialog.page.rooms[0]["room_id"])
-                assert dialog.page.selected()[0]["room_id"] == "87654322"
-                assert dialog.page.search_edit.text() == "未完成" and request.call_count == 3
+                page = dialog.page
+                page._check_all(True)
+                page.search_edit.setText("主播11")
+                page._check_all(False)
+                page.search_edit.setText("主播22")
+                page._check_all(True)
+                page.folder_id = "keep"
+                QTest.qWait(350)
+                assert request.call_count == 2
+                wait_for(app, lambda: page.rooms[1]["room_id"])
+                assert dialog.page is page and page.folder_id == "keep" and page.search_edit.text() == "主播22"
+                assert page.bili_read.cache.rooms[22][0] == "87654322"
+                assert request.call_args.args[0].endswith("getRoomInfoOld")
+                assert request.call_args.kwargs["params"] == {"mid": 22}
+                assert "cookies" not in request.call_args.kwargs
+                QTest.qWait(450)
+                assert bili._faces_by_room([902100004]) == {}
+                assert request.call_count == 3
+                wait_for(app, lambda: page.rooms[2].get("no_live_room"))
+                assert request.call_args.kwargs["params"] == {"mid": 33}
+                assert [row["uid"] for row in page.selected()] == [22]
+                assert not bili._FOLLOW_SELECTION_WAITING.is_set()
+                page._check_all(False)
+                page._check_all(True)
+                assert page.import_button.isEnabled() and request.call_count == 4
+                page.import_button.click()
+                assert [row["room_id"] for row in dialog.rooms] == ["87654322"]
                 dispose(app, dialog)
+
+            # No selection never probes. A second denial stops the entire queue.
+            with patch.object(bili, "my_uid", return_value=55), \
+                    patch.object(limits, "policy", limits.RequestPolicy()), \
+                    patch.object(bili.requests, "get", side_effect=[several, reply({}, 412), reply({}, 429)]) as request:
+                dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+                dialog.show()
+                wait_for(app, lambda: follows_ready(dialog))
+                page = dialog.page
+                QTest.qWait(1350)
+                assert request.call_count == 2
+                page._check_all(True)
+                wait_for(app, lambda: page.bili_lookup.paused)
+                assert not page.bili_lookup.timer.isActive() and page.import_button.isEnabled()
+                assert not page.bili_read.cache.rooms and request.call_count == 3
+                dispose(app, dialog)
+
+            # Do not apply a late reply or schedule the rest after closing the import.
+            sent, unblock = threading.Event(), threading.Event()
+            def held_lookup(url, **kwargs):
+                if url.endswith("followings"):
+                    return several
+                if url.endswith("get_status_info_by_uids"):
+                    return reply({}, 412)
+                sent.set()
+                assert unblock.wait(5)
+                return resolved
+            with patch.object(bili, "my_uid", return_value=55), \
+                    patch.object(limits, "policy", limits.RequestPolicy()), \
+                    patch.object(bili.requests, "get", side_effect=held_lookup) as request:
+                dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+                dialog.show()
+                wait_for(app, lambda: follows_ready(dialog))
+                page = dialog.page
+                page._check_all(True)
+                wait_for(app, sent.is_set)
+                worker = page.bili_lookup.worker
+                cache = page.bili_read.cache
+                dispose(app, dialog)
+                unblock.set()
+                wait_for(app, lambda: worker not in owner._platform_info_running)
+                assert not cache.rooms and request.call_count == 3
+                assert not bili._FOLLOW_SELECTION_WAITING.is_set()
+
+            with patch.object(bili, "my_uid", return_value=55), \
+                    patch.object(limits, "policy", limits.RequestPolicy()), \
+                    patch.object(bili.requests, "get", side_effect=[several, reply({}, 412)]) as request:
+                dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+                dialog.show()
+                wait_for(app, lambda: follows_ready(dialog))
+                page = dialog.page
+                page._check_all(True)
+                with patch.object(bili, "_LOGIN_REVISION", bili._LOGIN_REVISION + 1):
+                    wait_for(app, lambda: "账号已切换" in page.bili_lookup.notice.text())
+                    assert request.call_count == 2 and not page.import_button.isEnabled()
+                    assert not bili._FOLLOW_SELECTION_WAITING.is_set()
+                    dispose(app, dialog)
 
             # B 站旧请求返回时不能替换已关闭窗口或导入列表。
             entered, release = threading.Event(), threading.Event()
@@ -500,6 +673,8 @@ def main():
                     worker = dialog._bili_loader
                     wait_for(app, lambda: dialog.bili_progress.isVisible())
                     assert dialog.bili_progress.value() == 52 and "3 秒" in dialog.status.text()
+                    choose_platform(dialog, "legacy_config")
+                    assert dialog.kind == "legacy_config" and not worker.isInterruptionRequested()
                     dialog.reject()
                     assert not dialog.isVisible() and worker.isInterruptionRequested()
                     assert dialog._bili_read is None

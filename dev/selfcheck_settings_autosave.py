@@ -123,6 +123,14 @@ class AutoSaveTests(unittest.TestCase):
         self.assertFalse(self.dialog.isVisible())
         self.assertEqual(len(self.requests), 2)
 
+    def test_unhandled_update_history_still_saves_and_retries(self):
+        self.dialog._remember_versions({'app': '2'})
+        self.save_should_fail = True
+        self.assertFalse(self.dialog.auto_save.flush())
+        self.save_should_fail = False
+        self.assertTrue(self.dialog.auto_save.flush())
+        self.assertEqual(self.requests, [{'settings': {'seen_update_versions': {'app': '2'}}}] * 2)
+
     def test_lazy_pages_and_reset_use_only_changed_settings(self):
         self.dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         APP.processEvents()
@@ -302,8 +310,16 @@ class AutoSaveTests(unittest.TestCase):
                 self.assertTrue(window.settings['settings_no_shadows'])
                 self.assertTrue(dialog.property('settings_glass_enabled'))
                 dialog.nav.setCurrentRow(0)
-                dialog.general_page.volume_slider.setValue(17)
+                drafts = []
+                dialog.auto_save.requested.connect(drafts.append)
+                dialog._remember_versions({'app': '2'})
                 dialog.auto_save.flush()
+                self.assertEqual(drafts, [])
+                self.assertEqual(config.load()['settings']['seen_update_versions'], {'app': '2'})
+                dialog.general_page.volume_slider.setValue(17)
+                dialog._remember_versions({'fixture': '2'})
+                dialog.auto_save.flush()
+                self.assertEqual(drafts, [{'settings': {'default_volume': 17}}])
                 self.assertEqual(window.settings['default_volume'], 17)
                 dialog.general_page.replay_speeds.setText('1.2 2.5')
                 dialog.general_page.replay_speeds.editingFinished.emit()
@@ -447,7 +463,7 @@ app.shutdown()
                     QTest.qWait(10)
                 self.assertTrue(any(message['kind'] == 'result' for message in messages), messages)
                 self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b',
-                                                           'feature_marks': dict(marks, read=['replay_speeds', 'smooth_switch'])}}])
+                                                           'feature_marks': dict(marks, read=['notice_countdown'])}}])
                 icon_states = [(message['style'], message['matches']) for message in messages
                                if message['kind'] == 'worker-icon']
                 self.assertEqual(icon_states, [('f', True), ('b', True)])
@@ -483,7 +499,7 @@ if __name__ == '__main__':
                 report('f')
                 self.auto_save.statusChanged.connect(
                     lambda state, _error: report('b') if state == 'saved' else None)
-                self.nav.setCurrentRow(PAGE_INDEX['playback'])
+                self.nav.setCurrentRow(PAGE_INDEX['notifications'])
                 QTimer.singleShot(2300, self.finish_after_dwell)
 
             def finish_after_dwell(self):

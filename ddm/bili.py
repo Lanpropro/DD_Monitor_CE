@@ -81,6 +81,7 @@ _COOKIE_LOCK = threading.RLock()
 _BUVID3_LOCK = threading.Lock()
 _LOGIN_REVISION = 0
 _FOLLOW_IMPORT = threading.Lock()
+_FOLLOW_SELECTION_WAITING = threading.Event()
 _UID_CACHE: dict = {"uid": None}
 _WBI_CACHE: dict = {"key": "", "expires": 0.0}
 _WBI_KEY_INDEX = [
@@ -401,6 +402,19 @@ def _lookup_danmaku_conf(room_id, cookies, user_agent):
     return int(real) if str(real).isdigit() else 0, data.get('token') or '', hosts, owner
 
 
+def _stream_prefix(data: bytes) -> bool:
+    """CDN 校验页也会返回 200，只接受已知的直播容器或播放列表。"""
+    if data.startswith((b"FLV", b"ID3", b"\x1a\x45\xdf\xa3")):
+        return True
+    if data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"#EXTM3U"):
+        return True
+    if data[4:8] in (b"ftyp", b"styp"):
+        return True
+    # MPEG-TS: check the clear packet header as well as the sync byte ('G').
+    return (len(data) >= 4 and data[0] == 0x47 and (data[1] & 0x80) == 0
+            and (data[3] & 0xc0) == 0 and (data[3] & 0x30) != 0)
+
+
 def _fetchable(url: str, headers: dict) -> bool | None:
     """探测 CDN；仅 404/410 返回 None，区分地址已失效和其他连接失败。"""
     try:
@@ -410,8 +424,19 @@ def _fetchable(url: str, headers: dict) -> bool | None:
                 policy.inspect("live-cdn", response.status_code, getattr(response, "headers", None))
                 if response.status_code in (404, 410):
                     return None
-                chunk = next(response.iter_content(16), b"")
-                return response.status_code == 200 and bool(chunk)
+                if response.status_code != 200:
+                    return False
+                prefix = b""
+                for chunk in response.iter_content(16):
+                    prefix += chunk[:16 - len(prefix)]
+                    # Reject error pages and GIF placeholders before requesting another chunk.
+                    if prefix.lstrip().startswith((b"<", b"{", b"[", b"GIF")):
+                        return False
+                    if _stream_prefix(prefix):
+                        return True
+                    if len(prefix) >= 16:
+                        break
+                return False
             finally:
                 response.close()
     except RequestPaused:
@@ -900,7 +925,7 @@ def _faces_by_room(uids: list[int]) -> dict[str, str]:
             result[room_id] = face
     for start in range(0, len(missing), BATCH_SIZE):
         # The next status refresh can fill missing avatars without competing with the import.
-        if _FOLLOW_IMPORT.locked():
+        if _FOLLOW_IMPORT.locked() or _FOLLOW_SELECTION_WAITING.is_set():
             break
         batch = missing[start:start + BATCH_SIZE]
         data = _live_by_uids(batch)
@@ -1005,6 +1030,35 @@ def _follow_rooms(verified, read):
     return rooms
 
 
+def single_follow_room(mid, *, check):
+    """One public lookup. Share the batch cooldown and never retry a denied request."""
+    def send(url, **options):
+        check()
+        return requests.get(url, **options)
+
+    payload = request_json("live-by-uid", send,
+                           "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld",
+                           headers=HEADERS, params={"mid": mid}, timeout=(3, 8), allow_redirects=False)
+    check()
+    if isinstance(payload, dict) and payload.get("code") == -101:
+        raise FollowLoginRequired("B 站登录已失效")
+    if not isinstance(payload, dict) or payload.get("code") != 0:
+        raise RoomLookupError("单人查询失败")
+    data = payload.get("data")
+    if not isinstance(data, dict) or str(data.get("uid", mid)) != str(mid):
+        raise RoomLookupError("直播间账号与请求不一致")
+    if type(data.get("roomStatus")) is not int:
+        raise RoomLookupError("直播间状态无效")
+    if data["roomStatus"] == 0:
+        return None
+    rid = str(data.get("roomid") or "")
+    if data["roomStatus"] != 1 or not rid.isascii() or not rid.isdecimal() or not rid.strip("0"):
+        raise RoomLookupError("直播间号无效")
+    live = _room_live({"live_status": data.get("liveStatus")})
+    return dict(room_id=rid.lstrip("0"), live=live is True, live_known=live is not None,
+                title=data.get("title") or "", viewers="", cover_url="", last_live_ts=0)
+
+
 def _resolve_saved_follows(read, infos):
     # Only a small, explicitly saved selection, on a later import and under the same cooldown.
     pending = [mid for mid in read.todo if mid in read.cache.pending]
@@ -1013,26 +1067,19 @@ def _resolve_saved_follows(read, infos):
     for mid in pending:
         read.singles += 1
         try:
-            payload = _follow_json("live-by-uid", requests.get, "B 站待识别账号",
-                                   "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld",
-                                   headers=HEADERS, params={"mid": mid}, timeout=(3, 8),
-                                   allow_redirects=False, read=read)
-        except FollowLoginRequired:
+            read.pace("live-by-uid")
+            room = single_follow_room(mid, check=read.check)
+        except RequestPaused:
             raise
-        except RuntimeError:
+        except (RoomLookupError, requests.RequestException, ValueError):
             read.check()
             return
-        data = payload.get("data")
-        if payload.get("code") != 0 or not isinstance(data, dict) or data.get("roomStatus") != 1:
-            continue
-        rid = str(data.get("roomid") or "")
-        if not rid.isascii() or not rid.isdecimal() or not rid.strip("0"):
-            continue
-        live = _room_live({"live_status": data.get("liveStatus")})
-        read.rooms.append(dict(infos[mid], room_id=rid, live=live is True, live_known=live is not None,
-                               title=data.get("title") or "", viewers="", cover_url="", last_live_ts=0))
-        read.cache.rooms[mid] = [rid, int(time.time())]
         read.todo.remove(mid)
+        if not room:
+            read.cache.pending.pop(mid, None)
+            continue
+        read.rooms.append(dict(infos[mid], **room))
+        read.cache.rooms[mid] = [room["room_id"], int(time.time())]
 
 
 def _refresh_cached_follows(read):
@@ -1119,6 +1166,34 @@ def rooms_status(room_ids: list[str]) -> dict[str, dict]:
     return result
 
 
+_online_ranks = bili_room_cache.RoomMetadataCache(ttl=60)
+
+
+def room_online_rank(room_id, anchor_uid, *, refresh=False):
+    """Share the regular viewer-count request with the on-demand audience list."""
+    key = (_LOGIN_REVISION, str(room_id), str(anchor_uid))
+    if not refresh:
+        cached = _online_ranks.get(key)
+        if cached is not None:
+            return cached
+    rank = request_json("room-stats", requests.get,
+        "https://api.live.bilibili.com/xlive/general-interface/v1/rank/getOnlineGoldRank",
+        params={"ruid": anchor_uid, "roomId": room_id, "page": 1, "pageSize": 50},
+        headers=HEADERS, cookies=_cookies(), timeout=10)
+    data = rank.get("data") or {}
+    if rank.get("code", 0) != 0 or "onlineNum" not in data:
+        raise ValueError("无法获取高能榜，请重试")
+    # Don't retain user profiles, the current account's ownInfo or other nested data.
+    result = {"onlineNum": data["onlineNum"], "onlineNumText": data.get("onlineNumText")}
+    rows = data.get("OnlineRankItem")
+    if isinstance(rows, list):
+        fields = ("userRank", "name", "face", "score", "guard_level", "wealth_level")
+        result["OnlineRankItem"] = [{k: row.get(k) for k in fields} for row in rows[:50]
+                                    if isinstance(row, dict)]
+        _online_ranks.put(key, result)
+    return result
+
+
 def room_stats(room_id: str) -> dict | None:
     """房间的实时数据：在线人数（高能榜的 onlineNum，和网页一致）与人气值。"""
     try:
@@ -1137,11 +1212,7 @@ def room_stats(room_id: str) -> dict | None:
         else:
             anchor_uid, popularity = cached
             popularity = int(popularity)
-        rank = request_json("room-stats", requests.get,
-            "https://api.live.bilibili.com/xlive/general-interface/v1/rank/getOnlineGoldRank",
-            params={"ruid": anchor_uid, "roomId": room_id, "page": 1, "pageSize": 50},
-            headers=HEADERS, cookies=_cookies(), timeout=10)
-        rank_data = rank.get("data") or {}
+        rank_data = room_online_rank(room_id, anchor_uid, refresh=True)
     except Exception:  # noqa: BLE001
         return None
     online = int(rank_data.get("onlineNum") or 0)

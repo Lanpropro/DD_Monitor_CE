@@ -237,6 +237,42 @@ class RequestPolicyTests(unittest.TestCase):
             self.assertEqual(bili.follow_rooms(read=read), [])
             self.assertEqual(get.call_count, 4)
 
+    def test_selected_follow_shares_batch_cooldown_and_validates_identity(self):
+        with self.assertRaises(limits.RequestPaused):
+            self.policy.inspect("live-by-uid", 412, {"Retry-After": "12"})
+        wrong = response(dict(code=0, data=dict(roomStatus=1, roomid=45, uid=99)))
+        valid = response(dict(code=0, data=dict(roomStatus=1, roomid=45, uid=17, liveStatus=0)))
+        with patch.object(bili.requests, "get", side_effect=[wrong, valid, response({}, 412)]) as get:
+            self.now += 11
+            with self.assertRaises(limits.RequestPaused):
+                bili.single_follow_room(17, check=Mock())
+            get.assert_not_called()
+            self.now += 2
+            with self.assertRaises(bili.RoomLookupError):
+                bili.single_follow_room(17, check=Mock())
+            with self.assertRaises(bili.Cancelled):
+                bili.single_follow_room(17, check=Mock(side_effect=bili.Cancelled))
+            room = bili.single_follow_room(17, check=Mock())
+            self.assertEqual((room["room_id"], room["live_known"], room["live"]), ("45", True, False))
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            with self.assertRaises(limits.RequestPaused):
+                bili.single_follow_room(17, check=Mock())
+            with self.assertRaises(limits.RequestPaused):
+                bili.single_follow_room(18, check=Mock())
+            self.assertEqual(get.call_count, 3)
+
+    def test_confirmed_no_room_is_not_requeued_in_the_batch(self):
+        read = self.follow_read()
+        store = Mock()
+        store.load_account.return_value = {"owner": "42", "pending": {"17": "folder"}}
+        read.cache.store = store
+        page = response(dict(code=0, data=dict(list=[dict(mid=17, uname="test")], total=1)))
+        with patch.object(bili.requests, "get", side_effect=[
+                page, response(dict(code=0, data=dict(roomStatus=0)))]) as get:
+            self.assertEqual(bili.follow_rooms(read=read), [])
+            self.assertEqual(get.call_count, 2)
+            self.assertFalse(store.save.call_args.args[1]["pending"])
+
     def test_saved_selection_cache_isolation_and_expiry(self):
         from ddm.bili_follow_cache import FollowCache
         from ddm.bili_follow import FollowRead

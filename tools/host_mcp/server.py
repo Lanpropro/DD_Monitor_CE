@@ -147,6 +147,12 @@ async def measure_danmaku_float_interactions(pid: StrictInt, seconds: StrictInt 
 
 
 @server.tool()
+async def measure_gift_panel_interactions(pid: StrictInt, seconds: StrictInt = 30) -> dict:
+    """Observe gift panel selection, card construction and first paint for 1–60 seconds. Read-only."""
+    return await measure_interactions(pid, seconds, 'gift-panel', 'gift-panel-summary')
+
+
+@server.tool()
 async def get_setting_switches(pid: StrictInt, keys: list[str] | None = None) -> dict:
     """Read effective host boolean settings. Omit keys for all declared switches."""
     return await request(pid, 'setting_switches', keys=keys)
@@ -307,14 +313,18 @@ async def list_settings_pages(pid: int) -> dict:
 
 @server.tool()
 async def get_settings_state(pid: int) -> dict:
-    """Read the actual selected page, window type and visibility."""
+    """Read settings window type, visibility, selected page and optional worker opening timings.
+    opening.ready_ms marks completion of the measured opening."""
     return await request(pid, 'settings_state')
 
 
 @server.tool()
 async def open_settings_page(pid: int, page: str, entry: str = 'sidebar') -> dict:
-    """Open or select a settings page. Use entry=monitor for streamer_defaults via the monitor panel.
-    Returns acceptance. Poll get_settings_state for visibility and the selected page."""
+    """Open or select a settings page. Use entry=gear with page=general to emit the sidebar gear signal
+    without requesting a specific page. Use entry=monitor for streamer_defaults via the monitor panel.
+    With page=plugins, entry=category selects the row without switching to the store.
+    Poll get_settings_state for page, plugin_tab and installed_visible, or editor_visible for appearance
+    and recording. Visibility does not measure first paint."""
     return await request(pid, 'settings_open', page=page, entry=entry)
 
 
@@ -328,6 +338,14 @@ async def close_settings(pid: int) -> dict:
 async def open_bili_follow_import(pid: StrictInt) -> dict:
     """Open a read-only Bilibili follow preview with an existing login. No login prompt or import."""
     return await request(pid, 'bili_follow_open')
+
+
+@server.tool()
+async def probe_follow_import_switch(pid: StrictInt, platform: Literal['youtube', 'legacy_config', 'bilibili']) -> dict:
+    """Open or reuse a read-only MCP switch preview and try its platform control during Bilibili loading.
+    YouTube shows a notice only. No third-party sign-in, subscription read, file selection or import.
+    Poll get_bili_follow_import_state and close with cancel_bili_follow_import."""
+    return await request(pid, 'bili_follow_switch', platform=platform)
 
 
 @server.tool()

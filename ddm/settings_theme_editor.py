@@ -59,37 +59,15 @@ class SettingsThemeEditor(QWidget):
         palette.addWidget(self.swatch_palette, 0, 1, Qt.AlignRight)
 
         self.custom_controls = _BoardClip(self)
-        # Clip a full-size board so the colour field never changes shape mid-transition.
-        clip = QVBoxLayout(self.custom_controls)
-        clip.setSizeConstraint(QLayout.SetNoConstraint)
-        clip.setContentsMargins(0, 0, 0, 0)
-        self._board = QWidget()
-        clip.addWidget(self._board, 0, Qt.AlignTop)
-        self._effect = _BoardEffect(self._board)
-        self._board.setGraphicsEffect(self._effect)
+        self.custom_controls.hide()
+        self.custom_controls.setMaximumHeight(0)
+        self._board = None
         self._expanded = False
-        self._reveal = QVariantAnimation(self)
-        self._reveal.setDuration(150)
-        curve = QEasingCurve(QEasingCurve.BezierSpline)
-        curve.addCubicBezierSegment(QPointF(.22, .61), QPointF(.36, 1), QPointF(1, 1))
-        self._reveal.setEasingCurve(curve)
-        self._reveal.valueChanged.connect(self._frame)
-        self._reveal.finished.connect(self._settle)
-        custom_layout = QVBoxLayout(self._board)
-        custom_layout.setContentsMargins(0, 14, 0, 0)
-        custom_layout.setSpacing(9)
-        self.color_board = ColorBoard(QColor(theme.ACCENT), self.custom_controls, compact=True)
-        custom_layout.addWidget(self.color_board)
-        self.apply_color = ActionButton('应用', self.custom_controls)
-        self.apply_color.setAccessibleName('应用自定义主题色')
-        self.apply_color.clicked.connect(self._apply_custom_accent)
-        self.color_board.validityChanged.connect(self.apply_color.setEnabled)
-        custom_layout.addWidget(self.apply_color, 0, Qt.AlignRight)
         palette.addWidget(self.custom_controls, 1, 0, 1, 2)
         if font_grid is not None:
             grid = font_grid
         grid.addWidget(QLabel('界面字体'), 2, 0)
-        self.font = SelectControl()
+        self.font = SelectControl(grid.parentWidget())
         self.font.setFixedWidth(180)
         self.font.setAccessibleName('界面字体')
         self.font.addItem('系统默认', '')
@@ -113,8 +91,9 @@ class SettingsThemeEditor(QWidget):
     def set_values(self, settings):
         self._values = normalize(settings)
         self._expanded = False
-        self._reveal.stop()
-        self._settle()
+        if self._board is not None:
+            self._reveal.stop()
+            self._settle()
         index = self.font.findData(self._values['appearance_font'])
         previous = self.font.blockSignals(True)
         self.font.setCurrentIndex(max(0, index))
@@ -127,6 +106,48 @@ class SettingsThemeEditor(QWidget):
     def values(self):
         return {**self._values, 'appearance_font': self.font.currentData() or '',
                 'appearance_font_size': self.font_size.value()}
+
+    def _prepare_board(self):
+        if self._board is not None:
+            return
+        # Clip a full-size board so the colour field never changes shape mid-transition.
+        clip = QVBoxLayout(self.custom_controls)
+        clip.setSizeConstraint(QLayout.SetNoConstraint)
+        clip.setContentsMargins(0, 0, 0, 0)
+        self._board = QWidget(self.custom_controls)
+        clip.addWidget(self._board, 0, Qt.AlignTop)
+        self._effect = _BoardEffect(self._board)
+        self._board.setGraphicsEffect(self._effect)
+        self._reveal = QVariantAnimation(self)
+        self._reveal.setDuration(150)
+        curve = QEasingCurve(QEasingCurve.BezierSpline)
+        curve.addCubicBezierSegment(QPointF(.22, .61), QPointF(.36, 1), QPointF(1, 1))
+        self._reveal.setEasingCurve(curve)
+        self._reveal.valueChanged.connect(self._frame)
+        self._reveal.finished.connect(self._settle)
+        custom_layout = QVBoxLayout(self._board)
+        custom_layout.setContentsMargins(0, 14, 0, 0)
+        custom_layout.setSpacing(9)
+        color = self._values['appearance_accent'] or theme.ACCENT
+        self._color_board = ColorBoard(QColor(color), self._board, compact=True)
+        custom_layout.addWidget(self._color_board)
+        self._apply_color = ActionButton('应用', self._board)
+        self._apply_color.setAccessibleName('应用自定义主题色')
+        self._apply_color.clicked.connect(self._apply_custom_accent)
+        self._color_board.validityChanged.connect(self._apply_color.setEnabled)
+        custom_layout.addWidget(self._apply_color, 0, Qt.AlignRight)
+        self._settle()
+
+    @property
+    def color_board(self):
+        # The control library takes the board directly without opening the swatch.
+        self._prepare_board()
+        return self._color_board
+
+    @property
+    def apply_color(self):
+        self._prepare_board()
+        return self._apply_color
 
     def _frame(self, progress):
         self._effect.progress = progress
@@ -161,7 +182,9 @@ class SettingsThemeEditor(QWidget):
             self._show_board(False)
             self.set_accent(key, pointer)
             return
-        if self.custom_controls.isHidden():
+        if self._board is None:
+            self._prepare_board()
+        elif self.custom_controls.isHidden():
             color = self._values['appearance_accent'] or theme.ACCENT
             self.color_board.setCurrentColor(QColor(color))
         self._show_board(not self._expanded)

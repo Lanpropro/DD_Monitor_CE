@@ -42,6 +42,7 @@ def main():
     QTest.qWait(60)
     tile = window.wall.tiles[0]
     tile.set_controls_visible(True)
+    tile._control_hover_timer.stop()
     handles = [int(t.video.winId()) for t in window.wall.tiles]
     objects = (window.wall, window.recorder, tile.video_danmaku)
     local = QLabel(window)
@@ -75,26 +76,30 @@ def main():
         assert '#FFFFFF' in local.styleSheet()
         assert panel._blocks == messages and '#202630' in panel.body.toHtml()
         if app.platformName() == 'windows':
+            rail = tile.info_rail
+            assert rail.isVisible() and rail.internalWinId()
+            assert rail._alpha_uploaded and rail._layered_hwnd == rail.internalWinId()
             for badge in (tile.stream_badge, tile.title_badge):
+                assert badge.isVisible() and not badge.internalWinId()
                 image = badge.grab().toImage()
                 app.processEvents()
-                assert getattr(badge, '_alpha_uploaded', False), type(badge).__name__
                 alphas = [image.pixelColor(x, y).alpha()
                     for y in range(image.height()) for x in range(image.width())]
                 assert 0 in alphas and any(0 < a < 255 for a in alphas), 'Rounded alpha fringe lost'
-                # A style query can reenter Qt painting before the outer upload.
-                # Both calls must retain compatible ctypes structure identities.
-                get_style = ctypes.windll.user32.GetWindowLongW
-                nested = []
-                def reenter(hwnd, index):
-                    if not nested:
-                        nested.append(True)
-                        badge._paint_layered()
-                    return get_style(hwnd, index)
-                with patch.object(badge, '_layered_render_key', return_value=None), \
-                        patch.object(ctypes.windll.user32, 'GetWindowLongW', side_effect=reenter):
-                    badge._paint_layered()
-                assert nested and badge._alpha_uploaded, 'Reentrant badge upload failed'
+            # A style query can reenter Qt painting before the outer upload.
+            # Both calls must retain compatible ctypes structure identities.
+            get_style = ctypes.windll.user32.GetWindowLongW
+            nested = []
+            def reenter(hwnd, index):
+                if not nested:
+                    nested.append(True)
+                    rail._paint_layered()
+                return get_style(hwnd, index)
+            with patch.object(rail, '_layered_render_key', return_value=None), \
+                    patch.object(ctypes.windll.user32, 'GetWindowLongW', side_effect=reenter):
+                rail._paint_layered()
+            assert nested and rail._alpha_uploaded, 'Reentrant rail upload failed'
+            assert all(not part.internalWinId() for part in rail.sections)
         with patch('PySide6.QtCore.QTimer.singleShot'):
             dialog = SettingsDialog(window.settings, window.shortcuts, window)
         dialog.appearanceChanged.connect(window.set_appearance)
@@ -124,17 +129,23 @@ def main():
             window.sidebar.appearance_button.click()
             assert theme.is_light() and window.settings['appearance_mode'] == 'light'
         for side in ('left', 'top', 'left'):
-            window.sidebar.set_side(side)
+            window._build_arrangement('portrait' if side == 'top' else 'landscape')
+            window._root_layout.activate()
+            if side == 'top':
+                window.sidebar._sync_bar_gaps()
             for collapsed in (True, False):
                 window.sidebar.set_collapsed(collapsed, animate=False)
                 QTest.qWait(40)
                 button = window.sidebar.appearance_button
-                assert button.isVisible() == (not collapsed) and not button.text()
-                assert button.size() == QSize(22, 22), (side, collapsed, button.size(), button.minimumSize(), button.maximumSize())
-                if side == 'left' and not collapsed:
-                    row = window.sidebar.status_row.layout()
-                    assert row.indexOf(window.sidebar.batch_button) < row.indexOf(button) < row.indexOf(window.sidebar.refresh_button)
-                    assert not button.geometry().intersects(window.sidebar.refresh_button.geometry())
+                # The current navigation strip stays visible when the follow
+                # cards collapse, in both the left and top orientations.
+                assert button.isVisible() and not button.text()
+                row = window.sidebar.navigation.bottom if side == 'left' else window.sidebar._bar_row_box
+                before, after = window.sidebar.notification_button, window.sidebar.settings_button
+                assert button.size() == before.size() == QSize(34, 34), (side, collapsed, button.size())
+                assert 0 <= row.indexOf(before) < row.indexOf(button) < row.indexOf(after)
+                assert not any(button.geometry().intersects(other.geometry()) for other in (before, after)), (
+                    side, collapsed, window.sidebar.size(), before.geometry(), button.geometry(), after.geometry())
         window.set_appearance('dark')
     window.close()
     app.processEvents()

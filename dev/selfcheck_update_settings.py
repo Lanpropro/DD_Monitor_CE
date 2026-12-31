@@ -356,6 +356,25 @@ class UpdateSettingsTests(unittest.TestCase):
         self.assertEqual(exe.action.text(), '下载更新')
         self.assertIn('9.9.9', exe.notes_title.text())
 
+    def test_website_current_release_displays_notes_without_another_github_request(self):
+        from selfcheck_hotfix_updates import manifest
+        from selfcheck_online import Response
+        from ddm import online
+        page = self.page()
+        client = Mock()
+        entry = manifest(1, version.VERSION)
+        client.get.side_effect = [online.requests.ConnectTimeout(), Response(data=json.dumps(entry).encode())]
+        with patch.object(page, 'start') as start:
+            page.check_update()
+        with patch.object(online, 'session') as session, patch('ddm.app_update_ui.running_revision', return_value=1):
+            session.return_value.__enter__.return_value = client
+            result = start.call_args.args[0](lambda: False, Mock())
+        self.assertEqual(result, (None, entry['notes']))
+        self.assertEqual(client.get.call_count, 2)
+        page._check_ready(result)
+        self.assertFalse(page.action.isEnabled())
+        self.assertIn(entry['notes'], page.notes.toPlainText())
+
     def test_check_download_prepare_retry_and_explicit_restart_keep_business_contract(self):
         page = self.page()
         offer = self.offer()
@@ -365,8 +384,10 @@ class UpdateSettingsTests(unittest.TestCase):
         with (patch('ddm.app_update_ui.online.session') as session,
               patch('ddm.app_update_ui.online.app_release', return_value=offer) as release,
               patch('ddm.app_update_ui.running_revision', return_value=1)):
-            result = operations.pop()[0](lambda: False, Mock())
-            release.assert_called_once_with(session.return_value.__enter__.return_value, version.VERSION, 1)
+            cancelled = Mock(return_value=False)
+            result = operations.pop()[0](cancelled, Mock())
+            release.assert_called_once_with(session.return_value.__enter__.return_value, version.VERSION, 1,
+                                            cancelled=cancelled, include_current=True)
         page._check_ready(result)
         self.assertIs(page.offer, offer)
         with patch.object(page, 'start', side_effect=lambda operation, callback: operations.append((operation, callback))):

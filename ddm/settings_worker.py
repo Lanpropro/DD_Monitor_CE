@@ -31,7 +31,7 @@ def run_worker():
 
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
-    from .settings_performance import install
+    from .settings_performance import install, measure
     performance = install('worker')
     from .localization import install_chinese_translations
     install_chinese_translations(app)
@@ -58,6 +58,9 @@ def run_worker():
             self.foreign = None
             self.plugin_checks = {}
             self.painted = False
+            self.requested_at = None
+            self.timings = {}
+            self.wait_for_motion = False
             super().__init__(snapshot['settings'], snapshot['shortcuts'], preview=True,
                              streamer_rooms=snapshot.get('streamer_rooms'))
             self.medalsRequested.connect(lambda token: send({'kind': 'viewing-medals', 'token': token}))
@@ -129,7 +132,10 @@ def run_worker():
             send({'kind': 'occlusion', 'rect': rect})
 
         def select_page(self, page):
-            index = self.PAGE_INDEX.get(page)
+            from .settings_pages import select_recording_history
+            if select_recording_history(self, page):
+                return
+            index = self.PAGE_INDEX.get('plugins' if page == 'plugins_category' else page)
             if index is not None:
                 self.nav.setCurrentRow(index)
                 if page == 'plugins':
@@ -233,19 +239,20 @@ def run_worker():
             if request != self.host_request or self.nav.currentRow() != index:
                 return
             if self.host_container is None:
-                self.foreign = QWindow.fromWinId(hwnd)
+                self.foreign = measure('window.foreign', QWindow.fromWinId, hwnd)
                 if self.foreign is None:
                     raise RuntimeError('The platform cannot embed the host settings page')
-                self.host_container = QWidget.createWindowContainer(self.foreign, self.stack)
+                self.host_container = measure('window.container', QWidget.createWindowContainer,
+                                              self.foreign, self.stack)
                 self.host_container.setFocusPolicy(Qt.StrongFocus)
                 if app.platformName() == 'windows':
                     from .settings_wheel import EmbeddedSettingsWheel
                     self.wheel_bridge = EmbeddedSettingsWheel(self.host_container,
                         lambda values: send({'kind': 'host-wheel', 'wheel': values}))
                 self.stack.addWidget(self.host_container)
-            self.stack.setCurrentWidget(self.host_container)
+            measure('window.mount', self.stack.setCurrentWidget, self.host_container)
             self.stack.setAttribute(Qt.WA_TransparentForMouseEvents, False)
-            self.stack.layout().activate()
+            measure('window.layout', self.stack.layout().activate)
             self.confirm_button.setText(self.host_action_text)
             self.confirm_button.setVisible(self.host_action_visible)
             if attach:
@@ -284,19 +291,41 @@ def run_worker():
             started = getattr(self, '_save_clicked_at', None)
             detached = time.perf_counter_ns()
             if self.foreign is not None:
-                self.foreign.hide()
-                self.foreign.setParent(None)
+                measure('close.foreign-hide', self.foreign.hide)
+                measure('close.foreign-detach', self.foreign.setParent, None)
                 self.foreign = None
+                # A local page's closing frame needs no pixels from the detached
+                # host. Let it release the hidden editors while we capture it.
+                if (self.host_flush_done and not self.host_saved and result == SettingsDialog.Rejected
+                        and self.stack.currentWidget() is not self.host_container):
+                    send({'kind': 'host-detached'})
             if started is not None:
                 host_api._save_trace('worker.detach.finished', detached)
             super().done(result)
             if started is not None:
                 host_api._save_trace('worker.done', started)
 
+        def mark(self, stage):
+            self.timings[stage] = round((time.perf_counter() - self.requested_at) * 1000, 2)
+
+        def motion_started(self, duration):
+            self.mark('motion_ms')
+            self.timings['duration_ms'] = duration
+
+        def interactive(self):
+            if self.isVisible() and self.requested_at is not None:
+                self.mark('ready_ms')
+                send({'kind': 'interactive', 'timings': self.timings})
+                self.requested_at = None
+
         def paintEvent(self, event):
             super().paintEvent(event)
             if not self.painted:
                 self.painted = True
+                if self.requested_at is not None:
+                    self.mark('paint_ms')
+                    if not self.wait_for_motion:
+                        QTimer.singleShot(0, self, self.interactive)
                 send({'kind': 'painted', 'pid': os.getpid()})
                 send({'kind': 'host-general', 'settings': self.settings(), 'shortcuts': self.shortcuts()})
 
@@ -310,7 +339,7 @@ def run_worker():
             self.focus_after_close = None
             self.request.connect(self.handle)
 
-        def build(self, snapshot):
+        def build(self, snapshot, timings):
             settings = snapshot['settings']
             if self.prepared is not None:
                 old, dialog = self.prepared
@@ -319,8 +348,19 @@ def run_worker():
                 from .settings_material import DEFAULTS as MATERIAL_DEFAULTS
                 appearance = THEME_DEFAULTS.keys() | MATERIAL_DEFAULTS.keys() | {'appearance_mode', 'app_icon_style'}
                 changed = {key for key, value in settings.items() if old['settings'].get(key) != value}
-                if (old['shortcuts'] == snapshot['shortcuts'] and old['streamer_rooms'] == snapshot['streamer_rooms']
-                        and changed <= appearance):
+                if old['shortcuts'] != snapshot['shortcuts']:
+                    timings['prepared'] = 'shortcuts'
+                elif not changed <= appearance:
+                    timings['prepared'] = 'settings'
+                else:
+                    timings['prepared'] = 'reused'
+                    rooms = old['streamer_rooms']
+                    current = snapshot['streamer_rooms']
+                    if rooms != current or list(rooms) != list(current):
+                        # The priority picker and lazy page factories share this mapping.
+                        rooms.clear()
+                        rooms.update(current)
+                        timings['prepared'] = 'refreshed-rooms'
                     if changed:
                         # Lazy page factories still refer to the original settings.
                         old['settings'].update(settings)
@@ -338,7 +378,7 @@ def run_worker():
             if self.dialog is not None or self.prepared is not None:
                 return
             # Ownership and live data bind only on open.
-            dialog = self.build(snapshot)
+            dialog = self.build(snapshot, {})
             dialog.ensurePolished()
             dialog.layout().activate()
             self.prepared = snapshot, dialog
@@ -349,6 +389,8 @@ def run_worker():
         def activate(self, dialog):
             if self.dialog is dialog:
                 host_api._activate_dialog(dialog)
+                if dialog.requested_at is not None and 'activated_ms' not in dialog.timings:
+                    dialog.mark('activated_ms')
 
         @staticmethod
         def report_missed_focus(message):
@@ -441,16 +483,33 @@ def run_worker():
                     self.focus_after_close = message
                 if 'portrait' in message:
                     dialog.set_host_layout(bool(message['portrait']), message.get('work_area'))
-                dialog.select_page(message.get('page'))
-                QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
+                page = message.get('page')
+                dialog.select_page(page)
+                if host_api._needs_activation(dialog, page):
+                    QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
             elif kind == 'prepare':
                 SettingsGenie.after_close(lambda: self.prepare(message))
             elif kind == 'open' and self.dialog is None:
-                dialog = self.build(message)
+                # perf_counter uses the same clock in the host and worker.
+                requested_at = message.get('requested_at')
+                timings = {'prepared': 'missing'}
+                if requested_at is not None:
+                    timings['received_ms'] = round((time.perf_counter() - requested_at) * 1000, 2)
+                dialog = self.build(message, timings)
+                dialog.requested_at = requested_at
+                dialog.timings = timings
+                if requested_at is not None:
+                    dialog.mark('built_ms')
                 dialog.bind_request(message)
                 self.dialog = dialog
                 if message.get('settings_origin') and not message.get('page'):
-                    SettingsGenie.attach(dialog, message['settings_origin'], started=message.get('settings_started'))
+                    genie = SettingsGenie.attach(dialog, message['settings_origin'], started=message.get('settings_started'))
+                    if genie is not None and requested_at is not None:
+                        dialog.wait_for_motion = True
+                        genie.motionStarted.connect(dialog.motion_started)
+                        genie.restored.connect(dialog.interactive)
+                if requested_at is not None:
+                    dialog.mark('bound_ms')
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
                 from .settings_pages import SETTINGS_PAGES
@@ -479,7 +538,10 @@ def run_worker():
 
     if performance is not None:
         performance.wrap(RemoteDialog, '_on_page_changed')
-        performance.wrap(RemoteDialog, 'embed_host')
+        performance.wrap(RemoteDialog, 'embed_host', trace_each=True)
+        performance.wrap(RemoteDialog, 'done', trace_each=True)
+        performance.wrap(SettingsGenie, '_capture', trace_each=True)
+        performance.wrap(SettingsGenie, '_close', trace_each=True)
         performance.wrap(Worker, 'handle')
 
     with tempfile.TemporaryDirectory(prefix='ddm_settings_') as temporary:

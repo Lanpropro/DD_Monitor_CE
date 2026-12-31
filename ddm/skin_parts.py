@@ -41,8 +41,9 @@ def validate_parts(parts, root):
     from .skins import IMAGES
     if not isinstance(parts, dict):
         raise ValueError('parts 必须是分区对象')
-    root = Path(root).resolve()
+    asset_root = None
     def style(values, nested=True):
+        nonlocal asset_root
         if not isinstance(values, dict):
             raise ValueError('分区样式必须是对象')
         result = {}
@@ -60,9 +61,11 @@ def validate_parts(parts, root):
             elif key in ASSETS:
                 if not isinstance(value, str):
                     raise ValueError('图片路径必须是字符串')
+                if asset_root is None:
+                    asset_root = Path(root).resolve()
                 relative = Path(value)
-                path = (root / relative).resolve()
-                if relative.is_absolute() or not path.is_relative_to(root):
+                path = (asset_root / relative).resolve()
+                if relative.is_absolute() or not path.is_relative_to(asset_root):
                     raise ValueError('分区图片必须位于素材目录内')
                 if path.suffix.lower() not in IMAGES or not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
                     raise ValueError('分区素材须为不超过 8MB 的 PNG/JPEG/WebP/BMP 图片')

@@ -34,7 +34,7 @@ class _DanmakuColumns(SettingsColumns):
         # Stack short cards beside the font preview. Single column keeps reading order.
         side = QVBoxLayout()
         side.setSpacing(self.grid.verticalSpacing())
-        for key in ('danmaku_mix', 'danmaku_float', 'danmaku_drag'):
+        for key in ('bili_send', 'danmaku_mix', 'danmaku_float', 'danmaku_drag'):
             card = self.section(key)
             self.grid.removeWidget(card)
             side.addWidget(card)
@@ -66,7 +66,7 @@ class DanmakuSettingsPage(QWidget):
         self.sections = _DanmakuColumns(content)
         layout.addWidget(self.sections)
 
-        font = SettingsSection('弹幕字体与记录')
+        font = SettingsSection('弹幕字体与记录', self.sections)
         font.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         grid = font.grid
         grid.setColumnStretch(0, 1)
@@ -217,7 +217,20 @@ class DanmakuSettingsPage(QWidget):
         self.emoticon_preview.heightChanged.connect(refresh_preview_layout, Qt.QueuedConnection)
         self.emoticon_scales_linked.toggled.connect(update_link)
         update_link(self.emoticon_scales_linked.isChecked())
-        mixed = SettingsSection('混合弹幕')
+        send = SettingsSection('B 站弹幕发送', self.sections)
+        send.grid.setColumnStretch(0, 1)
+        send.grid.setColumnStretch(1, 0)
+        medal_label = QLabel('发送前自动佩戴本房粉丝牌')
+        medal_label.setWordWrap(True)
+        self.bili_auto_wear_medal = ToggleSwitch(medal_label.text())
+        self.bili_auto_wear_medal.setChecked(settings.get('bili_auto_wear_medal') is True)
+        medal_label.setBuddy(self.bili_auto_wear_medal)
+        send.grid.addWidget(medal_label, 0, 0)
+        send.grid.addWidget(self.bili_auto_wear_medal, 0, 1, Qt.AlignRight)
+        send.grid.addWidget(_hint('换牌对整个 B 站账号生效，发送后保留新牌。\n'
+                                  '本房无牌时照常发送。换牌失败时保留输入并提示。'), 1, 0, 1, 2)
+        self.sections.add_section('bili_send', send)
+        mixed = SettingsSection('混合弹幕', self.sections)
         mixed.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         mixed.grid.setColumnStretch(0, 1)
         mixed.grid.setColumnStretch(1, 0)
@@ -234,7 +247,7 @@ class DanmakuSettingsPage(QWidget):
             mixed.grid.addWidget(switch, row, 1, Qt.AlignRight)
             self.mix_switches[key] = switch
         self.sections.add_section('danmaku_mix', mixed)
-        floating = SettingsSection('弹幕浮窗')
+        floating = SettingsSection('弹幕浮窗', self.sections)
         floating.grid.setColumnStretch(0, 1)
         floating.grid.setColumnStretch(1, 0)
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
@@ -289,7 +302,7 @@ class DanmakuSettingsPage(QWidget):
         send_label.setBuddy(self.float_send_bar)
         floating.grid.addWidget(send_label, 5, 0)
         floating.grid.addWidget(self.float_send_bar, 5, 1, Qt.AlignRight)
-        drag = SettingsSection('画面拖入弹幕栏')
+        drag = SettingsSection('画面拖入弹幕栏', self.sections)
         self.drag_unlinked = SegmentedControl((('source', '关联主播'), ('swap', '交换位置')),
             'swap' if settings.get('danmaku_drag_unlinked_swap', False) else 'source')
         self.drag_linked = SegmentedControl((('source', '更换主播'), ('swap', '交换位置')),
@@ -300,9 +313,9 @@ class DanmakuSettingsPage(QWidget):
             control.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
             drag.grid.addWidget(QLabel(text), row, 0)
             drag.grid.addWidget(control, row, 1, Qt.AlignRight)
-        blocking = SettingsSection('屏蔽管理')
-        self.blocking_columns = SettingsColumns(respect_preference=False)
-        word_panel, user_panel = QWidget(), QWidget()
+        blocking = SettingsSection('屏蔽管理', self.sections)
+        self.blocking_columns = SettingsColumns(blocking, respect_preference=False)
+        word_panel, user_panel = QWidget(self.blocking_columns), QWidget(self.blocking_columns)
         word_layout, user_layout = QVBoxLayout(word_panel), QVBoxLayout(user_panel)
         for box in (word_layout, user_layout):
             box.setContentsMargins(0, 0, 0, 0)
@@ -319,7 +332,7 @@ class DanmakuSettingsPage(QWidget):
         word_layout.addStretch(1)
         user_layout.addWidget(QLabel('屏蔽用户'))
         from .settings_danmaku_blocking import BlockedUsersEditor
-        self.blocked_users = BlockedUsersEditor(settings.get('danmaku_blocked_users'))
+        self.blocked_users = BlockedUsersEditor(settings.get('danmaku_blocked_users'), user_panel)
         self.blocked_users.layout().removeWidget(self.blocked_users.details)
         self.blocking_details_title = QLabel('屏蔽用户详情')
         self.blocking_details_title.hide()
@@ -335,7 +348,10 @@ class DanmakuSettingsPage(QWidget):
         self.bili_levels = DanmakuLevelsEditor(settings.get(BILI_LEVEL_SETTING), streamer_rooms, scroll=self.scroll)
         blocking.grid.addWidget(self.bili_levels, 1, 0, 1, 2)
 
-        display = QWidget()
+        placement = SettingsSection('醒目留言（SC）', self.sections)
+        self.sc_columns = SettingsColumns(placement, respect_preference=False)
+        self.sc_parameters, self.sc_preview = QWidget(self.sc_columns), QWidget(self.sc_columns)
+        display = QWidget(self.sc_parameters)
         display.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         grid = QGridLayout(display)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -373,9 +389,6 @@ class DanmakuSettingsPage(QWidget):
         grid.addWidget(opacity_label, 3, 0)
         grid.addLayout(opacity, 3, 1, Qt.AlignRight)
 
-        placement = SettingsSection('醒目留言（SC）')
-        self.sc_columns = SettingsColumns(respect_preference=False)
-        self.sc_parameters, self.sc_preview = QWidget(), QWidget()
         parameters, preview = QVBoxLayout(self.sc_parameters), QVBoxLayout(self.sc_preview)
         for box in (parameters, preview):
             box.setContentsMargins(0, 0, 0, 0)
@@ -445,9 +458,9 @@ class DanmakuSettingsPage(QWidget):
         self.video_danmaku_scale_curve.setMinimumHeight(0)
         reset_curve.setText('返回默认')
         reset_curve.setToolTip('恢复默认曲线')
-        video = SettingsSection('画面弹幕', heading_action=reset_curve)
-        self.video_columns = SettingsColumns(respect_preference=False)
-        self.video_parameters, self.video_preview = QWidget(), QWidget()
+        video = SettingsSection('画面弹幕', self.sections, heading_action=reset_curve)
+        self.video_columns = SettingsColumns(video, respect_preference=False)
+        self.video_parameters, self.video_preview = QWidget(self.video_columns), QWidget(self.video_columns)
         parameters, preview = QVBoxLayout(self.video_parameters), QVBoxLayout(self.video_preview)
         for box in (parameters, preview):
             box.setContentsMargins(0, 0, 0, 0)
@@ -504,7 +517,7 @@ class DanmakuSettingsPage(QWidget):
         self.sections.refresh_section('danmaku_curve')
 
     def _create_sc_drawer_section(self, settings):
-        section = SettingsSection('SC 抽屉')
+        section = SettingsSection('SC 抽屉', self.sections)
         section.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         grid = section.grid
         self.sc_drawer_enabled = ToggleSwitch('启用 SC 抽屉')
@@ -573,7 +586,7 @@ class DanmakuSettingsPage(QWidget):
         self.sc_duration_reset.setAccessibleName('恢复 SC 显示时长预设')
         self.sc_duration_reset.setToolTip('恢复所有金额档位的预设时长')
         self.sc_duration_reset.clicked.connect(self._reset_sc_durations)
-        section = SettingsSection('SC 显示时长', heading_action=self.sc_duration_reset)
+        section = SettingsSection('SC 显示时长', self.sections, heading_action=self.sc_duration_reset)
         section.grid.addWidget(_hint('按金额档位调整本机显示时长，从留言开始展示时算起。使用预设值时跟随 B 站到期时间。'),
                                0, 0, 1, 2)
         self.sc_duration_spins = {}
@@ -680,6 +693,7 @@ class DanmakuSettingsPage(QWidget):
         self.size_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_font_size"]))
         self.font_slider_visible.setChecked(config_module.DEFAULT_SETTINGS["danmaku_font_slider_visible"])
         self.show_guard_badges.setChecked(config_module.DEFAULT_SETTINGS["danmaku_show_guard_badges"])
+        self.bili_auto_wear_medal.setChecked(config_module.DEFAULT_SETTINGS['bili_auto_wear_medal'])
         for key, switch in self.mix_switches.items():
             switch.setChecked(config_module.DEFAULT_SETTINGS[key])
         self.emoticon_scales_linked.setChecked(config_module.DEFAULT_SETTINGS["danmaku_emoticon_scales_linked"])
@@ -734,6 +748,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_font_size": int(self.size_spin.value()),
             "danmaku_font_slider_visible": self.font_slider_visible.isChecked(),
             "danmaku_show_guard_badges": self.show_guard_badges.isChecked(),
+            "bili_auto_wear_medal": self.bili_auto_wear_medal.isChecked(),
             **{key: switch.isChecked() for key, switch in self.mix_switches.items()},
             **{key: spin.value() for key, spin in self.emoticon_scale_spins.items()},
             "danmaku_emoticon_scales_linked": self.emoticon_scales_linked.isChecked(),

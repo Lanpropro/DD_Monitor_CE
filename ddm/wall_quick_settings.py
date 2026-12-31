@@ -16,7 +16,7 @@ class WallQuickSettingsMenu(QMenu):
     def __init__(self, parent):
         super().__init__(parent)
         self.setAccessibleName('画面墙全局设置')
-        self.setAttribute(Qt.WA_NoMouseReplay)
+        self._anchor = None
         holder = QWidget(self)
         grid = QGridLayout(holder)
         grid.setContentsMargins(12, 10, 12, 10)
@@ -90,7 +90,15 @@ class WallQuickSettingsMenu(QMenu):
         self.status.setText(text)
         self.status.setVisible(bool(text))
 
+    def mousePressEvent(self, event):
+        button = self._anchor
+        if (event.button() == Qt.LeftButton and button is not None
+                and button.rect().contains(button.mapFromGlobal(event.globalPosition().toPoint()))):
+            self.setAttribute(Qt.WA_NoMouseReplay)
+        super().mousePressEvent(event)
+
     def open_at(self, button):
+        self._anchor = button
         self.ensurePolished()
         self.adjustSize()
         screen = button.screen().availableGeometry()

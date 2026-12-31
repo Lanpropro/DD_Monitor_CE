@@ -9,6 +9,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from ddm.playback_recovery import PlaybackRecovery
 
@@ -39,6 +40,8 @@ class FeedbackTests(unittest.TestCase):
         tile.move(-10000, -10000)
         tile.show()
         try:
+            if self.app.platformName() == 'windows':
+                self.assertTrue(QTest.qWaitForWindowExposed(tile, 2000))
             for active in (False, True):
                 tile.set_video_active(active)
                 for width, height in ((720, 450), (260, 180), (480, 600)):
@@ -46,8 +49,13 @@ class FeedbackTests(unittest.TestCase):
                     tile.set_status('断流，10 秒后重连（第 2 次）', detail='网络连接异常，请检查网络或代理')
                     self.app.processEvents()
                     if self.app.platformName() == 'windows':
+                        # Off-desktop children may not receive their own expose
+                        # event. Settle the resize before requesting a fresh paint.
                         self.app.processEvents()
-                        self.assertTrue(tile.spinner._alpha_uploaded)
+                        tile.spinner._alpha_uploaded = False
+                        tile.spinner.repaint()
+                        QTest.qWait(20)
+                        self.assertTrue(tile.spinner._alpha_uploaded, (active, width, height))
                     self.assertTrue(tile.spinner.isVisible())
                     self.assertIn('网络', tile.spinner._text.text())
                     self.assertEqual(tile.status_label.text(), '')
@@ -153,6 +161,7 @@ class FeedbackTests(unittest.TestCase):
         host = SimpleNamespace(players={tile: Mock()}, playback_recovery=Mock(),
                                plugins=SimpleNamespace(platforms={}, emit=Mock()),
                                sidebar=SimpleNamespace(items_control=SimpleNamespace(items=lambda: [item, other]),
+                                                       follow_activity=SimpleNamespace(observe=Mock(return_value=False)),
                                                        _folder_pending={room['room_id']}, resort=Mock()))
         host.room_status = RoomStatus(host)
         playback = StreamPlayback(host)
@@ -167,6 +176,7 @@ class FeedbackTests(unittest.TestCase):
             playback.on_player_state(tile, 'playing')
             self.assertEqual(item.badge.text(), '直播中')
             self.assertEqual(other.badge.text(), '未开播')
+            host.sidebar.follow_activity.observe.assert_called_once()
             host.sidebar.resort.assert_called_once_with()
         finally:
             item.deleteLater()

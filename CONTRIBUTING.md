@@ -47,6 +47,8 @@ if ((Get-FileHash -LiteralPath .\libmpv-2.dll -ErrorAction Stop).Hash -ne $sourc
 
 ## 选择贡献仓库
 
+准备提交界面改动时，先读[界面设计](docs/features/interface-design.md)和[本体与插件界面贡献指南](docs/development/ui-contribution.md)。按 [Qt 图鉴](docs/development/ui-gallery.md)选择控件与动效，说明头像、图标、预览和窄窗处理，并按指南提供 PR 验收材料。
+
 - 本仓库维护播放、界面、设置、插件宿主和 `plugins_user/_template_platform` 开发模板。平台专属功能和比赛二路在[独立插件仓库](https://github.com/Lanpropro/DD_Monitor_Plugins)的 `plugins/<插件ID>/` 下开发。
 - 修改插件后在插件仓库运行 `python tools/build_plugins.py` 和 `python tests/check_packages.py --host ../DD_Monitor_CE`。两仓不相邻时替换宿主路径。安装副本、插件 ZIP 和本体发布包分别管理。
 - 跨仓更改应在各自的 PR 中注明接口依赖、兼容版本和合入顺序。宿主接口变化还要在本体检查插件契约，并从日常开发版根目录 `run.cmd` 联调。

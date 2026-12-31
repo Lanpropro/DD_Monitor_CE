@@ -20,6 +20,7 @@ class StreamPlayback:
     def __init__(self, host):
         self.host = host
         host._smooth_switches = {}
+        host._pending_video_fits = {}
 
     @property
     def switches(self):
@@ -418,10 +419,33 @@ class StreamPlayback:
                 player.set_video_fit_tracking(enabled)
 
     def on_video_fit_changed(self, player) -> None:
-        if not self.host._closing:
-            tile = self.host._tile_of_player(player)
-            if tile is not None:
-                tile.presentation_control.sync_video_fit()
+        host = self.host
+        if host._closing:
+            return
+        tile = host._tile_of_player(player)
+        if tile is None:
+            return
+        if len(host.wall.tiles) < 2 or not player.video_fits_16_9:
+            tile.presentation_control.sync_video_fit()
+            return
+        # First frames can arrive together. Resize one native pane per event
+        # loop turn, using the latest player for each tile.
+        if not host._pending_video_fits:
+            QTimer.singleShot(0, host, self._apply_next_video_fit)
+        host._pending_video_fits[tile] = player
+
+    def _apply_next_video_fit(self):
+        host = self.host
+        pending = host._pending_video_fits
+        if host._closing:
+            pending.clear()
+            return
+        tile = next(iter(pending))
+        player = pending.pop(tile)
+        if pending:
+            QTimer.singleShot(0, host, self._apply_next_video_fit)
+        if host.players.get(tile) is player and tile in host.wall.tiles and player.video_fits_16_9:
+            tile.presentation_control.sync_video_fit()
 
     def _use_default_codec(self, tile, note):
         host = self.host

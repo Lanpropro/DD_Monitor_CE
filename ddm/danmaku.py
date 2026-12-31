@@ -416,6 +416,8 @@ class _Handler(_HandlerBase):
             "text": message.msg,
             "message_id": str(extra.get("id_str") or "") if isinstance(extra, dict) else "",
             "timestamp": stamp // 1000 if isinstance(stamp, int) else 0,
+            "recording_style": (getattr(message, "mode", 1), getattr(message, "font_size", 25),
+                                getattr(message, "color", 0xffffff)),
             "dm_type": message.dm_type,
             "emoticon_unique": emoticon.get("emoticon_unique", "") if isinstance(emoticon, dict) else "",
             "self_sent": bool(getattr(client, "uid", 0)) and str(client.uid) == str(

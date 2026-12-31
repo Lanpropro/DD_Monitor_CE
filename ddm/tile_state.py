@@ -92,12 +92,12 @@ class TileState:
             host.title_badge.set_text("", "")
             host.title_badge.setVisible(False)
             host.stream_badge.setVisible(False)
+            host.info_rail.hide()
             host.set_status("拖入直播间")
             return
 
         host.room["volume"] = host.volume
         host.room["muted"] = host.muted
-        host._sync_stream_badge()
         host._cover_source = cover if cover is not None else host.room.get("cover")
         host.title_badge.set_text(host.room.get("uname", ""), host.room.get("title", ""))
         host.title_badge.setVisible(bool(host.room.get("uname")) and host._overlay_visible)
@@ -411,7 +411,6 @@ class TileState:
         # 优先显示实时在线人数；还没拉到就别拿人气值顶上（那个数看着很像异常）
         host.stream_badge.set_state(live, watched or (WATCHING_TEXT if live and supports_count else ""))
         # 悬停才露（和控制条同步）；不然一屏好几格的 LIVE 一直挂着太吵。
-        # 宽度够不够同时放下它和控制条，交给 _sync_stream_badge() 一起算
         host.presentation_control.layout_status_badges()
         if host._overlay_visible:
             host._update_quick_danmaku_mask()

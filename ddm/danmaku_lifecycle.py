@@ -13,6 +13,7 @@ from . import config as config_module
 from . import plugins as plugin_api
 from .danmaku_sources import is_live_danmaku_source
 from .danmaku_history import RoomHistory
+from .recording_session import _Session
 from .super_chat_model import SuperChatStore, sc_duration_overrides
 
 
@@ -36,7 +37,8 @@ class DanmakuLifecycle:
 
     def capture_changed(self) -> None:
         rooms = {session.room_id for session in self.host.recorder.sessions.values()
-                 if getattr(session, 'wants_danmaku', False) and session.recording and not session.stopping
+                 if (getattr(session, 'wants_danmaku', False) or type(session) is _Session and session.wants_xml)
+                 and session.recording and not session.stopping
                  and is_live_danmaku_source(session.room)}
         if rooms != self.recording_rooms:
             self.recording_rooms = rooms
@@ -600,6 +602,11 @@ class DanmakuLifecycle:
             return
         if room_id in self.alerts_only and not local_echo:
             return
+        if (kind == 'danmaku' and not local_echo and not event.get('history')
+                and room_id in self.recording_rooms):
+            for session in host.recorder.sessions.values():
+                if type(session) is _Session and session.room_id == room_id:
+                    session.record_xml(event)
         if event_blocked(event, room_id, host.settings):
             return
         event = dict(event, platform=platform_name(room_id), room_id=room_id)

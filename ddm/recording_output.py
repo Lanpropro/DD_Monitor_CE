@@ -1,8 +1,11 @@
 """FFmpeg input/output arguments, file naming and container selection."""
 from __future__ import annotations
+import errno
+from functools import lru_cache
 import os
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -11,6 +14,62 @@ from .encoders import gop_args, resolve_encoder, segment_extension, segment_form
 
 
 SEGMENT_SECONDS = 10
+
+
+def _shared_program(program: Path) -> bool:
+    if program.drive.startswith('\\\\'):
+        return True
+    for name in ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'PUBLIC'):
+        root = os.environ.get(name)
+        if root and program.is_relative_to(root):
+            return True
+    if os.name != 'nt':
+        return False
+    # All-users Setup can also be installed outside Program Files.
+    import winreg
+    key = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\DDMonitorCE_is1'
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as install:
+            return Path(winreg.QueryValueEx(install, 'InstallLocation')[0]).resolve() == program
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+@lru_cache(maxsize=1)
+def _program_recordings_writable(folder: Path) -> bool:
+    # Test directory and file creation without creating the real output folder.
+    try:
+        if _shared_program(folder.parent) or folder.is_symlink() or folder.is_junction():
+            return False
+        parent = folder if folder.exists() else folder.parent
+        with tempfile.TemporaryDirectory(dir=parent) as probe:
+            with tempfile.NamedTemporaryFile(dir=folder if parent == folder else probe):
+                pass
+        return True
+    except OSError as error:
+        # A full disk must hit the recording space guard, never silently switch drives.
+        return error.errno == errno.ENOSPC
+
+
+def default_recording_directory(*, refresh=False) -> Path:
+    from PySide6.QtCore import QStandardPaths
+
+    program = Path(config.REPO).resolve()
+    system = os.environ.get('SystemDrive') or Path(os.environ.get('SystemRoot', 'C:/Windows')).drive
+    folder = program / 'recordings'
+    # Status polling and plugin options share the probe. Recheck before new writes.
+    if refresh:
+        _program_recordings_writable.cache_clear()
+    if program.drive.casefold() != system.casefold() and _program_recordings_writable(folder):
+        return folder
+    videos = QStandardPaths.writableLocation(QStandardPaths.MoviesLocation)
+    return (Path(videos) if videos else Path.home() / 'Videos') / 'DD监控室CE'
+
+
+def recording_directory(settings: dict, *, refresh=False) -> str:
+    return str(settings.get('recording_dir') or '').strip() or str(default_recording_directory(refresh=refresh))
 
 
 def ffmpeg_path(settings: dict | None = None) -> str:

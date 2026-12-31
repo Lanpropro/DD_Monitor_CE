@@ -111,30 +111,43 @@ def check_delta():
         user_data.write_bytes(b'user data')
         # Exercise the actual downloader and staging with both mirrored ZIPs.
         from selfcheck_download_retry import Response
-        for use_delta in (True, False):
-            redirect = Response([])
-            redirect.status_code = 307
-            redirect.headers = {'Location': 'https://fixture.ctcontents.com/package'}
-            archive = delta if use_delta else current
-            content = Response([archive.read_bytes()])
-            content.status_code, content.headers = 200, {}
-            client = Mock()
-            client.get.side_effect = [online.requests.HTTPError(), redirect, content]
+        runtime = install / '_internal' / 'runtime.dll'
+        cdn = 'https://fixture.ctcontents.com/package'
+        for preferred, archives in ((False, [delta]), (False, [current]), (True, [delta]),
+                                    (True, [current]), (True, [delta, current])):
             selected = dict(offer)
-            if not use_delta:
+            if preferred:
+                selected['_prefer_mirror'] = True
+            if delta not in archives:
                 selected.pop('delta')
+            if len(archives) == 2:
+                runtime.unlink()  # Force staging to fall back to the full ZIP.
+            replies, urls = [], []
+            for archive in archives:
+                asset = offer['delta'] if archive == delta else offer
+                if not preferred:
+                    replies.append(online.requests.HTTPError())
+                    urls.append(asset['url'])
+                redirect = Response([])
+                redirect.status_code, redirect.headers = 307, {'Location': cdn}
+                content = Response([archive.read_bytes()])
+                content.status_code, content.headers = 200, {}
+                replies.extend([redirect, content])
+                urls.extend(['https://ddmonitor.top/dl/' + asset['asset_name'], cdn])
+            client = Mock()
+            client.get.side_effect = replies
             plan = update_delta.download_and_prepare(
                 selected, root / 'from-mirror.zip', client, lambda: False, lambda *_: None,
                 root=install, executable=exe, data_root=root / 'profile')
             try:
-                calls = client.get.call_args_list
-                assert calls[0].args[0] == (offer['delta'] if use_delta else offer)['url']
-                assert calls[1].args[0] == 'https://ddmonitor.top/dl/' + (delta.name if use_delta else full_name)
+                assert [call.args[0] for call in client.get.call_args_list] == urls
                 stage = Path(json.loads(Path(plan).read_text(encoding='utf-8'))['stage'])
                 assert all((stage / name).read_bytes() == data for name, data in after.items())
                 assert user_data.read_bytes() == b'user data'
             finally:
                 updater.discard_plan(plan, install)
+                if len(archives) == 2:
+                    runtime.write_bytes(stable)
         downloads, progress_states = [], []
 
         def download(asset, _target, _client, cancelled, progress):
@@ -157,7 +170,6 @@ def check_delta():
         assert update_delta.select_delta(dict(offer, delta=wrong_source), install) is None
         wrong_url = dict(offer['delta'], url=offer['delta']['url'].replace('/v1.1/', '/v1.0/'))
         assert update_delta.select_delta(dict(offer, delta=wrong_url), install) is None
-        runtime = install / '_internal' / 'runtime.dll'
         for corrupted in (None, b'\0' * len(stable)):
             if corrupted is None:
                 runtime.unlink()

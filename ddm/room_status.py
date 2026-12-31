@@ -275,6 +275,9 @@ class RoomStatus:
         intimacy = getattr(host, 'bili_intimacy', None)
         if intimacy is not None:
             intimacy.refresh_queue()
+        info = getattr(host, 'room_info', None)
+        if info is not None:
+            info.load_medals(refresh=True)
         host.sidebar.refresh_frequent_order()
         host.sidebar.set_refreshing(True)
         host.refresh_status(force=True)

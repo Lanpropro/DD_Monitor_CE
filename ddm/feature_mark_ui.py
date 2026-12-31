@@ -179,7 +179,6 @@ def mark_layout(picker, marks):
 
 
 def bind_settings(dialog, saved):
-    from .settings_pages import PAGE_INDEX
     nav = dialog.navigation
     marks = nav.feature_marks = FeatureMarks(nav, saved)
     marks.changed.connect(nav.nav.viewport().update)
@@ -204,9 +203,16 @@ def bind_settings(dialog, saved):
 
     dialog.auto_save.closeRequested.connect(prepare_close)
 
+    bind_page_marks(dialog, marks, visit)
+
+
+def bind_page_marks(dialog, marks, visit=None):
+    # Embedded pages draw from the host. The settings worker owns dwell and read receipts.
+    from .settings_pages import PAGE_INDEX
+
     def attach(label, key, signal=None):
         MarksOverlay(label, marks, (key,), capsule=True)
-        if signal is not None:
+        if visit is not None and signal is not None:
             signal.connect(lambda: visit.pending.add(key))
 
     def tag(page, key, text, signal=None):
@@ -219,7 +225,14 @@ def bind_settings(dialog, saved):
                 attach(label, key, signal)
                 break
 
-    tag(dialog.general_page, 'snapshot', '自动复制到剪贴板')
+    def dot(button, key):
+        # The update page survives closing and reopening settings.
+        if key in SETTINGS and not any(item.entries == (key,) for item in button.findChildren(MarksOverlay)):
+            badge = MarksOverlay(button, marks, (key,))
+            marks.destroyed.connect(badge.deleteLater)
+
+    if visit is not None:
+        tag(dialog.general_page, 'snapshot', '自动复制到剪贴板')
 
     def page_created(index, page):
         if index == PAGE_INDEX['playback']:
@@ -227,13 +240,22 @@ def bind_settings(dialog, saved):
             tag(page, 'replay_speeds', '回放倍速档位', dialog.general_page.replay_speeds.textEdited)
         elif index == PAGE_INDEX['notifications']:
             tag(page, 'activity_alerts', 'B 站天选与红包提醒')
+            tag(page, 'notice_countdown', '停留方式')
         elif index == PAGE_INDEX['danmaku']:
             tag(page, 'entry_history', '进入直播间时加载历史弹幕')
+            tag(page, 'bili_auto_wear_medal', '发送前自动佩戴本房粉丝牌')
             tag(page.focus_rules, 'focus', '特看筛选', page.focus_rules.enabled_switch.clicked)
             tag(page, 'video_danmaku', '画面弹幕', page.video_danmaku_scale.clicked)
         elif index == PAGE_INDEX['recording']:
             tag(page, 'record_entry', '格子录制按钮')
             tag(page, 'save_on_stop', '关闭即时回放时自动保存')
+            tag(page, 'recording_history', '录制历史')
+            if not page.managed:
+                tag(page, 'recording_dir', '保存目录', page.directory.textEdited)
+                tag(page.file_options, 'recording_files', '录像文件与分段', page.name_template.textEdited)
+                tag(page, 'recording_xml', '保存弹幕 XML')
+        elif index == PAGE_INDEX['updates'] and hasattr(page, 'check'):
+            dot(page.check, 'update_source')
         elif index == PAGE_INDEX['tray']:
             tag(page, 'tile_menu', '画面右键菜单', page.tile_menu.changed)
             tag(page, 'input_menu', '输入框右键菜单', page.input_menu.changed)
@@ -247,8 +269,11 @@ def bind_settings(dialog, saved):
             for card in page.cards.values():
                 mark_card(card)
             page.profileCreated.connect(mark_card)
-        elif index == PAGE_INDEX['plugins'] and 'repository' in SETTINGS and hasattr(page, 'store_page'):
-            page.mark_visit = page.store_page.mark_visit = visit
+        elif index == PAGE_INDEX['plugins']:
+            if hasattr(page, 'segments'):
+                dot(page.segments.buttons['installed'], 'plugin_list')
+            if 'repository' in SETTINGS and hasattr(page, 'store_page'):
+                page.mark_visit = page.store_page.mark_visit = visit
 
     dialog.pageCreated.connect(page_created)
     dialog.recordingPageReplaced.connect(lambda page: page_created(PAGE_INDEX['recording'], page))

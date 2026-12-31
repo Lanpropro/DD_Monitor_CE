@@ -142,6 +142,9 @@ def main():
         messages = []
         client.received.connect(messages.append)
         awaiting_window = []
+        remaps = []
+        client.occlusionChanged.connect(lambda: remaps.append(client.occlusion)
+            if client.window_hwnd else None)
         client.occlusionChanged.connect(lambda: awaiting_window.append(not layer.window.isVisible())
             if client.visible and not client.closing and not getattr(client, 'window_hwnd', 0) else None)
         try:
@@ -161,6 +164,7 @@ def main():
                 for ending in ('cancel', 'crash', 'stop'):
                     messages.clear()
                     awaiting_window.clear()
+                    remaps.clear()
                     client.open(config.DEFAULT_SETTINGS, {})
                     wait(app, lambda: client.visible)
                     assert client.process.arguments() == command[1], 'Expected the occlusion fixture worker'
@@ -175,6 +179,7 @@ def main():
                         assert client.occlusion == (QRect(*expected) if expected else QRect()), stage
                         origin = window.wall.mapToGlobal(QPoint())
                         if expected:
+                            assert remaps and not remaps[0].isEmpty(), 'Wait for actual bounds before remapping overlays'
                             assert client.window_hwnd, 'Settings must publish its HWND for native ordering'
                             assert user32.GetWindow(client.window_hwnd, 4) == int(window.winId())
                             assert layer.window.isVisible()

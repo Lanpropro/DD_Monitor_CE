@@ -1,8 +1,10 @@
 """Application release selection, revision matching and published notes."""
 from pathlib import Path
 import json
+import logging
 import tempfile
 import requests
+from .app_update_mirror import website_offer
 from .update_version import app_tag, update_key, version_key
 from .release_repository import APP_REPOSITORY, releases, asset_info, latest_manifest, manifest_offer
 
@@ -51,24 +53,44 @@ def release_notes(client, release_version, release_tag=None):
     return release['body'].replace('\r\n', '\n').rstrip() + '\n'
 
 
-def app_release(client, current_version, current_revision=0):
+def app_release(client, current_version, current_revision=0, *, cancelled=lambda: False, include_current=False):
     from . import online as api
     current = update_key(current_version, current_revision)
+
+    def check_cancelled():
+        if cancelled():
+            raise InterruptedError('版本查询已取消')
+
+    check_cancelled()
     try:
         manifest = api.latest_manifest(client, api.APP_REPOSITORY, 'app-update.json')
-    except requests.RequestException:
+    except (requests.RequestException, json.JSONDecodeError, UnicodeDecodeError):
         manifest = None
+    check_cancelled()
     if manifest is not None:
         offer = api.manifest_offer(manifest, api.APP_REPOSITORY)
+        offer.pop('_prefer_mirror', None)
         offer = _repair_manifest_asset(client, offer)
-        if update_key(offer['version'], offer['revision']) <= current:
+        key = update_key(offer['version'], offer['revision'])
+        if key < current or (key == current and not include_current):
             return None
+        check_cancelled()
         offer.setdefault('notes', '暂无更新说明')
         try:
             offer['notes'] = api.release_notes(client, offer['version'], offer['release_tag'])
         except (requests.RequestException, ValueError):
             pass
         return offer
+    # The website mirrors the release notes too. Do not call GitHub for repairs or notes here.
+    try:
+        offer = website_offer(client, cancelled)
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        logging.getLogger(__name__).info('Website update manifest unavailable: error=%s', type(error).__name__)
+        offer = None
+    check_cancelled()
+    if offer is not None:
+        key = update_key(offer['version'], offer['revision'])
+        return offer if key > current or (include_current and key == current) else None
     candidates = []
     for release in api.releases(api.APP_REPOSITORY, client):
         try:
@@ -93,10 +115,11 @@ def app_release(client, current_version, current_revision=0):
             if info['size'] > 1024 * 1024:
                 raise ValueError('本体更新清单超过大小限制')
             with tempfile.TemporaryDirectory(prefix='ddm-app-manifest-') as temporary:
-                path = api.download(info, Path(temporary)/'app-update.json', client)
+                path = api.download(info, Path(temporary)/'app-update.json', client, cancelled)
                 data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
             data.setdefault('release_tag', release['tag_name'])
             offer = api.manifest_offer(data, api.APP_REPOSITORY)
+            offer.pop('_prefer_mirror', None)
             if version_key(offer['version']) != key or (number and offer['revision'] != number):
                 raise ValueError('更新清单与正式发布记录不一致')
         else:

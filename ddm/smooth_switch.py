@@ -8,6 +8,7 @@ from PySide6.QtGui import QGuiApplication, QRegion
 from shiboken6 import isValid
 
 from . import bili
+from .playback_properties import poll_reader
 from .video_surface import VideoSurface
 
 
@@ -100,10 +101,9 @@ class SmoothSwitch:
         return (not host._closing and isValid(tile) and host.players.get(tile) is self.original
                 and str(tile.room.get('room_id')) == self.room and tile.quality == self.target)
 
-    def _refilling(self, position):
+    def _refilling(self, position, duration):
         # A new CDN can send a few seconds at once, then stop delivering packets.
         # Require the buffered end to keep pace over ~2 s, not just a large initial cache.
-        duration = self.player._prop('demuxer-cache-duration')
         samples = self.buffer_samples
         if (not isinstance(duration, (int, float)) or not isfinite(duration) or duration < .4):
             samples.clear()
@@ -135,26 +135,27 @@ class SmoothSwitch:
             return
         if self.fading:
             return
-        if (not player._prop('vo-configured', False) or not player._prop('video-out-params')
-                or player._prop('paused-for-cache', False) or player._prop('eof-reached', False)):
+        read = poll_reader(player)
+        if (not read('vo-configured', False) or not read('video-out-params')
+                or read('paused-for-cache', False) or read('eof-reached', False)):
             self.last_position = self.last_audio = None
             self.buffer_samples.clear()
             return
-        audio = player._prop('audio-pts')
-        audible = not tile.muted and self.original._prop('audio-pts') is not None
+        audio = read('audio-pts')
+        audible = not tile.muted and poll_reader(self.original)('audio-pts') is not None
         if audible and audio is None:
             self.last_position = self.last_audio = None
             return
         if audio is not None and self.last_audio is None and (player.audio_channel or player.volume_normalization):
             # Some outputs reset channel routing at startup. Reapply while still muted.
             player.reapply_audio_channel()
-        position = player._prop('time-pos')
+        position = read('time-pos')
         previous, self.last_position = self.last_position, position
         previous_audio, self.last_audio = self.last_audio, audio
         if (position is None or previous is None or position <= previous
                 or (audible and (previous_audio is None or audio <= previous_audio))):
             return
-        refilling = self._refilling(position)
+        refilling = self._refilling(position, read('demuxer-cache-duration'))
         # Present underneath the live HWND for one tick before handing off the audio.
         surface, current = self.surface, tile.video
         mask = current.mask()

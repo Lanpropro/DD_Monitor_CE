@@ -11,3 +11,15 @@ SETTINGS_PAGES = (
     ('guide', '使用指南'),
 )
 PAGE_INDEX = {key: index for index, (key, _label) in enumerate(SETTINGS_PAGES)}
+
+
+RECORDING_HISTORY = 'recording_history'
+
+
+def select_recording_history(dialog, target):
+    """Use the existing host-page routing so a cold settings worker waits for attachment."""
+    section, _, record_id = (target or '').partition(':')
+    if section != RECORDING_HISTORY or not record_id:
+        return False
+    dialog._open_search_result(PAGE_INDEX['recording'], section, record_id)
+    return True

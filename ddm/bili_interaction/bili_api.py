@@ -1,4 +1,5 @@
 """Bilibili HTTP operations; no global host credentials or automatic POST retry."""
+from contextlib import nullcontext
 import threading
 import time
 import requests
@@ -56,15 +57,8 @@ def api_result(response) -> dict:
     return payload
 
 
-def _sending_room_id(room_id: str, cookies: dict) -> str:
-    room_id = str(room_id or "").strip()
-    if not room_id.isascii() or not room_id.isdigit() or not room_id.strip("0"):
-        raise ValueError("仅支持有效的 B 站直播间")
-    return resolve_room(room_id, cookies=cookies)[0]
-
-
 def send_danmaku(room_id: str, message: str, *, dm_type: int = 0,
-                 cookies: dict, still_current=lambda: True) -> dict:
+                 cookies: dict, still_current=lambda: True, medal_guard=None) -> dict:
     """发送文字或完整大表情标识；POST 不自动重试，避免超时后重复发送。"""
     if not isinstance(message, str) or not message.strip() or dm_type not in (0, 1):
         raise ValueError("弹幕内容或类型无效")
@@ -73,20 +67,22 @@ def send_danmaku(room_id: str, message: str, *, dm_type: int = 0,
         raise ValueError("请先登录 B 站")
     if not snapshot.get("bili_jct"):
         raise ValueError("登录缺少 bili_jct，请退出 B 站账号后重新登录")
-    real_id = _sending_room_id(room_id, snapshot)
+    real_id, uid = resolve_room(room_id, cookies=snapshot)
     if not snapshot.get("buvid3"):
         snapshot["buvid3"] = ensure_buvid3()
     if not still_current():
         raise ValueError("请求上下文已改变，已取消发送")
     csrf = snapshot["bili_jct"]
-    response = requests.post(
-        "https://api.live.bilibili.com/msg/send",
-        data={"roomid": real_id, "msg": message, "dm_type": str(dm_type),
-              "rnd": str(int(time.time())), "fontsize": "25", "color": "16777215",
-              "mode": "1", "bubble": "0", "csrf": csrf, "csrf_token": csrf},
-        headers={**HEADERS, "Origin": "https://live.bilibili.com",
-                 "Referer": f"https://live.bilibili.com/{real_id}"},
-        cookies=snapshot, timeout=10, allow_redirects=False)
+    guard = medal_guard(real_id, uid, snapshot, still_current) if medal_guard else nullcontext()
+    with guard:
+        response = requests.post(
+            "https://api.live.bilibili.com/msg/send",
+            data={"roomid": real_id, "msg": message, "dm_type": str(dm_type),
+                  "rnd": str(int(time.time())), "fontsize": "25", "color": "16777215",
+                  "mode": "1", "bubble": "0", "csrf": csrf, "csrf_token": csrf},
+            headers={**HEADERS, "Origin": "https://live.bilibili.com",
+                     "Referer": f"https://live.bilibili.com/{real_id}"},
+            cookies=snapshot, timeout=10, allow_redirects=False)
     payload = api_result(response)
     # 有些拒绝仍返回 code=0（包括 message="f"），不能据此清空草稿。
     data = payload.get("data")

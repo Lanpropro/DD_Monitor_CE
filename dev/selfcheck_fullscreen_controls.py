@@ -887,7 +887,8 @@ def main():
             assert tile.time_badge.isVisible()
             elapsed_rect = tile.time_badge.geometry()
             assert elapsed_rect.y() == tile.title_badge.y()
-            assert elapsed_rect.x() == tile.title_badge.geometry().right() + 7
+            assert elapsed_rect.right() < tile.title_badge.x()
+            assert tile.title_badge.geometry().right() < tile.controls.layout_rect.x()
             for progress in (0.25, 0.5, 0.75, 1.0, 0.5, 0.0):
                 tile._slide_fullscreen_bar(progress)
                 assert tile.time_badge.geometry() == elapsed_rect, 'Top elapsed badge moved with the bottom bar'

@@ -123,10 +123,13 @@ class AccountBrowser:
                     raise RuntimeError('登录窗口启动超时，请重试或使用 OAuth 授权')
 
     async def _wait_for_page(self):
-        # Wait for a normal navigation to complete before reading updated cookies.
         port = urlsplit(self.socket_url).port
         host = urlsplit(self.url).hostname
-        ready = f'location.hostname === {json.dumps(host)} && document.readyState === "complete"'
+        if host == 'www.youtube.com':
+            from .youtube_browser import RESUME_READY
+            ready = RESUME_READY
+        else:
+            ready = f'location.hostname === {json.dumps(host)} && document.readyState === "complete"'
         deadline = time.monotonic() + 12
         async with aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=3)) as client:
             while not self.cancelled.is_set() and time.monotonic() < deadline:

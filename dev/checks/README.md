@@ -387,6 +387,11 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_recording_shutdown](../selfcheck_recording_shutdown.py) | `offline`；FFmpeg 功能回归：退出保存完整录制、等待重连的分段和主动导出的回放，清理未保存缓存；隔离账号和安装插件 |
 | [selfcheck_recording_service](../selfcheck_recording_service.py) | `offline`；会话边界、未封口尾段、分段租约、录制后端归属/卸载恢复及增长索引边界；临时文件/替身，无账号或外网 |
 | [selfcheck_recording_schedule](../selfcheck_recording_schedule.py) | `offline`；每周时段、跨天、标题匹配、旧文件夹计划迁移、手动录制隔离及定时录制通知；可控时钟和录制替身 |
+| [selfcheck_recording_names](../selfcheck_recording_names.py) | `offline`；文件名模板、层级与路径边界、并发防重名 |
+| [selfcheck_recording_history](../selfcheck_recording_history.py) | `offline`；本体录制历史、异常中断、失败重导、文件保护与弹幕恢复，临时数据目录与本地 FFmpeg |
+| [selfcheck_recording_history_ui](../selfcheck_recording_history_ui.py) | `offline`；录制设置整行入口、历史子页与返回、重试按钮、刷新与页面布局 |
+| [selfcheck_recording_segments](../selfcheck_recording_segments.py) | `offline`；普通录制的大小和标题分段、模板导出及弹幕配对，使用本地 FFmpeg 测试片源 |
+| [selfcheck_recording_xml](../selfcheck_recording_xml.py) | `offline`；弹幕订阅、XML 转义、断流时间、写入失败与清理 |
 | [selfcheck_wall_replay](../selfcheck_wall_replay.py) | `offline`；侧栏入口、确认与取消、缓存时长、换位与下墙、格内时间轴与输入区互换、窄格双行、独立倍速与追上直播复位、悬停缩略图和历史弹幕、内存预算与磁盘切换、全屏临时缓存、单次取流、同房间重连保留历史、跨连接回看和片段导出。本地 FFmpeg 与 libmpv，无账号或外网 |
 | [selfcheck_recording_plugin_settings](../selfcheck_recording_plugin_settings.py) | 单项执行前核对；录制插件设置懒加载、Qt 父子归属与独立设置宿主页字段 |
 | [selfcheck_replay_scope](../selfcheck_replay_scope.py) | 单项执行前核对 |
@@ -421,6 +426,10 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_platform_offline_tiles](../selfcheck_platform_offline_tiles.py) | `offline` |
 | [selfcheck_platform_storage](../selfcheck_platform_storage.py) | 单项执行前核对 |
 | [selfcheck_room_status](../selfcheck_room_status.py) | `offline` |
+| [selfcheck_room_audience](../selfcheck_room_audience.py) | `regression` / `offline`；高能榜人数复用、大航海列表、分栏失败隔离、切房与头像过期回调 |
+| [selfcheck_room_medals](../selfcheck_room_medals.py) | `regression` / `offline`；粉丝牌与亲密度共用读取、切房和换号隔离，使用替身检查点赞与佩戴 |
+| [selfcheck_room_medal_ui](../selfcheck_room_medal_ui.py) | `regression` / `offline`；粉丝牌面板进度、操作确认、失败重试、账号变更和侧栏点击隔离 |
+| [selfcheck_room_info_rail](../selfcheck_room_info_rail.py) | `regression` / `offline`；主窗口顶部信息栏、切房、点击切换和关闭清理 |
 | [selfcheck_live_elapsed](../selfcheck_live_elapsed.py) | `regression` / `offline`；开播时间后到／先到、关注栏缓存入墙、缺失时间、下播重开及悬停显示；根 `run.cmd --check-live-elapsed` |
 | [selfcheck_room_status_controller](../selfcheck_room_status_controller.py) | `smoke` / `regression` / `offline`；合成信号检查轮询父对象、请求去重、平台参数、刷新排队、旧回调和关闭清理 |
 | [selfcheck_room_images](../selfcheck_room_images.py) | `regression` / `offline`；合成加载器检查图片分流、横幅去重、回填和线程引用清理；临时缓存与真实 Qt 线程检查主线程回填及关闭，无账号或外网 |

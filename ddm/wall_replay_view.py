@@ -244,6 +244,7 @@ class TileReplayView(QObject):
         self.speed_menu.popup(target)
 
     def _set_speed(self, rate):
+        self._edge_wait = None
         if self.in_history:
             self.player._set('speed', rate)
         self._speed = rate
@@ -255,6 +256,7 @@ class TileReplayView(QObject):
             action.setChecked(action.data() == rate)
 
     def toggle_pause(self):
+        self._edge_wait = None
         if self._pending_seek is not None:
             self._resume_after_seek = not self._resume_after_seek
             self.tile.pause_button.set_paused(not self._resume_after_seek)
@@ -282,6 +284,7 @@ class TileReplayView(QObject):
             self._seek(self.snapshot.end)
 
     def _seek(self, position, *, continuous=False):
+        self._edge_wait = None
         if not self.snapshot.clips:
             return
         position = max(self.snapshot.start, self.snapshot.end - self._limit,
@@ -369,7 +372,27 @@ class TileReplayView(QObject):
             self.historyChanged.emit()
         self.update_position()
 
+    def _waiting_at_live_edge(self, position, remaining, previous):
+        if (not self._playlist or not self._playlist.live or self._playlist.timeline is not self.snapshot
+                or not self.snapshot.clips or abs(remaining) > .4 or self.player._prop('seeking', False)):
+            return False
+        # mpv can be one fragment behind the rolling playlist. Compare the
+        # two clocks at the fragment boundary, not at the last decoded frame.
+        playable_end = position + remaining
+        if min(abs(playable_end - self.snapshot.end), abs(playable_end - self.snapshot.offsets[-1])) > .4:
+            return False
+        live = self.parent().host.players.get(self.tile)
+        if not live or live.paused or live.state != 'playing':
+            return False
+        live_position = live._prop('time-pos')
+        if live_position is None:
+            return False
+        self._edge_wait = (position, live.play_session, live_position)
+        return (previous is not None and previous[0] == position
+                and previous[1] == live.play_session and previous[2] < live_position)
+
     def update_position(self):
+        previous_wait, self._edge_wait = self._edge_wait, None
         if not self.in_history:
             self._sync_slider(None)
             return
@@ -409,11 +432,13 @@ class TileReplayView(QObject):
             self._seek(max(self.snapshot.start, self.snapshot.end - self._limit))
             return
         self._sync_slider(position)
-        # A rolling playlist can stall at its live edge without reporting EOF.
+        waiting = self.player._prop('paused-for-cache', False)
         if (not self.player.paused and self._speed > 1 and self.tile.room.get('live')
-                and not self.slider.isSliderDown() and self.snapshot.end - position <= .4):
-            self._return_to_live()
-            return
+                and not self.slider.isSliderDown()):
+            if (self.snapshot.end - position <= .4
+                    or waiting and self._waiting_at_live_edge(position, duration - local, previous_wait)):
+                self._return_to_live()
+                return
         eof = self.player._prop('eof-reached', False)
         if eof and not self.player.paused:
             if self.snapshot.end > self._media_end + .15:
@@ -425,7 +450,7 @@ class TileReplayView(QObject):
             self.player.set_paused(True)
         if self.tile.pause_button.paused != (self.player.paused or eof):
             self.tile.pause_button.set_paused(self.player.paused or eof)
-        paused = self.player.paused or eof or self.player._prop('paused-for-cache', False)
+        paused = self.player.paused or eof or waiting
         if self.tile.video_danmaku.paused != paused:
             self.tile.video_danmaku.set_paused(paused)
         if not paused:

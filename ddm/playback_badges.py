@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget
 from .corner_geometry import continuous_path
 from . import theme
 from .badge_surface import BadgeSurface
+from .ui.optical_text import ink_offset
 
 
 BADGE_HEIGHT = 24             # 左上角浮标高度
@@ -37,9 +38,12 @@ def _top_badge_color(badge, dark, light):
 class _TopBadge(BadgeSurface):
     transparent_backing = theme.VIDEO_CONTROL_BACKING
 
+    def _native_surface(self):
+        return self
+
     def showEvent(self, event):
         super().showEvent(event)
-        if not self.isWindow() and not self.testAttribute(Qt.WA_NativeWindow):
+        if self._native_surface() is self and not self.isWindow() and not self.testAttribute(Qt.WA_NativeWindow):
             self.setAttribute(Qt.WA_NativeWindow, True)
             self.update()
 
@@ -49,8 +53,9 @@ class _TopBadge(BadgeSurface):
         return theme.overlay_color('#15171c', '#F7F9FC')
 
     def paintEvent(self, event):
+        surface = self._native_surface()
         if (sys.platform != 'win32' or QApplication.platformName() != 'windows'
-                or not self.testAttribute(Qt.WA_NativeWindow) or not self.isVisible()):
+                or not surface.testAttribute(Qt.WA_NativeWindow) or not self.isVisible()):
             super().paintEvent(event)
             return
         with QPainter(self) as painter:
@@ -61,7 +66,7 @@ class _TopBadge(BadgeSurface):
                 # Explicit widget snapshots still need the badge drawn into their own image.
                 self._render_badge(painter)
         # The window itself only gets the freshly cleared per-pixel alpha image.
-        self._schedule_layered_paint()
+        surface._schedule_layered_paint()
 
 
 class StreamBadge(_TopBadge):
@@ -469,6 +474,9 @@ class TitleBadge(_TopBadge):
         self._max_width = max(60, int(width))
         self._rebuild()
 
+    def _fit_width(self, width):
+        return max(60, min(self._max_width, width))
+
     def _rebuild(self) -> None:
         metrics = self.fontMetrics()
         limit = self._max_width - 20
@@ -483,8 +491,7 @@ class TitleBadge(_TopBadge):
             if room > 24:
                 self._title_text = metrics.elidedText(self.title, Qt.ElideRight, int(room))
         text = self._name_text + (" · " + self._title_text if self._title_text else "")
-        width = min(self._max_width, metrics.horizontalAdvance(text) + 20)
-        self.resize(max(60, width), BADGE_HEIGHT)
+        self.resize(self._fit_width(metrics.horizontalAdvance(text) + 20), BADGE_HEIGHT)
         path = QPainterPath()
         path.addPath(continuous_path(QRectF(0, 0, self.width(), BADGE_HEIGHT), BADGE_HEIGHT / 2))
         self._mask_path = path
@@ -494,17 +501,21 @@ class TitleBadge(_TopBadge):
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.fillPath(self.badge_path, self._backing_color())
+        font = self.font()
+        painter.setFont(font)
         metrics = self.fontMetrics()
-        x = 10
+        suffix = " · " + self._title_text if self._title_text else ""
+        text = self._name_text + suffix
+        dx, dy = ink_offset(font, text, painter.device().devicePixelRatioF())
+        x = (self.width() - metrics.horizontalAdvance(text)) / 2 + dx
         painter.setPen(_top_badge_color(self, "#eef1f5", "#202630"))
-        painter.drawText(QRectF(x, 0, self.width(), BADGE_HEIGHT),
+        painter.drawText(QRectF(x, dy, self.width(), BADGE_HEIGHT),
                          int(Qt.AlignVCenter | Qt.AlignLeft), self._name_text)
         if self._title_text:
             x += metrics.horizontalAdvance(self._name_text)
             painter.setPen(_top_badge_color(self, "#98a0ab", "#4A5565"))
-            painter.drawText(QRectF(x, 0, self.width() - x, BADGE_HEIGHT),
-                             int(Qt.AlignVCenter | Qt.AlignLeft),
-                             " · " + self._title_text)
+            painter.drawText(QRectF(x, dy, self.width() - x, BADGE_HEIGHT),
+                             int(Qt.AlignVCenter | Qt.AlignLeft), suffix)
 
     def danmaku_mask_key(self):
         return self._name_text, self._title_text, self.font().key()

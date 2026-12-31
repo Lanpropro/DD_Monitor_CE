@@ -33,7 +33,9 @@ class FilterTests(unittest.TestCase):
         events = []
         _Handler(events.append)._on_danmaku(SimpleNamespace(uid=0),
             SimpleNamespace(uid=1234567890123, uname='User', msg='text', dm_type=0,
+                            mode=4, font_size=18, color=0x123456,
                             timestamp=1700000000123, mode_info={'extra': '{"id_str":"101"}'}))
+        self.assertEqual(events[0]['recording_style'], (4, 18, 0x123456))
         self.assertEqual((events[0]['message_id'], events[0]['timestamp']), ('101', 1700000000))
         self.assertEqual(events[0]['uid'], '1234567890123')
 

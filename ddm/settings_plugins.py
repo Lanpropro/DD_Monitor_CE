@@ -1,6 +1,7 @@
 """Settings plugins; owned page implementations with legacy exports in dialogs."""
 import zipfile
-from PySide6.QtCore import QEvent, Qt, Signal
+from collections import deque
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QLayout, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget
@@ -12,6 +13,7 @@ from .motion import AnimatedDialog
 from .settings_window import SettingsTitleBar
 from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, TitleLabel, ToggleSwitch, page_header as _page_head
 from .search import matches_query
+from .ui import LoadingPlaceholder
 
 
 class PluginRemovePrompt(AnimatedDialog):
@@ -84,7 +86,7 @@ class PluginSettingsPage(QWidget):
     changed = Signal()
     accountSettingsRequested = Signal(object)
 
-    def __init__(self, manager=None, parent=None, *, include_preview=False):
+    def __init__(self, manager=None, parent=None, *, include_preview=False, defer_store=False, defer_installed=False):
         super().__init__(parent)
         self.manager = manager
         self.setAcceptDrops(True)
@@ -99,6 +101,13 @@ class PluginSettingsPage(QWidget):
         self._installed_cards = {}
         self._installed_authors = {}
         self._available_update_ids = set()
+        self._pending_installed = deque()
+        self._category_active = True
+        self._card_timer = QTimer(self)
+        self._card_timer.setSingleShot(True)
+        # Yield to the event loop between pairs without adding a fixed wait per batch.
+        self._card_timer.setInterval(0)
+        self._card_timer.timeout.connect(self._build_installed_cards)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
@@ -124,7 +133,13 @@ class PluginSettingsPage(QWidget):
         self.drop_overlay = PluginDropOverlay(self)
 
         from .online_ui import PluginBrowserToolbar, PluginStorePage
+        # Attach empty containers first. Reparenting populated tabs repolishes every card.
+        self.tabs = QTabWidget(self)
+        self.tabs.setObjectName("PluginTabs")
+        self.tabs.tabBar().hide()
+        layout.addWidget(self.tabs, 1)
         installed_page = QWidget()
+        self.tabs.addTab(installed_page, "已安装")
         installed_page_layout = QVBoxLayout(installed_page)
         installed_page_layout.setContentsMargins(0, 0, 4, 8)
         self.installed_browser = PluginBrowserToolbar(installed_page, ('全部插件', '已启用', '已禁用', '可更新'))
@@ -148,6 +163,11 @@ class PluginSettingsPage(QWidget):
         self.empty.setWordWrap(True)
         installed_layout.addWidget(self.empty)
         installed_layout.addStretch(1)
+        scroll.setWidget(content)
+        self.installed_loading = LoadingPlaceholder('正在准备已安装插件…', installed_page)
+        self.installed_loading.hide()
+        installed_page_layout.addWidget(self.installed_loading, 1)
+        installed_page_layout.addWidget(scroll, 1)
         entries = manager.catalog() if manager else []
         self._initial_enabled = {entry["id"]: entry["enabled"] for entry in entries}
         self._files_changed = any(entry["status"] == "待重启" or entry.get('pending_removal')
@@ -155,16 +175,10 @@ class PluginSettingsPage(QWidget):
             getattr(manager, "_removed", None))
         from .plugin_updates import pending_versions
         self._files_changed = self._files_changed or bool(manager and pending_versions(manager))
-        for entry in entries:
-            self._add_card(entry)
-        scroll.setWidget(content)
-        installed_page_layout.addWidget(scroll, 1)
-        self.store_page = PluginStorePage(manager, include_preview=include_preview)
+        self._prepare_installed(entries, defer_installed)
+        self.store_page = PluginStorePage(manager, self.tabs, include_preview=include_preview,
+                                         defer_cards=defer_store)
         # Keep the tab pages for Ctrl+Tab, settings search and external store navigation.
-        self.tabs = QTabWidget()
-        self.tabs.setObjectName("PluginTabs")
-        self.tabs.tabBar().hide()
-        self.tabs.addTab(installed_page, "已安装")
         self.tabs.addTab(self.store_page, "插件商店")
         self.tabs.currentChanged.connect(self._store_tab_changed)
         self.segments.valueChanged.connect(lambda key: self.tabs.setCurrentIndex(1 if key == 'store' else 0))
@@ -172,7 +186,6 @@ class PluginSettingsPage(QWidget):
         self.store_page.offersChanged.connect(self._show_update_notes)
         self.store_page.controlsChanged.connect(self._sync_update_buttons)
         self._show_update_notes(self.store_page.offers)
-        layout.addWidget(self.tabs, 1)
         self._package_drop_targets = (self.install_button, self.installed_scroll.viewport(), self.store_page.scroll.viewport(),
                                       self.installed_browser.search, self.store_page.search)
         for target in self._package_drop_targets:
@@ -181,19 +194,81 @@ class PluginSettingsPage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._schedule_cards()
         self.store_page.open_catalog()
+
+    def stop(self):
+        self._card_timer.stop()
+        self.store_page.stop()
+
+    def navigation_changed(self, index):
+        # The worker can hide the native host without sending a QWidget hide event.
+        from .settings_pages import PAGE_INDEX
+        self._category_active = index == PAGE_INDEX['plugins']
+        self._schedule_cards()
+
+    def _schedule_cards(self):
+        if not self._pending_installed:
+            return
+        active = self._category_active and not self.store_page.stopping
+        self.installed_loading.setVisible(active)
+        if active and self.isVisible() and self.tabs.currentIndex() == 0:
+            self._card_timer.start()
+        else:
+            self._card_timer.stop()
+
+    def _prepare_installed(self, entries, defer):
+        # Autosave snapshots the complete selection as soon as the page is created.
+        # Only the expensive card bodies can wait for a visible installed tab.
+        for entry in entries:
+            self._add_check(entry)
+        if defer and len(entries) > 2:
+            self._pending_installed.extend(self.checks)
+            self._set_installed_loading(True)
+        else:
+            for entry in entries:
+                self._add_card(entry)
+
+    def _set_installed_loading(self, waiting):
+        self.installed_loading.setVisible(waiting and self._category_active)
+        self.installed_browser.count.setVisible(not waiting)
+        self.installed_scroll.setVisible(not waiting)
+
+    def _build_installed_cards(self):
+        offers = {offer['id']: offer for offer in self.store_page.offers}
+        for _ in range(min(2, len(self._pending_installed))):
+            key = self._pending_installed.popleft()
+            entry = self._installed_entries[key]
+            self._add_card(entry)
+            # Style the author before measuring so it doesn't invalidate the whole list on reveal.
+            self._installed_authors[key].set_credit(entry, offers.get(key))
+            self._installed_cards[key].minimumSizeHint()
+        if self._pending_installed:
+            self._schedule_cards()
+            return
+        self._sync_update_buttons(refilter=True)
+        self._set_installed_loading(False)
 
     def values(self):
         return {'plugin_preview_updates': self.plugin_preview.isChecked()}
 
     def _store_tab_changed(self, index):
         self.segments.setValue('store' if index == 1 else 'installed')
+        self._schedule_cards()
         if index == 1:
             self.store_page.open_catalog()
 
     def _store_installed(self, plugin_id):
+        from .plugin_updates import pending_versions
+        pending = pending_versions(self.manager)
+        entries = self.manager.catalog()
         expanded = [key for key, button in self._detail_buttons.items() if button.isChecked()]
         previous = {key: check.isChecked() for key, check in self.checks.items()}
+        building = bool(self._pending_installed)
+        self._card_timer.stop()
+        for key in self._pending_installed:
+            self.checks[key].deleteLater()
+        self._pending_installed.clear()
         self.checks = {}
         self.card_details = {}
         self.update_buttons = {}
@@ -207,14 +282,17 @@ class PluginSettingsPage(QWidget):
         self._installed_entries = {}
         self._installed_cards = {}
         self._installed_authors = {}
-        from .plugin_updates import pending_versions
-        pending = pending_versions(self.manager)
-        for entry in self.manager.catalog():
+        for entry in entries:
             if not entry.get('pending_removal'):
                 entry["enabled"] = previous.get(entry["id"], entry["enabled"])
             if entry["id"] in pending:
                 entry["status"] = "更新至 " + pending[entry["id"]] + " · 待重启"
-            self._add_card(entry)
+        self._prepare_installed(entries, building)
+        if building:
+            if self._pending_installed:
+                self._schedule_cards()
+            else:
+                self._set_installed_loading(False)
         self._files_changed = True
         self._show_update_notes(self.store_page.offers)
         self.changed.emit()
@@ -223,12 +301,15 @@ class PluginSettingsPage(QWidget):
                 self._detail_buttons[key].setChecked(True)
 
     def _show_update_notes(self, offers):
+        # A catalog refresh can also change authors of already prepared cards.
         metadata = {offer['id']: offer for offer in offers}
         for plugin_id in self.card_details:
             self._installed_authors[plugin_id].set_credit(self._installed_entries[plugin_id], metadata.get(plugin_id))
         self._sync_update_buttons(refilter=True)
 
     def _sync_update_buttons(self, *, refilter=False):
+        if self._pending_installed:
+            return
         from .update_offers import available_plugin_updates
         from .plugin_updates import pending_versions
         pending = pending_versions(self.manager) if self.manager else {}
@@ -250,6 +331,8 @@ class PluginSettingsPage(QWidget):
             self._filter_installed(reset_scroll=False)
 
     def _filter_installed(self, *_args, reset_scroll=True):
+        if self._pending_installed:
+            return
         query = self.installed_browser.search.text()
         scope = self.installed_browser.filter.currentIndex()
         metadata = {offer['id']: offer for offer in self.store_page.offers}
@@ -290,7 +373,7 @@ class PluginSettingsPage(QWidget):
         kind = event.type()
         if watched is self.installed_scroll.viewport() and kind == QEvent.Resize:
             if event.size().width() != event.oldSize().width():
-                self._filter_installed(reset_scroll=False)
+                self.cards.fit_columns(event.size().width() - 4)
         elif watched in self._package_drop_targets:
             if kind == QEvent.DragLeave:
                 self.dragLeaveEvent(event)
@@ -336,11 +419,20 @@ class PluginSettingsPage(QWidget):
             self.update_buttons[plugin_id].clearFocus()
             self.store_page.install_offer(offer)
 
+    def _add_check(self, entry):
+        self._installed_entries[entry['id']] = dict(entry)
+        check = ToggleSwitch('启用 ' + entry['name'], self.installed_scroll.widget())
+        check.setText('启用')
+        check.setAccessibleDescription('启用或停用更改在重启后生效')
+        check.setChecked(entry["enabled"])
+        check.setEnabled(not entry.get('pending_removal'))
+        self.checks[entry["id"]] = check
+        check.toggled.connect(self._installed_selection_changed)
+
     def _add_card(self, entry):
-        card = SettingsSurface()
+        card = SettingsSurface(self.installed_scroll.widget())
         card.setObjectName("PluginCard")
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self._installed_entries[entry['id']] = dict(entry)
         self._installed_cards[entry['id']] = card
         body = QVBoxLayout(card)
         body.setSizeConstraint(QLayout.SetMinimumSize)
@@ -355,13 +447,7 @@ class PluginSettingsPage(QWidget):
         self._installed_authors[entry['id']] = credit
         summary.addLayout(header)
         body.addLayout(summary)
-        check = ToggleSwitch('启用 ' + entry['name'])
-        check.setText('启用')
-        check.setAccessibleDescription('启用或停用更改在重启后生效')
-        check.setChecked(entry["enabled"])
-        check.setEnabled(not entry.get('pending_removal'))
-        self.checks[entry["id"]] = check
-        check.toggled.connect(self._installed_selection_changed)
+        check = self.checks[entry['id']]
         enabled_label = QLabel('启用')
         enabled_label.setBuddy(check)
         header.addWidget(enabled_label)
@@ -418,7 +504,7 @@ class PluginSettingsPage(QWidget):
         actions.addWidget(remove)
         body.addLayout(actions)
         self.card_details[entry["id"]] = (description, status, entry['description'])
-        self.cards.addWidget(card)
+        # _filter_installed inserts cards once in the requested sort order.
 
     def _remove(self, plugin_id, card):
         if self.manager is None:
@@ -471,6 +557,7 @@ class PluginSettingsPage(QWidget):
             self.drop_overlay.setGeometry(self.rect())
 
     def hideEvent(self, event):
+        self._card_timer.stop()
         self.drop_overlay.hide()
         super().hideEvent(event)
 
@@ -521,6 +608,7 @@ class PluginSettingsPage(QWidget):
             QMessageBox.warning(self, "装载插件失败", str(error))
             return
         entry = next(item for item in self.manager.catalog() if item["id"] == plugin_id)
+        self._add_check(entry)
         self._add_card(entry)
         self.store_page.show_offers(self.store_page.offers)
         self.store_page.offersChanged.emit(self.store_page.offers)

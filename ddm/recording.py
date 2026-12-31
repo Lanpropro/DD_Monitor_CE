@@ -27,7 +27,7 @@ from .encoders import (
 )
 
 from .recording_output import (SEGMENT_SECONDS, chzzk_recording_input_options, ffmpeg_path, safe_name,
-                               output_path, input_args, segment_extension_for, segment_args)
+                               output_path, input_args, recording_directory, segment_extension_for, segment_args)
 CHECK_MS = 2000
 STOP_TIMEOUT_SECONDS = 5
 
@@ -41,6 +41,8 @@ from .recording_process import _FFMPEG_FLAGS, _adopt_process, _ensure_job
 
 from .recording_session import BackgroundRecordingSource, _Session
 from .recording_replay import RecordingReplay
+from .recording_history import RecordingHistory
+from .recording_segments import next_output, size_limit_reached, title_changed
 
 
 # Supported session base for recording plugins; retain the historical import.
@@ -57,9 +59,10 @@ class RecordingManager(QObject):
     backgroundTransition = Signal(str, dict)
     changed = Signal(object)
 
-    def __init__(self, settings: dict, parent=None, *, source_resolver=None):
+    def __init__(self, settings: dict, parent=None, *, source_resolver=None, history_path=None):
         super().__init__(parent)
         self.replay_control = RecordingReplay(self)
+        self.history = RecordingHistory(history_path)
         self.settings = settings
         self.source_resolver = source_resolver
         self.playback_pending = None
@@ -71,7 +74,9 @@ class RecordingManager(QObject):
         self._export_rooms: dict[Path, dict] = {}
         self._export_info = {}
         self._delete_after_exports: set[Path] = set()
+        self._recovered_parts = {}
         self._part_leases: dict[str, tuple[Path, ...]] = {}
+        self._announced_folders = set()
         self._exiting = False
         self.timer = QTimer(self)
         self.timer.setInterval(CHECK_MS)
@@ -87,20 +92,28 @@ class RecordingManager(QObject):
         self.notice.emit(message)
         self.noticeWithRoom.emit(message, dict(room or {}))
 
+    def _announce_start(self, session, message):
+        room = session.room
+        if session.folder not in self._announced_folders:
+            self._announced_folders.add(session.folder)
+            room = dict(room, _recording_folder=session.folder)
+        self._say(message, room)
+
     def _directory(self, text: str) -> Path:
-        if not text:
-            raise ValueError("请先在「设置 → 录制」选择保存目录")
-        folder = Path(text).expanduser().resolve()
-        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            folder = Path(text).expanduser().resolve()
+            folder.mkdir(parents=True, exist_ok=True)
+        except (OSError, RuntimeError, ValueError) as error:
+            raise ValueError(f'请在「设置 → 录制」选择可写的保存目录。{error}') from error
         return folder
 
     @property
     def directory_setting(self):
         return self._directory_setting(self.session_factory)
 
-    def _directory_setting(self, factory):
-        return str(getattr(factory, 'recording_directory', '')
-                   or self.settings.get('recording_dir') or '').strip()
+    def _directory_setting(self, factory, *, refresh=True):
+        override = str(getattr(factory, 'recording_directory', '') or '').strip()
+        return override or recording_directory(self.settings, refresh=refresh)
 
     @property
     def background_clip_factory(self):
@@ -114,7 +127,7 @@ class RecordingManager(QObject):
         return self.session_factory
 
     def background_directory(self, mode):
-        return self._directory_setting(self._background_factory(mode))
+        return self._directory_setting(self._background_factory(mode), refresh=False)
 
     def _free_enough(self, folder: Path) -> bool:
         return shutil.disk_usage(folder).free >= max(
@@ -151,8 +164,15 @@ class RecordingManager(QObject):
                 return False
             session = self.sessions[tile]
             if recording and not session.recording:
-                for key in ("recording_segment_enabled", "recording_segment_minutes"):
+                for key in ("recording_segment_enabled", "recording_segment_minutes",
+                            "recording_name_template", "recording_segment_size_mb",
+                            "recording_segment_by_title", "recording_danmaku_xml"):
                     session.settings[key] = self.settings.get(key, config.DEFAULT_SETTINGS[key])
+                if type(session) is RecordingSession:
+                    session.output_sequence = 1
+                    session.output_timestamp = time.time()
+                    session.output_size = None
+                    session.room['title'] = tile.room.get('title') or ''
                 session.recording = True
                 session.output_started_at = time.monotonic()
                 if session.started_at:
@@ -161,27 +181,28 @@ class RecordingManager(QObject):
                     session.next_url = session.url
                     session.next_headers = dict(tile.stream_headers or {})
                     self._end_process(session)
+                self.history.track(session, promotion=True)
                 self.changed.emit(tile)
                 if session.process is not None:
-                    self._say(f"{session.name} 开始录制", session.room)
+                    self._announce_start(session, f"{session.name} 开始录制")
             return True
         factory = factory or self.session_factory
-        directory = self._directory_setting(factory)
-        if not directory:
-            self._say("请先在「设置 → 录制」选择保存目录", room)
+
+        def reject(reason):
+            if recording and factory is RecordingSession:
+                self.history.start_failed(tile.room, reason)
+            self._say(reason, room)
             return False
+
         executable = ffmpeg_path(self.settings)
         if not executable:
-            self._say("找不到 FFmpeg；请检查发布包中的 ffmpeg.exe", room)
-            return False
+            return reject("找不到 FFmpeg；请检查发布包中的 ffmpeg.exe")
         if not background and not getattr(tile, "stream_url", ""):
-            self._say("这一格仍在连接中，请等画面出现后重试")
-            return False
+            return reject("这一格仍在连接中，请等画面出现后重试")
         try:
-            folder = self._directory(directory)
+            folder = self._directory(self._directory_setting(factory))
             if not self._free_enough(folder):
-                self._say("录制未开始：保存目录所在磁盘剩余空间不足", room)
-                return False
+                return reject("录制未开始：保存目录所在磁盘剩余空间不足")
             # 取不到 stream_codec 的老格子（或插件造的假格子）按空串处理：
             # segment_extension 认不出编码就原样返回，行为跟改动前一致。
             session = factory(tile, self.settings, recording, folder,
@@ -201,8 +222,7 @@ class RecordingManager(QObject):
             return True
         except (OSError, ValueError) as error:
             self.sessions.pop(tile, None)
-            self._say(f"录制启动失败：{error}", room)
-            return False
+            return reject(f"录制启动失败：{error}")
 
     def _launch(self, session: _Session, url: str, headers: dict) -> None:
         if session.settings.get("recording_codec", "copy") == "h264" and session.encoder is None:
@@ -249,13 +269,19 @@ class RecordingManager(QObject):
                 session.recording_started_at = session.started_at
             if not session.output_started_at:
                 session.output_started_at = session.started_at
+                if type(session) is RecordingSession:
+                    session.output_timestamp = time.time()
+            self.history.track(session)
         if isinstance(session.tile, BackgroundRecordingSource):
             if first_start:
                 self.changed.emit(session.tile)
-                self._say(f"{session.name} 开始自动录制", session.room)
+                self._announce_start(session, f"{session.name} 开始自动录制")
                 self.backgroundTransition.emit('started', session.room)
         elif session.chunk == 1:
-            self._say(session.recording_message("start") if session.recording else f"{session.name} 开启即时回放缓存", session.room)
+            if session.recording:
+                self._announce_start(session, session.recording_message("start"))
+            else:
+                self._say(f"{session.name} 开启即时回放缓存", session.room)
 
     @staticmethod
     def _end_process(session: _Session) -> None:
@@ -394,14 +420,19 @@ class RecordingManager(QObject):
                 if reconnecting and session.process is not None and session.recording:
                     self._say(session.recording_message("resume"), session.room)
             except OSError as error:
-                self._say(f"{session.name} 续录失败：{error}", session.room)
-                self.stop(tile)
+                self._resume_failed(session, error)
         elif (session.next_url or tile.stream_url != session.url or codec != session.video_codec
               or (session.manual_replay and not session.recording and session.process.poll() == 0)):
             session.next_url = tile.stream_url
             session.next_headers = dict(tile.stream_headers or {})
             session.next_video_codec = codec
             self._end_process(session)
+
+    def _resume_failed(self, session, error, *, cpu=False):
+        reason = 'CPU 续录失败' if cpu else '续录失败'
+        self.history.abnormal_stop(session, reason)
+        self._say(f"{session.name} {reason}：{error}", session.room)
+        self.stop(session.tile)
 
     def _change_codec(self, session: _Session, codec: str) -> None:
         if codec == session.video_codec:
@@ -410,6 +441,8 @@ class RecordingManager(QObject):
             parts = session.finished_parts()
             if session.recording and parts:
                 self._export(session, parts, full=True)
+                if type(session) is RecordingSession:
+                    next_output(session)
                 self._say(f"{session.name} 的直播编码已改变，后续录制保存为另一个文件", session.room)
             elif not session.recording:
                 self._discard_cache(session)
@@ -475,9 +508,14 @@ class RecordingManager(QObject):
                 probe.kill()
                 probe.wait()
             session.tail_check = None
-        session.close_chunk()
+        if not valid and type(session) is RecordingSession:
+            session.close_chunk(rejected_tail=tail)
+        else:
+            session.close_chunk()
         if not valid and tail in session.parts:
             session.parts.remove(tail)
+            if session.stopping or self._exiting:
+                self.history.abnormal_stop(session, '停止时尾段未通过校验，已跳过并保留原文件')
             self._say(f'{session.name} 尾段未通过校验，已保留原文件并跳过：{tail}', session.room)
         return True
 
@@ -489,6 +527,8 @@ class RecordingManager(QObject):
 
     def _poll(self) -> None:
         for tile, session in list(self.sessions.items()):
+            if session.history_id and session._xml is not None:
+                session._xml.checkpoint()
             session.update_review()
             process = session.process
             if process is None:
@@ -502,8 +542,7 @@ class RecordingManager(QObject):
                         if reconnecting and session.process is not None:
                             self._say(f"{session.name} 重新连接录制流", session.room)
                     except OSError as error:
-                        self._say(f"{session.name} 续录失败：{error}", session.room)
-                        self.stop(tile)
+                        self._resume_failed(session, error)
                 continue
             if session.save_on_seal and (parts := session.finished_parts()):
                 session.save_on_seal = False
@@ -517,6 +556,8 @@ class RecordingManager(QObject):
                     except OSError as error:
                         self._say(f"{session.name} 无法结束录制进程：{error}", session.room)
                     else:
+                        if session.stopping:
+                            self.history.abnormal_stop(session, '停止录制超时')
                         self._say(f"{session.name} 停止录制超时，正在保存已写完的分段", session.room)
                     session.stop_deadline = now + STOP_TIMEOUT_SECONDS
                 if now - session.started_at > 30:
@@ -524,15 +565,12 @@ class RecordingManager(QObject):
                 if not session.stopping:
                     self._check_space(session)
                     if not session.stopping and session.recording:
-                        if (not session.settings.get("recording_segment_enabled", True)
-                                and getattr(session, 'recording_mode', None) != 'clip'):
+                        if session.rotating or not session.output_started_at:
                             continue
-                        minutes = max(1, int(
-                            session.settings.get("recording_segment_minutes", 60)))
-                        if (not session.rotating and session.output_started_at and
-                                now - session.output_started_at >= minutes * 60):
+                        reason = self._rotation_reason(session, now)
+                        if reason:
                             session.rotating = True
-                            self._say(f"{session.name} 已录制 {minutes} 分钟，正在保存分段", session.room)
+                            self._say(f"{session.name} {reason}，正在保存分段", session.room)
                             self._end_process(session)
                     elif not session.stopping:
                         # 纯缓存的会话要**边录边裁**。以前只在 ffmpeg 退出后才裁一次，
@@ -543,6 +581,8 @@ class RecordingManager(QObject):
             exit_code = process.returncode
             if not self._close_chunk(session):
                 continue
+            if session.history_id and not session.stopping and not session.rotating:
+                self.history.track(session)
             session.update_review()
             if session.stopping:
                 self._finalize(session, save_replay=not self._exiting)
@@ -555,6 +595,12 @@ class RecordingManager(QObject):
                         self._prune_recording_replay(session)
                     else:
                         session.replay_parts.clear()
+                if type(session) is RecordingSession:
+                    if not parts:
+                        self.history.finish(session.history_id, error='没有可导出的完整分段')
+                        session.history_id = ''
+                        session.discard_xml()
+                    next_output(session)
                 session.parts.clear()
                 session.rotating = False
                 session.output_started_at = 0.0
@@ -580,8 +626,7 @@ class RecordingManager(QObject):
                     if session.recording:
                         self._say(f"{session.name} 分段已保存，{'正在获取新录制地址' if session.refreshing else '继续录制'}", session.room)
                 except OSError as error:
-                    self._say(f"{session.name} 续录失败：{error}", session.room)
-                    self.stop(tile)
+                    self._resume_failed(session, error)
             elif session.next_url:
                 url = session.next_url or session.url
                 headers = session.next_headers or dict(tile.stream_headers or {})
@@ -594,8 +639,7 @@ class RecordingManager(QObject):
                         self._change_codec(session, codec)
                     self._launch(session, url, headers)
                 except OSError as error:
-                    self._say(f"{session.name} 续录失败：{error}", session.room)
-                    self.stop(tile)
+                    self._resume_failed(session, error)
             elif not exit_code and self._awaiting_playback(session):
                 # The old stream ended during a quality change. on_resolved resumes this
                 # cache; the normal retry path takes over if playback resolution fails.
@@ -605,8 +649,7 @@ class RecordingManager(QObject):
                     try:
                         self._launch(session, tile.stream_url, dict(tile.stream_headers or {}))
                     except OSError as error:
-                        self._say(f"{session.name} CPU 续录失败：{error}", session.room)
-                        self.stop(tile)
+                        self._resume_failed(session, error, cpu=True)
                     continue
                 if exit_code:
                     self._say(f"{session.name} 的 FFmpeg 意外退出（{exit_code}）；详见 .ddm-parts 日志", session.room)
@@ -631,6 +674,9 @@ class RecordingManager(QObject):
             task = self.export_tasks.pop(result, None)
             if task is not None:
                 task.result = success
+                task.finish_xml(success)
+                self.history.finish(task.history_id, saved=result if success else None,
+                                    error='' if success else ('FFmpeg 导出失败' if process.returncode else '未生成有效文件'))
             feedback = task.feedback if task is not None else None
             if success:
                 if metadata is not None:
@@ -652,7 +698,7 @@ class RecordingManager(QObject):
                     self._say(f"已保存{'录制' if full else '即时回放'}：{result}", room)
                 for suffix in (".concat.txt", ".ffmpeg.log"):
                     result.with_suffix(suffix).unlink(missing_ok=True)
-                if full:
+                if full and not (task and task.history_id and self.history.warning):
                     self._delete_after_exports.update(parts)
             else:
                 if feedback is not None:
@@ -662,7 +708,34 @@ class RecordingManager(QObject):
                     self._say(f"导出{'录制' if full else '即时回放'}失败（原始分段保留）：{result}", room)
                 self._delete_after_exports.difference_update(parts)
                 self.saveFailed.emit(f"{result.name}：{parts[0].parent if parts else result.parent}")
+        for job in self.history.completed():
+            if job.task.result:
+                self._say(f'已保存录制：{job.task.path}', job.task.room)
+                if not self.history.warning:
+                    self._recovered_parts.update(job.cleanup)
+            else:
+                self._say(f'重新导出失败：{job.error}', job.task.room)
+                self.saveFailed.emit(f"{job.row['name']}：{job.error}")
         self._cleanup_parts()
+
+    def retry_recording(self, history_id):
+        if self._exiting:
+            return '程序正在退出'
+        reserve = max(256, int(self.settings.get('recording_min_free_mb', 2048))) * 1024 * 1024
+        return self.history.retry(history_id, ffmpeg_path(self.settings), reserve)
+
+    def _rotation_reason(self, session, now):
+        if type(session) is RecordingSession:
+            if title_changed(session, now, self.settings.get('recording_segment_by_title', False)):
+                return '直播标题已变化'
+            if size_limit_reached(session):
+                return f"已录制约 {session.settings['recording_segment_size_mb']} MB"
+        if (session.settings.get("recording_segment_enabled", True)
+                or getattr(session, 'recording_mode', None) == 'clip'):
+            minutes = max(1, int(session.settings.get("recording_segment_minutes", 60)))
+            if now - session.output_started_at >= minutes * 60:
+                return f"已录制 {minutes} 分钟"
+        return ''
 
     def pin_parts(self, parts: list[Path]) -> str:
         """Keep completed segments alive while a plugin prepares a local snapshot."""
@@ -685,6 +758,7 @@ class RecordingManager(QObject):
             self._say(f"磁盘检查失败：{error}")
 
     def _stop_for_space(self, session: _Session) -> None:
+        self.history.abnormal_stop(session, '磁盘空间不足，录制提前停止')
         self._say(f"{session.name} 磁盘空间不足，录制已停止；已写入分段保留待恢复", session.room)
         self.stop(session.tile)
 
@@ -708,10 +782,16 @@ class RecordingManager(QObject):
         return self.replay_control.save_replay(tile, feedback=feedback)
 
     def _export(self, session: _Session, parts: list[Path], *, full: bool, feedback=None) -> bool:
+        if full and type(session) is RecordingSession:
+            self.history.seal(session, parts)
         started = self.replay_control.export(session, parts, full=full, feedback=feedback, output_name=output_path,
                                              ffmpeg_binary=ffmpeg_path, adopt_process=_adopt_process,
                                              creation_flags=_FFMPEG_FLAGS)
+        if full and type(session) is RecordingSession:
+            session.history_id = ''
         if not started:
+            if full and type(session) is RecordingSession:
+                session.discard_xml()
             if self._exiting and full == session.recording:
                 session.save_task.result = False
             self.saveFailed.emit(f'{session.name}：{parts[0].parent if parts else session.parts_directory()}')
@@ -733,6 +813,7 @@ class RecordingManager(QObject):
                 try:
                     session.process.wait(timeout=STOP_TIMEOUT_SECONDS)
                 except subprocess.TimeoutExpired:
+                    self.history.abnormal_stop(session, '录制收尾超时')
                     self._say(f"{session.name} 收尾超时；原始分段保留", session.room)
                     session.process.terminate()
                     try:
@@ -748,4 +829,7 @@ class RecordingManager(QObject):
         # 直接关闭管理器时同样等待合并结束，不能按录像大小猜测完成时间。
         for process, _result, _parts, _full in self.exports:
             process.wait()
+        for job in self.history.jobs.values():
+            job.join()
         self._poll()
+        self.history.close()
