@@ -463,7 +463,7 @@ app.shutdown()
                     QTest.qWait(10)
                 self.assertTrue(any(message['kind'] == 'result' for message in messages), messages)
                 self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b',
-                                                           'feature_marks': dict(marks, read=['replay_speeds', 'smooth_switch'])}}])
+                                                           'feature_marks': dict(marks, read=['notice_countdown'])}}])
                 icon_states = [(message['style'], message['matches']) for message in messages
                                if message['kind'] == 'worker-icon']
                 self.assertEqual(icon_states, [('f', True), ('b', True)])
@@ -499,7 +499,7 @@ if __name__ == '__main__':
                 report('f')
                 self.auto_save.statusChanged.connect(
                     lambda state, _error: report('b') if state == 'saved' else None)
-                self.nav.setCurrentRow(PAGE_INDEX['playback'])
+                self.nav.setCurrentRow(PAGE_INDEX['notifications'])
                 QTimer.singleShot(2300, self.finish_after_dwell)
 
             def finish_after_dwell(self):

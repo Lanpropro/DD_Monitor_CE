@@ -44,6 +44,9 @@ class SettingsHost(QObject):
         self.dialog.navigationRequested.connect(lambda page, section, label: client._send({
             'kind': 'host-navigate', 'page': page, 'section': section, 'label': label}))
         self.dialog.pageCreated.connect(self._page_created)
+        if hasattr(window, 'feature_marks'):
+            from .feature_mark_ui import bind_page_marks
+            bind_page_marks(self.dialog, window.feature_marks)
         self.dialog.externalSettingsOpenRequested.connect(self._close_for_recording_settings)
         self.dialog.auto_save.statusChanged.connect(self._auto_status)
         self.dialog.auto_save.start()
