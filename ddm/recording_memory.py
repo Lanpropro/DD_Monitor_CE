@@ -185,13 +185,6 @@ class SharedReplay(QObject):
         room_id = str(room['room_id'])
         cache = self.caches[room_id]
         directory = host.recorder.directory_setting
-        if not directory:
-            message = '请先在录制设置中选择录像目录'
-            if feedback is not None:
-                feedback(False, message)
-            else:
-                host._record_notice(message, room)
-            return False
         minutes = self.wall.instant_minutes(room_id)
         try:
             snapshot = (cache.capture.buffer.begin_export(minutes * 60) if numbers is None else

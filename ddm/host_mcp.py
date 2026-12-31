@@ -78,7 +78,11 @@ def settings_state(host):
                     page=SETTINGS_PAGES[index][0] if 0 <= index < len(SETTINGS_PAGES) else None)
     client = getattr(host, '_settings_process', None)
     if client is not None and (client.visible or client.pending is not None):
-        return dict(window='worker', visible=not client.occlusion.isEmpty(), page=client.current_page)
+        state = dict(window='worker', visible=not client.occlusion.isEmpty(), page=client.current_page)
+        opening = getattr(client, 'opening_metrics', None)
+        if isinstance(opening, dict) and opening:
+            state['opening'] = dict(opening)
+        return state
     return dict(window='closed', visible=False, page=None)
 
 
@@ -87,6 +91,7 @@ def dispatch(host, request):
     fields = {**pane_danmaku_mcp.FIELDS, 'state': (), 'layouts': (), 'set_layout': ('layout',),
               'wall_playback_status': ('slot',), 'wall_reconnect': ('slot',),
               'bili_follow_state': (), 'bili_follow_open': (), 'bili_follow_retry': (), 'bili_follow_cancel': (),
+              'bili_follow_switch': ('platform',),
               'settings_state': (), 'settings_pages': (), 'settings_open': ('page', 'entry'),
               'settings_close': (), 'pip_picker': ('visible',), 'open_pip': ('slots',),
               'danmaku_floats': (), 'danmaku_float_open': ('slot',), 'danmaku_float_return': ('slot',),
@@ -107,7 +112,18 @@ def dispatch(host, request):
     if operation == 'danmaku_floats':
         return float_state(host.wall)
     if operation == 'settings_state':
-        return settings_state(host)
+        state = settings_state(host)
+        if state['page'] in ('plugins', 'appearance', 'recording'):
+            session = getattr(host, '_settings_host', None)
+            dialog = getattr(host, '_local_settings_dialog', None) or getattr(session, 'dialog', None)
+            page = dialog._loaded_pages.get(PAGE_INDEX[state['page']]) if dialog is not None else None
+            if state['page'] != 'plugins':
+                state['editor_visible'] = (state['visible'] and page is not None and page.isVisible()
+                                           and (session is None or session.pending_request is None))
+            elif page is not None:
+                state['plugin_tab'] = 'store' if page.tabs.currentIndex() else 'installed'
+                state['installed_visible'] = page.installed_scroll.isVisible()
+        return state
     if operation == 'settings_pages':
         return dict(pages=[dict(id=key, label=label) for key, label in SETTINGS_PAGES])
     presets = host.layout_presets
@@ -120,19 +136,25 @@ def dispatch(host, request):
         return reconnect(host, request['slot'])
     if operation.startswith('bili_follow_'):
         from . import bili_follow_mcp
-        return bili_follow_mcp.dispatch(host, operation)
+        return bili_follow_mcp.dispatch(host, operation, request.get('platform'))
     if operation == 'settings_open':
         from PySide6.QtCore import QTimer
         page, entry = request['page'], request['entry']
         if type(page) is not str or page not in PAGE_INDEX:
             raise ValueError('unknown-settings-page')
-        if entry not in ('sidebar', 'monitor') or (entry == 'monitor' and page != 'streamer_defaults'):
+        if entry == 'category' and page == 'plugins':
+            # Select the navigation row without the sidebar shortcut's jump to the store.
+            page, entry = 'plugins_category', 'sidebar'
+        if (entry not in ('sidebar', 'monitor', 'gear') or (entry == 'monitor' and page != 'streamer_defaults')
+                or (entry == 'gear' and page != 'general')):
             raise ValueError('invalid-settings-entry')
         # The monitor entry can run a local dialog.exec(). Reply before entering its event loop.
         def open_page():
             if not host._closing:
                 if entry == 'monitor':
                     host.sidebar.navigation.monitor_menu.settingsRequested.emit()
+                elif entry == 'gear':
+                    host.sidebar.settingsRequested.emit()
                 else:
                     host._open_sidebar_settings(page)
         QTimer.singleShot(0, host, open_page)

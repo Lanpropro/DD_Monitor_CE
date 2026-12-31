@@ -13,14 +13,22 @@ class StepperControl(QWidget):
         super().__init__(parent)
         self.setObjectName('CompactStepper')
         self.setProperty('customControlSurface', True)
+        # Attach children with the final style instead of restyling the whole control.
+        self.setStyleSheet('''
+            #CompactStepper QSpinBox#StepperValue, #CompactStepper QDoubleSpinBox#StepperValue,
+            #CompactStepper QLineEdit {background: transparent; border: none; padding: 0; min-height: 0;
+                color: palette(window-text); font-weight: 700;}
+            #CompactStepper QToolButton#StepperButton {background: transparent; border: none;
+                border-radius: 6px; color: palette(text); padding: 0;}
+            #CompactStepper QToolButton#StepperButton:hover {background: palette(midlight);}
+            #CompactStepper QToolButton#StepperButton:pressed {background: palette(mid);}
+            #CompactStepper QToolButton#StepperButton:disabled {color: palette(mid);}
+        ''')
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.setFixedHeight(theme.CONTROL_HEIGHT + 4)
         self.setFixedWidth(theme.SETTINGS_STEPPER_WIDTH)
         self._hover = 0.
-        self._hover_animation = QVariantAnimation(self)
-        self._hover_animation.setDuration(motion_profile.value('stepper'))
-        self._hover_animation.setEasingCurve(motion_profile.curve('stepper', motion.THEME_WAVE_EASING))
-        self._hover_animation.valueChanged.connect(self._set_hover)
+        self._hover_animation = None
         self._hold = QElapsedTimer()
         self.spin = spin
         spin.setObjectName('StepperValue')
@@ -36,7 +44,7 @@ class StepperControl(QWidget):
         box = QHBoxLayout(self)
         box.setContentsMargins(3, 1, 3, 5)
         box.setSpacing(0)
-        self.minus, self.plus = QToolButton(), QToolButton()
+        self.minus, self.plus = QToolButton(self), QToolButton(self)
         for button, text, label, action in (
                 (self.minus, '−', '调小', self._step_down), (self.plus, '+', '调大', self._step_up)):
             button.setObjectName('StepperButton')
@@ -54,16 +62,6 @@ class StepperControl(QWidget):
         box.addWidget(self.minus)
         box.addWidget(spin, 1)
         box.addWidget(self.plus)
-        self.setStyleSheet('''
-            #CompactStepper QSpinBox#StepperValue, #CompactStepper QDoubleSpinBox#StepperValue,
-            #CompactStepper QLineEdit {background: transparent; border: none; padding: 0; min-height: 0;
-                color: palette(window-text); font-weight: 700;}
-            #CompactStepper QToolButton#StepperButton {background: transparent; border: none;
-                border-radius: 6px; color: palette(text); padding: 0;}
-            #CompactStepper QToolButton#StepperButton:hover {background: palette(midlight);}
-            #CompactStepper QToolButton#StepperButton:pressed {background: palette(mid);}
-            #CompactStepper QToolButton#StepperButton:disabled {color: palette(mid);}
-        ''')
         spin.valueChanged.connect(self._sync_buttons)
         theme.signals().changed.connect(self.update)
         self._sync_buttons()
@@ -103,8 +101,14 @@ class StepperControl(QWidget):
 
     def _transition_hover(self, value):
         value = value if self.isEnabled() else 0.
-        self._hover_animation.stop()
+        if self._hover_animation is not None:
+            self._hover_animation.stop()
         if self.isVisible() and self.isEnabled() and motion.enabled():
+            if self._hover_animation is None:
+                self._hover_animation = QVariantAnimation(self)
+                self._hover_animation.setDuration(motion_profile.value('stepper'))
+                self._hover_animation.setEasingCurve(motion_profile.curve('stepper', motion.THEME_WAVE_EASING))
+                self._hover_animation.valueChanged.connect(self._set_hover)
             self._hover_animation.setStartValue(self._hover)
             self._hover_animation.setEndValue(float(value))
             self._hover_animation.start()
@@ -120,7 +124,8 @@ class StepperControl(QWidget):
         super().leaveEvent(event)
 
     def hideEvent(self, event):
-        self._hover_animation.stop()
+        if self._hover_animation is not None:
+            self._hover_animation.stop()
         self._set_hover(0.)
         super().hideEvent(event)
 

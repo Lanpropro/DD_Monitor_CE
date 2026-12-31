@@ -1,4 +1,6 @@
 """Offline recording service ownership, tail safety and segment lease regression."""
+import errno
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ddm.recording import RecordingManager, RecordingSession, _Session
+from ddm.recording_output import default_recording_directory
 from ddm.recording_service import RecordingService
 from ddm.auto_recording import AutoRecording
 from ddm.app_notices import AppNotices
@@ -27,6 +30,99 @@ APP = QApplication.instance() or QApplication([])
 
 
 class RecordingServiceTests(unittest.TestCase):
+    def test_default_directory_follows_program_drive_access_and_redirected_videos(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        app = root / 'program'
+        app.mkdir()
+        videos = root / '用户视频'
+        target = videos / 'DD监控室CE'
+        output = app / 'recordings'
+        self.enterContext(patch('ddm.config.REPO', str(app)))
+        self.enterContext(patch('PySide6.QtCore.QStandardPaths.writableLocation', return_value=str(videos)))
+        with patch.dict(os.environ, SystemDrive=app.drive or 'C:'):
+            if app.drive:
+                self.assertEqual(default_recording_directory(), target)
+        with patch.dict(os.environ, SystemDrive='Z:' if app.drive != 'Z:' else 'Y:'):
+            self.assertEqual(default_recording_directory(refresh=True), output)
+            self.assertFalse(output.exists())
+            with patch.dict(os.environ, PUBLIC=str(root)):
+                self.assertEqual(default_recording_directory(refresh=True), target)
+            if os.name == 'nt':
+                with patch('winreg.OpenKey'), patch('winreg.QueryValueEx', return_value=(str(app), 1)):
+                    self.assertEqual(default_recording_directory(refresh=True), target)
+            with patch('ddm.recording_output.tempfile.TemporaryDirectory', side_effect=PermissionError):
+                self.assertEqual(default_recording_directory(refresh=True), target)
+            with patch('ddm.recording_output.tempfile.TemporaryDirectory', side_effect=OSError(errno.ENOSPC, 'full')):
+                self.assertEqual(default_recording_directory(refresh=True), output)
+            with patch('ddm.recording_output.tempfile.TemporaryDirectory') as probe:
+                self.assertEqual(default_recording_directory(), output)
+                probe.assert_not_called()
+            output.mkdir()
+            with patch('ddm.recording_output.tempfile.NamedTemporaryFile', side_effect=PermissionError):
+                self.assertEqual(default_recording_directory(refresh=True), target)
+            self.assertEqual(list(output.iterdir()), [])
+            output.rmdir()
+            output.touch()
+            self.assertEqual(default_recording_directory(refresh=True), target)
+        self.assertFalse(videos.exists())
+
+    def test_automatic_recording_uses_default_and_announces_actual_directory_once(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / 'recordings'
+        settings = {'recording_dir': '  '}
+        recorder = RecordingManager(settings, source_resolver=Mock())
+        recorder.timer.stop()
+        host = SimpleNamespace(settings=settings, recorder=recorder, _closing=False, capture_control=Mock())
+        service = RecordingService(SimpleNamespace(window=host, _active=True))
+        notices = AppNotices(host)
+        notices.show_notice = Mock()
+        host._show_notice = Mock()
+        recorder.noticeWithRoom.connect(notices.record_notice)
+        source = BackgroundRecordingSource(dict(room_id='1', uname='测试'), None)
+        with patch('ddm.recording_output.default_recording_directory', return_value=folder), \
+                patch('ddm.recording.ffmpeg_path', return_value='fixture-ffmpeg'), \
+                patch.object(recorder, '_free_enough', return_value=True):
+            self.assertEqual(service.options()['directory'], str(folder))
+            self.assertFalse(folder.exists())
+            self.assertTrue(recorder.start_background(source))
+            session = recorder.sessions[source]
+            self.assertEqual(session.folder, folder)
+            self.assertTrue(folder.is_dir())
+            notices.show_notice.assert_not_called()
+            with patch('ddm.recording.subprocess.Popen'), patch('ddm.recording._adopt_process'):
+                recorder._launch(session, 'https://example.invalid/test.flv', {})
+            self.assertNotIn('_recording_folder', session.room)
+            recorder._announce_start(session, '再次开始自动录制')
+            notices.show_notice.assert_called_once()
+            args, action = notices.show_notice.call_args
+            self.assertIn(str(folder), args[0])
+            self.assertEqual(action['action_text'], '打开文件夹')
+            with patch('PySide6.QtGui.QDesktopServices.openUrl', return_value=True) as opened:
+                action['on_click']()
+                self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), folder)
+            recorder.sessions.clear()
+            settings['recording_dir'] = str(folder.parent / '自定义')
+            self.assertEqual(service.options()['directory'], settings['recording_dir'])
+            self.assertEqual(recorder.background_directory('normal'), settings['recording_dir'])
+
+    def test_default_directory_errors_do_not_start_background_or_redirect_explicit_paths(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        occupied = root / 'blocked'
+        occupied.touch()
+        recorder = RecordingManager({}, source_resolver=Mock())
+        recorder.timer.stop()
+        messages = []
+        recorder.notice.connect(messages.append)
+        source = BackgroundRecordingSource(dict(room_id='1'), None)
+        with patch('ddm.recording.ffmpeg_path', return_value='fixture-ffmpeg'), \
+                patch('ddm.recording_output.default_recording_directory', return_value=occupied):
+            self.assertFalse(recorder.start_background(source))
+            self.assertIn('选择可写的保存目录', messages[-1])
+            recorder.settings['recording_dir'] = str(root)
+            with patch.object(recorder, '_free_enough', return_value=False):
+                self.assertFalse(recorder.start_background(source))
+            self.assertIn('剩余空间不足', messages[-1])
+            recorder.source_resolver.assert_not_called()
+
     def test_manual_cache_waits_for_same_room_quality_switch_after_clean_eof(self):
         with tempfile.TemporaryDirectory() as folder:
             tile = Mock(room={'room_id': '1', 'live': True}, stream_codec='avc',
@@ -160,7 +256,9 @@ class RecordingServiceTests(unittest.TestCase):
 
     def test_background_recording_uses_the_recording_center_and_waits_for_next_live(self):
         with tempfile.TemporaryDirectory() as directory:
-            settings = {'recording_dir': '', 'streamer_defaults': {
+            occupied = Path(directory) / 'blocked'
+            occupied.touch()
+            settings = {'recording_dir': str(occupied), 'streamer_defaults': {
                 '1001': {'name': '示例主播', 'recording': 720, 'auto_record': True},
                 '1002': {'name': '旧配置'},
             }}

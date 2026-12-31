@@ -65,11 +65,18 @@ class LiveElapsedTests(unittest.TestCase):
         self.assertFalse(tile.title_badge.isHidden())
         self.assertFalse(tile.time_badge.isHidden())
         self.assertEqual(tile.time_badge.y(), tile.title_badge.y())
-        self.assertEqual(tile.time_badge.x() - tile.title_badge.geometry().right() - 1, 6)
-        self.assertLess(tile.time_badge.geometry().right(), tile.controls.layout_rect.left())
-        self.assertTrue(tile.video.geometry().contains(tile.time_badge.geometry()))
+        previous = tile.time_badge
+        if not tile.stream_badge.isHidden():
+            self.assertEqual(tile.stream_badge.x(), previous.geometry().right() + 1)
+            previous = tile.stream_badge
+        self.assertEqual(tile.title_badge.x(), previous.geometry().right() + 1)
+        origin = tile.info_rail.pos()
+        self.assertLess(tile.title_badge.geometry().translated(origin).right(), tile.controls.layout_rect.left())
+        elapsed = tile.time_badge.geometry().translated(origin)
+        self.assertLess(elapsed.right(), tile.controls.layout_rect.left())
+        self.assertTrue(tile.video.geometry().contains(elapsed))
 
-    def test_badge_follows_title_when_a_tile_moves_and_grows_tall(self):
+    def test_clock_leads_title_when_a_tile_moves_and_grows_tall(self):
         from types import SimpleNamespace
         from unittest.mock import patch
 
@@ -108,16 +115,17 @@ class LiveElapsedTests(unittest.TestCase):
         self.assert_time_beside_title(tile)
         self.assertLess(tile.title_badge.width(), wide_title)
 
-        tile.resize(fixed_width + 120, 440)
+        tile.resize(365, 440)
         self.assertFalse(tile.title_badge.isHidden())
-        self.assertTrue(tile.time_badge.isHidden())
+        self.assertFalse(tile.time_badge.isHidden())
+        self.assertGreater(tile.title_badge.y(), tile.time_badge.geometry().bottom())
         self.assertTrue(tile._elapsed_timer.isActive())
         tile.resize(850, 440)
         self.assert_time_beside_title(tile)
         tile.quality_button.setText('Quality' * 9)
         tile._layout_controls()
         for badge in (tile.title_badge, tile.time_badge):
-            if not badge.isHidden():
+            if not badge.isHidden() and badge.y() == tile.controls.layout_rect.y():
                 self.assertLess(badge.geometry().right(), tile.controls.layout_rect.left())
 
     def test_time_badge_shares_the_top_overlay_material(self):

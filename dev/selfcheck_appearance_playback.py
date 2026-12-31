@@ -53,6 +53,7 @@ def main():
                 player.play(str(video))
                 tile.set_video_active(True)
                 tile.set_controls_visible(True)
+                tile._control_hover_timer.stop()
             deadline = time.monotonic()+10
             while time.monotonic() < deadline and not all(p._prop("time-pos", 0) > 0 for p in window.players.values()):
                 QTest.qWait(30)
@@ -62,20 +63,31 @@ def main():
                 wait(app, lambda: all(check_pixels(tile) for tile in window.wall.tiles))
             players = dict(window.players)
             handles = [int(t.video.winId()) for t in window.wall.tiles]
+            rails = [t.info_rail.internalWinId() for t in window.wall.tiles]
+            assert all(rails)
             before = [p._prop("time-pos", 0) for p in players.values()]
             recorder = window.recorder
             with patch.object(recorder, 'stop') as stop, patch.object(window, 'start_tile') as start:
                 for mode in ('light', 'dark', 'light', 'dark'):
+                    for tile in window.wall.tiles:
+                        tile.info_rail._alpha_uploaded = False
                     window.set_appearance(mode)
                     QTest.qWait(200)
                     assert window.players == players and window.recorder is recorder
                     assert handles == [int(t.video.winId()) for t in window.wall.tiles]
+                    assert theme.mode() == mode
+                    for tile, handle in zip(window.wall.tiles, rails):
+                        rail = tile.info_rail
+                        assert rail.isVisible() and tile.stream_badge.isVisible()
+                        image = tile.stream_badge.grab().toImage()
+                        app.processEvents()
+                        assert rail._alpha_uploaded and rail._layered_hwnd == handle == rail.internalWinId()
+                        assert all(not part.internalWinId() for part in rail.sections)
+                        tint = image.pixelColor(image.width() // 2, round(3 * image.devicePixelRatio()))
+                        assert tint.name() == ('#f7f9fc' if mode == 'light' else '#15171c') and tint.alpha() == 255
                     if theme.is_light():
-                        for tile in window.wall.tiles:
-                            tile.stream_badge.grab()
-                            app.processEvents()
-                            assert tile.stream_badge._alpha_uploaded
-                            if visible:
+                        if visible:
+                            for tile in window.wall.tiles:
                                 badge = tile.stream_badge
                                 point = badge.mapToGlobal(QPoint())
                                 pixels = badge.screen().grabWindow(0, point.x(), point.y(),
@@ -95,8 +107,6 @@ def main():
                         output.mkdir(parents=True, exist_ok=True)
                         point = window.mapToGlobal(QPoint())
                         assert window.screen().grabWindow(0, point.x(), point.y(), window.width(), window.height()).save(str(output / 'native-light.png'))
-                    else:
-                        assert all(not getattr(t.stream_badge, '_layered_hwnd', None) for t in window.wall.tiles)
                 start.assert_not_called()
                 stop.assert_not_called()
             assert all(p._prop("time-pos", 0) > earlier for p, earlier in zip(players.values(), before)), 'Playback clock reset or stopped'

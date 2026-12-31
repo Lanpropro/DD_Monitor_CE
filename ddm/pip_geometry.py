@@ -4,6 +4,7 @@ from statistics import median
 from PySide6.QtCore import QRect
 
 
+from .playback_properties import poll_reader
 from .pip_composition import FOCUS_LAYOUT, FREE_LAYOUT, GRID_LAYOUT, MAIN_LAYOUT
 from .pip_placement import fit_placement, initial_placement, placement_bounds
 
@@ -66,8 +67,9 @@ def composition_ratio(aspects, columns=0, primary=0, *, placement=()):
 
 def video_aspect(player):
     if player is not None:
+        read = poll_reader(player)
         for name in ('video-out-params', 'video-params'):
-            params = player._prop(name)
+            params = read(name)
             if not isinstance(params, dict):
                 continue
             width, height = params.get('dw', params.get('w')), params.get('dh', params.get('h'))

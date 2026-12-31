@@ -937,6 +937,41 @@ class NotificationTests(unittest.TestCase):
             sidebar.set_collapsed(False, animate=False)
             self.assertTrue(button.isVisible())
 
+    def test_first_four_notifications_fit_before_scrolling(self):
+        self.owner.move(8, 8)
+        self.app.processEvents()
+        self.center.add('公告', kind='announcement', callback=Mock())
+        for count in range(1, 6):
+            message = '开播了' * (16 if count == 1 else 1)
+            self.center.add(message, kind='live', callback=Mock(), action='替换',
+                            rooms=[{'room_id': str(count), 'uname': '主播'}])
+            if count == 1:
+                self.open()
+            self.app.processEvents()
+            with self.subTest(count=count):
+                rows = sorted(self.center.rows.values(), key=lambda row: row.y())
+                viewport = self.center.scroll.viewport()
+                self.assertEqual(rows[min(count, 4) - 1].geometry().bottom() + 1, viewport.height())
+                self.assertEqual(self.center.scroll.verticalScrollBar().maximum() > 0, count > 4)
+        self.center.tabs.setValue('announcements')
+        self.app.processEvents()
+        self.assertEqual(self.center.scroll.verticalScrollBar().maximum(), 0)
+        self.center.tabs.setValue('notices')
+        self.app.processEvents()
+        self.assertEqual(self.center.scroll.viewport().height(), rows[3].geometry().bottom() + 1)
+
+    def test_wrapped_notification_fits_after_owner_resize(self):
+        self.owner.move(8, 8)
+        entry = self.center.add('换行提示' * 17, callback=Mock())
+        self.open()
+        for width in (320, 720):
+            self.owner.resize(width, 660)
+            self.app.processEvents()
+            row = self.center.rows[entry]
+            # QScrollArea revises its range after the row's resize event.
+            self.wait_until(lambda: self.center.scroll.verticalScrollBar().maximum() == 0, 500)
+            self.assertEqual(self.center.scroll.viewport().height(), row.height())
+
     def test_bottom_dock_opens_upward_and_keeps_newest_message_first(self):
         self.button.setProperty('dockRail', True)
         layout = self.owner.layout()

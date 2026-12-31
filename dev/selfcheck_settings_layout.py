@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -48,7 +49,10 @@ class SettingsGenieTests(unittest.TestCase):
     @patch('ddm.motion.enabled', return_value=True)
     def test_gear_animation_restores_input_and_outlives_close(self, _enabled):
         from ddm.settings_genie import SettingsGenie, _Sheet
-        SettingsGenie.attach(self.dialog, self.origin)
+        genie = SettingsGenie.attach(self.dialog, self.origin)
+        stages = []
+        genie.motionStarted.connect(stages.append)
+        genie.restored.connect(lambda: stages.append(self.dialog.windowOpacity()))
         self.dialog.show()
         settle()
         sheet = _Sheet.active
@@ -60,6 +64,7 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(sheet.target.size().toSize(), self.dialog.size())
         self.assertFalse(self.dialog.updatesEnabled())
         self.assertEqual(sheet.animation.duration(), 220)
+        self.assertEqual(stages, [220])
         self.assertEqual(sheet.animation.updateInterval(),
                          max(6, round(1000 / max(60, self.dialog.screen().refreshRate()))))
         sheet.animation.setCurrentTime(150)
@@ -72,6 +77,7 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertTrue(self.dialog.updatesEnabled())
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1)
+        self.assertEqual(stages, [220, 1.])
         self.dialog.nav.setCurrentRow(self.dialog.PAGE_INDEX['danmaku'])
         with patch.object(self.dialog.auto_save, 'request_close', return_value=False):
             self.dialog.window_header.close_button.click()
@@ -231,6 +237,22 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(clicks, [True])
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1.)
+
+    def test_immediate_minimize_releases_pending_overlays_once(self):
+        from ddm.settings_process import PREFIX, SettingsProcess
+        client = SettingsProcess(self.dialog)
+        client.visible = True
+        remaps = []
+        client.occlusionChanged.connect(lambda: remaps.append(client.occlusion.isEmpty()))
+        window = (PREFIX + '{"kind":"window","hwnd":42}\n').encode()
+        minimized = (PREFIX + '{"kind":"occlusion","rect":[]}\n').encode()
+        with patch.object(client.process, 'readAllStandardOutput', side_effect=[window, minimized, minimized]):
+            client._read()
+            self.assertEqual(remaps, [])
+            client._read()
+            self.assertEqual(remaps, [True])
+            client._read()
+            self.assertEqual(remaps, [True])
 
     @patch('ddm.motion.enabled', return_value=True)
     def test_host_pulses_without_placeholder_and_escape_cancels(self, _enabled):
@@ -1365,6 +1387,25 @@ class SettingsLayoutTests(unittest.TestCase):
         finally:
             theme.apply('dark')
 
+    def test_danmaku_sections_have_their_final_parent_before_layout(self):
+        from ddm.settings_layout import SettingsColumns
+        add_section = SettingsColumns.add_section
+        parents = {}
+
+        def record(columns, key, widget, *, wide=False):
+            parents[widget] = (widget.parentWidget(), columns.parentWidget())
+            add_section(columns, key, widget, wide=wide)
+
+        with patch.object(SettingsColumns, 'add_section', record):
+            page = self.page('danmaku')
+        for key, card, _wide in page.sections.entries:
+            if key != 'focus':  # FocusSettings builds its own section.
+                self.assertIs(parents[card][0], page.sections, key)
+        for key, columns in (('blocking', page.blocking_columns), ('sc_placement', page.sc_columns),
+                             ('danmaku_curve', page.video_columns)):
+            for name, panel, _wide in columns.entries:
+                self.assertEqual(parents[panel], (columns, page.sections.section(key)), (key, name))
+
     def test_danmaku_uses_shared_controls_and_responsive_preview_panels(self):
         from ddm.ui import FontSelectControl, SegmentedControl, StepperControl, ToggleSwitch
         page = self.page('danmaku')
@@ -1428,7 +1469,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.super_chat_placement.toolTip(),
                          '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
-                         ['font_filter', 'danmaku_mix', 'danmaku_curve', 'danmaku_float', 'danmaku_drag',
+                         ['font_filter', 'bili_send', 'danmaku_mix', 'danmaku_curve', 'danmaku_float', 'danmaku_drag',
                           'blocking', 'focus', 'sc_placement', 'sc_drawer', 'sc_duration'])
         card = page.sections.section('sc_placement')
         for control in (page.super_chat_enabled, page.super_chat_opacity,
@@ -1547,7 +1588,7 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_danmaku_short_cards_pack_beside_preview_and_keep_single_column_order(self):
         page = self.page('danmaku')
-        font, mix, curve, floating, drag, blocking = [w for _, w, _ in page.sections.entries[:6]]
+        font, send, mix, curve, floating, drag, blocking = [w for _, w, _ in page.sections.entries[:7]]
         page.emoticon_scales_linked.setChecked(False)
         before = page.values()
         for width in (1200, 760, 1200):
@@ -1557,17 +1598,43 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertEqual(before, page.values())
             if page.sections.columns == 2:
                 self.assertLess(mix.height(), font.height() / 2)
+                self.assertEqual(send.x(), mix.x())
                 self.assertEqual(mix.x(), floating.x())
                 self.assertEqual(mix.x(), drag.x())
                 self.assertLess(floating.y(), font.geometry().bottom())
                 self.assertLess(font.geometry().bottom(), curve.y())
                 self.assertEqual(curve.width(), page.sections.width())
-                cards = [mix, floating, drag, curve, blocking]
+                cards = [send, mix, floating, drag, curve, blocking]
             else:
-                cards = [font, mix, curve, floating, drag, blocking]
+                cards = [font, send, mix, curve, floating, drag, blocking]
             for first, second in zip(cards, cards[1:]):
                 self.assertLess(first.geometry().bottom(), second.y())
             self.assertEqual(page.bili_levels.scope.width(), page.keep_stepper.width())
+
+    def test_bili_auto_wear_medal_is_opt_in_autosaved_and_resettable(self):
+        key = 'bili_auto_wear_medal'
+        page = self.page('danmaku')
+        card = page.sections.section('bili_send')
+        switch = page.bili_auto_wear_medal
+        self.assertIs(card.grid.itemAtPosition(0, 0).widget().buddy(), switch)
+        self.assertEqual(switch.accessibleName(), '发送前自动佩戴本房粉丝牌')
+        hint = card.grid.itemAtPosition(1, 0).widget()
+        self.assertTrue(hint.isVisible())
+        for text in ('整个 B 站账号', '发送后保留', '无牌时照常发送', '换牌失败时保留输入'):
+            self.assertIn(text, hint.text())
+        self.assertIs(page.values()[key], False)
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        switch.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {key: True})
+        self.dialog.auto_save.acknowledge()
+        reopened = type(page)(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertTrue(reopened.bili_auto_wear_medal.isChecked())
+        reopened.reset()
+        self.assertIs(reopened.values()[key], False)
 
     def test_bili_danmaku_history_settings_are_searchable_and_autosave(self):
         from ddm.settings_danmaku import DanmakuSettingsPage
@@ -1956,6 +2023,44 @@ class SettingsLayoutTests(unittest.TestCase):
         self.dialog._reset_current()
         self.assertEqual(self.dialog.shortcuts()['mute'], 'M')
 
+    def test_recording_initial_values_refresh_once_before_interactive_changes(self):
+        from ddm.settings_recording import RecordingSettingsPage
+        calls = []
+
+        class ObservedPage(RecordingSettingsPage):
+            def _update_enabled(self):
+                calls.append('enabled')
+                super()._update_enabled()
+
+            def _update_codec(self):
+                calls.append('codec')
+                super()._update_codec()
+
+            def _update_choice_hints(self, *_args):
+                calls.append('hints')
+                super()._update_choice_hints()
+
+        page = ObservedPage(dict(config.DEFAULT_SETTINGS, recording_format='mkv', recording_fps=60,
+                                 recording_codec='copy', recording_segment_enabled=True,
+                                 recording_replay_storage='disk', recording_replay_scope='recorded'))
+        self.addCleanup(page.deleteLater)
+        self.assertCountEqual(calls, ['enabled', 'codec', 'hints'])
+        self.assertEqual(page.codec.currentData(), 'copy')
+        self.assertEqual(page.format.toolTip(), page.format.currentData(Qt.ToolTipRole))
+        self.assertFalse(page.replay_budget_stepper.isEnabled())
+        self.assertIs(page.segment_field.focusProxy(), page.segment_enabled)
+        self.assertIs(page.segment_stepper.focusProxy(), page.segment_minutes)
+        edits = []
+        page.settings_edited.connect(lambda: edits.append(page.values()))
+        page.segment_enabled.click()
+        self.assertFalse(page.segment_minutes.isEnabled())
+        page.replay_storage.setCurrentIndex(page.replay_storage.findData('ram'))
+        self.assertTrue(page.replay_budget_stepper.isEnabled())
+        self.assertEqual(page.replay_storage.toolTip(), page.replay_storage.currentData(Qt.ToolTipRole))
+        self.assertEqual(len(edits), 2)
+        self.assertFalse(edits[0]['recording_segment_enabled'])
+        self.assertEqual(edits[1]['recording_replay_storage'], 'ram')
+
     def test_recording_page_reuses_controls_and_preserves_codec_and_switch_contracts(self):
         from ddm.ui import SelectControl, StepperControl, ToggleSwitch
         page = self.page('recording')
@@ -2065,6 +2170,195 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(plugin_edit.text(), 'plugin-owned')
         self.assertIs(page.recording_mode_layout.itemAt(0).widget(), supplement)
 
+    def test_recording_name_buttons_keep_the_same_outline_when_selected(self):
+        from ddm.continuous_corners import SurfaceFilter
+        page = self.page('recording')
+        surface = SurfaceFilter(page)
+        for button in (*page.name_presets.values(), *page.folder_fields.values(), *page.name_fields.values()):
+            self.assertEqual(button.focusPolicy(), Qt.TabFocus)
+            for checked in (False, True):
+                state = dict(checked=checked, hover=False, focus=False)
+                normal = surface.values(button, overrides=state)
+                self.assertEqual(normal['border-radius'], f'{theme.RADIUS_MD}px')
+                self.assertEqual(normal['border'], '1px solid transparent')
+                self.assertEqual(normal['outline'], 'none')
+                hover = surface.values(button, overrides=dict(state, hover=True))
+                focus = surface.values(button, overrides=dict(state, focus=True))
+                self.assertNotEqual(hover.get('border-color'), normal.get('border-color'))
+                self.assertNotEqual(focus.get('border-color'), normal.get('border-color'))
+
+    def test_recording_folder_levels_and_filename_can_use_the_same_fields(self):
+        from ddm.recording_names import preview_name
+        from ddm.settings_recording import RecordingSettingsPage
+        page = self.page('recording')
+        for key in ('name', 'date'):
+            QTest.mouseClick(page.folder_fields[key], Qt.LeftButton)
+        self.assertEqual(page.values()['recording_name_template'], '{{name}}/{{date}}/{{default}}')
+        self.assertIn('主播名/2026-12-18/' + preview_name(''), page.name_preview.text())
+        self.assertFalse(any(button.isChecked() for button in page.name_fields.values()))
+        for key in ('date', 'title'):
+            QTest.mouseClick(page.name_fields[key], Qt.LeftButton)
+        page.folder_fields['roomid'].click()
+        self.assertFalse(page.folder_fields['time'].isEnabled())
+        self.assertTrue(page.name_fields['time'].isEnabled())
+        self.assertEqual(page.values()['recording_name_template'], '{{name}}/{{date}}/{{roomid}}/{{date}} {{title}}')
+        restored = RecordingSettingsPage(page.values())
+        self.addCleanup(restored.deleteLater)
+        self.assertTrue(restored.folder_fields['date'].isChecked())
+        self.assertTrue(restored.name_fields['date'].isChecked())
+        restored.folder_fields['date'].click()
+        self.assertTrue(restored.folder_fields['time'].isEnabled())
+        self.assertEqual(restored.values()['recording_name_template'], '{{name}}/{{roomid}}/{{date}} {{title}}')
+        restored.restore_name.click()
+        self.assertFalse(any(button.isChecked() for button in restored.folder_fields.values()))
+        self.assertEqual(restored.values()['recording_name_template'], '')
+
+    def test_recording_file_options_preview_and_persistence(self):
+        from ddm.recording_names import preview_name
+        from ddm.settings_recording import RecordingSettingsPage
+        page = self.page('recording')
+        defaults = dict(recording_name_template='', recording_segment_size_mb=0,
+                        recording_segment_by_title=False, recording_skip_title='', recording_danmaku_xml=False)
+        self.assertEqual({key: page.values()[key] for key in defaults}, defaults)
+        self.assertIn(preview_name(''), page.name_preview.text())
+        self.assertTrue(page.name_template.isHidden())
+        self.assertTrue(page.sections.section('behavior').isAncestorOf(page.danmaku_xml))
+        for key in ('time', 'name', 'date'):
+            QTest.mouseClick(page.name_fields[key], Qt.LeftButton)
+            self.assertTrue(page.name_fields[key].isChecked())
+        self.assertEqual(page.values()['recording_name_template'], '{{time}} {{name}} {{date}}')
+        QTest.mouseClick(page.name_fields['name'], Qt.LeftButton)
+        self.assertEqual(page.values()['recording_name_template'], '{{time}} {{date}}')
+        self.assertFalse(page.name_fields['name'].isChecked())
+        page.restore_name.click()
+        self.assertEqual(page.values()['recording_name_template'], '')
+        self.assertFalse(any(button.isChecked() for button in page.name_fields.values()))
+        preset = page.name_presets['{{name}}/{{date}} {{time}}']
+        QTest.mouseClick(preset, Qt.LeftButton)
+        self.assertTrue(preset.isChecked())
+        self.assertEqual(page.name_template.text(), '{{name}}/{{date}} {{time}}')
+        self.assertTrue(page.folder_fields['name'].isChecked())
+        self.assertFalse(page.name_fields['name'].isChecked())
+        self.assertTrue(page.name_fields['date'].isChecked())
+        page.name_fields['title'].click()
+        self.assertFalse(preset.isChecked())
+        self.assertEqual(page.name_template.text(), '{{name}}/{{date}} {{time}} {{title}}')
+        page.edit_name.click()
+        self.assertFalse(page.name_template.isHidden())
+        template = '{{name}}/{{date}}/{{time}} {{title}}-{{seq}}'
+        page.name_template.setText(template)
+        page.format.setCurrentIndex(page.format.findData('mkv'))
+        self.assertIn(preview_name(template, 'mkv'), page.name_preview.text())
+        self.assertTrue(preset.toolTip().endswith('.mkv'))
+        page.name_template.setText('{{mystery}}')
+        self.assertIn('mystery', page.name_preview.text())
+        self.assertEqual(page.values()['recording_name_template'], template)
+        page.name_template.setText(template)
+        page.segment_enabled.setChecked(False)
+        self.assertFalse(page.segment_size_enabled.isChecked())
+        self.assertFalse(page.segment_size_mb.isEnabled())
+        page.segment_size_enabled.click()
+        self.assertEqual(page.segment_size_mb.value(), 1024)
+        self.assertTrue(page.segment_size_mb.isEnabled())
+        edits = []
+        page.settings_edited.connect(lambda: edits.append(page.values()))
+        page.segment_size_mb.setValue(4096)
+        page.segment_by_title.click()
+        page.skip_title.setText('重播、挂机')
+        page.danmaku_xml.click()
+        self.assertEqual(len(edits), 4)
+        expected = dict(recording_name_template=template, recording_segment_size_mb=4096,
+                        recording_segment_by_title=True, recording_skip_title='重播、挂机', recording_danmaku_xml=True)
+        self.assertEqual({key: edits[-1][key] for key in expected}, expected)
+        restored = RecordingSettingsPage(page.values())
+        self.addCleanup(restored.deleteLater)
+        self.assertEqual(restored.values(), page.values())
+        self.assertTrue(restored.name_fields['seq'].isChecked())
+        self.assertTrue(restored.danmaku_xml.isChecked())
+        self.assertTrue(restored.segment_size_enabled.isChecked())
+        restored.segment_enabled.click()
+        self.assertTrue(restored.segment_minutes.isEnabled())
+        self.assertEqual(restored.values()['recording_segment_size_mb'], 4096)
+        restored.segment_size_enabled.click()
+        self.assertEqual(restored.values()['recording_segment_size_mb'], 0)
+        self.assertTrue(restored.segment_minutes.isEnabled())
+        restored.segment_size_enabled.click()
+        self.assertEqual(restored.values()['recording_segment_size_mb'], 4096)
+        page.recording_enabled.setChecked(False)
+        self.assertFalse(page.segment_size_enabled.isEnabled())
+        self.assertFalse(page.segment_size_mb.isEnabled())
+        self.assertFalse(page.file_options.isEnabled())
+        self.assertFalse(page.danmaku_xml.isEnabled())
+        page.reset()
+        self.assertEqual({key: page.values()[key] for key in defaults}, defaults)
+        self.assertTrue(page.file_options.isEnabled())
+
+    def test_recording_restore_hidden_literal_template_triggers_save(self):
+        page = self.page('recording')
+        page.name_template.setText('节目/固定名')
+        self.assertTrue(page.name_template.isHidden())
+        requests = []
+        self.dialog.auto_save.requested.connect(requests.append)
+        self.dialog.auto_save.start()
+        try:
+            page.restore_name.click()
+            QTest.qWait(self.dialog.auto_save.timer.interval() + 100)
+            self.assertEqual([r['settings'] for r in requests], [{'recording_name_template': ''}])
+        finally:
+            self.dialog.auto_save.stop()
+
+    def test_recording_file_options_save_only_valid_edits(self):
+        page = self.page('recording')
+        requests = []
+        self.dialog.auto_save.requested.connect(requests.append)
+        self.dialog.auto_save.start()
+        try:
+            page.folder_fields['name'].click()
+            page.name_fields['name'].click()
+            page.name_fields['date'].click()
+            page.segment_size_enabled.click()
+            page.skip_title.setText('休息')
+            page.segment_by_title.click()
+            page.danmaku_xml.click()
+            self.dialog.auto_save.flush()
+            self.assertEqual(requests[-1]['settings'], {
+                'recording_name_template': '{{name}}/{{name}} {{date}}', 'recording_segment_size_mb': 1024,
+                'recording_skip_title': '休息', 'recording_segment_by_title': True, 'recording_danmaku_xml': True})
+            self.dialog.auto_save.acknowledge()
+            page.name_template.setText('../{{name}}')
+            page.danmaku_xml.click()
+            self.dialog.auto_save.flush()
+            self.assertEqual(requests[-1]['settings'], {'recording_danmaku_xml': False})
+        finally:
+            self.dialog.auto_save.stop()
+
+    def test_recording_directory_default_open_restore_and_replay_only(self):
+        from ddm.settings_recording import RecordingSettingsPage
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / 'recordings'
+        self.enterContext(patch('ddm.settings_recording.default_recording_directory', return_value=folder))
+        page = RecordingSettingsPage({'recording_enabled': False, 'recording_replay_enabled': True})
+        self.addCleanup(page.deleteLater)
+        self.assertEqual(page.directory.placeholderText(), str(folder))
+        self.assertEqual(page.directory.toolTip(), str(folder))
+        self.assertEqual(page.values()['recording_dir'], '')
+        self.assertFalse(page.restore_directory_button.isEnabled())
+        with patch('ddm.settings_recording.QDesktopServices.openUrl', return_value=True) as opened:
+            page.open_directory_button.click()
+            self.assertIn('自动创建', page.directory_hint.text())
+            self.assertFalse(folder.exists())
+            opened.assert_not_called()
+            page.directory.setText(str(folder.parent))
+            page.open_directory_button.click()
+            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), folder.parent)
+            page.restore_directory_button.click()
+            self.assertEqual(page.values()['recording_dir'], '')
+            self.assertEqual(page.directory.toolTip(), str(folder))
+            folder.mkdir()
+            page.open_directory_button.click()
+            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), folder)
+        page._load({'recording_enabled': False, 'recording_replay_enabled': False})
+        self.assertFalse(page.open_directory_button.isEnabled())
+
     def test_directory_picker_keeps_session_choices_and_cancel_does_not_change_path(self):
         from PySide6.QtWidgets import QMenu
         from ddm.settings_recording import RecordingSettingsPage
@@ -2126,6 +2420,7 @@ class SettingsLayoutTests(unittest.TestCase):
             for font_size in (13, 20):
                 theme.configure_appearance({'appearance_font_size': font_size})
                 theme.apply('dark')
+                self.dialog.setStyleSheet(theme.qss())
                 for width in (1200, 760):
                     self.dialog.resize(width, 850)
                     settle()
@@ -2143,6 +2438,20 @@ class SettingsLayoutTests(unittest.TestCase):
                     lefts = [control.mapTo(recording, QPoint()).x() for control in
                              (page.format, page.codec, page.encoder, page.bitrate_stepper, page.fps)]
                     self.assertTrue(page.sections.section('behavior').isAncestorOf(page.segment_stepper))
+                    behavior = page.sections.section('behavior')
+                    self.assertTrue(behavior.isAncestorOf(page.danmaku_xml))
+                    self.assertLess(page.danmaku_xml.y(), page.segment_field.y())
+                    self.assertTrue(behavior.isAncestorOf(page.segment_size_mb))
+                    self.assertLess(page.segment_field.geometry().bottom(), page.segment_size_field.y())
+                    for upper, lower in ((page.segment_enabled, page.segment_size_enabled),
+                                         (page.segment_stepper, page.segment_size_stepper)):
+                        self.assertEqual(upper.mapTo(behavior, QPoint()).x(), lower.mapTo(behavior, QPoint()).x())
+                    for control in (*page.name_presets.values(), *page.name_fields.values(), *page.folder_fields.values(),
+                                    page.edit_name, page.restore_name, page.skip_title,
+                                    page.segment_by_title, page.name_preview):
+                        self.assertTrue(page.file_options.rect().contains(
+                            control.mapTo(page.file_options, control.rect().bottomRight())), control.accessibleName())
+                        self.assertGreater(control.width(), 0)
                     self.assertEqual(len(set(lefts)), 1, 'Keep the input column aligned beside external units')
                     labels = {label.text() for label in page.findChildren(QLabel)}
                     self.assertTrue({'kbps', 'fps', '分钟', 'MB'}.issubset(labels))
@@ -2153,6 +2462,30 @@ class SettingsLayoutTests(unittest.TestCase):
                     if output:
                         Path(output).mkdir(parents=True, exist_ok=True)
                         self.dialog.grab().save(str(Path(output) / f'recording-{font_size}-{width}.png'))
+                        page.file_options.grab().save(str(Path(output) / f'recording-files-{font_size}-{width}.png'))
+                        behavior.grab().save(str(Path(output) / f'recording-behavior-{font_size}-{width}.png'))
+                    page.folder_fields['name'].click()
+                    page.folder_fields['date'].click()
+                    page.name_fields['time'].click()
+                    page.name_fields['title'].click()
+                    page.segment_size_enabled.click()
+                    settle()
+                    if output:
+                        page.file_options.grab().save(str(Path(output) / f'recording-selected-{font_size}-{width}.png'))
+                        behavior.grab().save(str(Path(output) / f'recording-segments-{font_size}-{width}.png'))
+                    page.segment_size_enabled.click()
+                    page.edit_name.click()
+                    settle()
+                    self.assertTrue(page.name_template.isVisible())
+                    for button in page.name_fields.values():
+                        self.assertLess(button.geometry().bottom(), page.name_template.y())
+                    self.assertLess(page.name_template.mapTo(page.file_options, page.name_template.rect().bottomRight()).y(),
+                                    page.segment_by_title.mapTo(page.file_options, QPoint()).y())
+                    if output:
+                        page.file_options.grab().save(str(Path(output) / f'recording-edit-{font_size}-{width}.png'))
+                    page.edit_name.click()
+                    page.restore_name.click()
+                    settle()
         finally:
             theme.configure_appearance({'appearance_font_size': 13})
             theme.apply('dark')
@@ -2216,6 +2549,42 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertNotIn('reload', dict(editor.preview.rows()))
             self.assertTrue(all(any(row is full for full in editor._choices) for row in editor.preview.choices))
             self.assertFalse(group.checks['reload'].isChecked())
+
+    def test_menu_group_toggle_paints_only_the_settled_rows(self):
+        from PySide6.QtCore import QObject
+        page = self.page('tray')
+        editor = page.tile_menu
+        group = editor.categories.groups['播放与画质']
+        following = editor.categories.groups['声音']
+        # A short preview lets the expanding switches determine the card height.
+        editor.set_choices([dict(row, enabled=row['id'] == 'quality') for row in editor.values()])
+        settle()
+        before = page.values()
+
+        def positions():
+            return tuple(widget.mapTo(editor, QPoint()).y() for widget in (group.header, following))
+
+        frames = []
+
+        class Watch(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Paint:
+                    frames.append(positions())
+                return False
+
+        watch = Watch()
+        group.header.installEventFilter(watch)
+        for expanded in (True, False):
+            initial = positions()
+            frames.clear()
+            QTest.mouseClick(group.header, Qt.LeftButton)
+            first = positions()
+            settle()
+            self.assertEqual(group.body.isVisible(), expanded)
+            self.assertEqual(positions()[0], initial[0])
+            self.assertEqual(first, positions())
+            self.assertTrue(set(frames) <= {initial, positions()}, frames)
+            self.assertEqual(page.values(), before)
 
     def test_tray_cards_and_menu_controls_fit_narrow_wide_and_large_fonts(self):
         from ddm.dialogs import TraySettingsPage

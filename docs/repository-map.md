@@ -1,6 +1,6 @@
 # 仓库文件分类清单
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-17 ｜ 读者：维护者
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-12-29 ｜ 读者：维护者
 
 ## 本页用法
 
@@ -47,6 +47,9 @@
 - `docs/features/picture-in-picture.md`
 - `docs/features/bili-intimacy-tasks.md`
 - `docs/development/ui-components.md`
+- `docs/development/ui-contribution.md`
+- `docs/development/ui-gallery.md`
+- `docs/features/interface-design.md`
 
 ### 应用图标图稿
 
@@ -384,6 +387,11 @@
 - `dev/selfcheck_quality.py`
 - `dev/selfcheck_readme.py`
 - `dev/selfcheck_recording.py`
+- `dev/selfcheck_recording_history.py`
+- `dev/selfcheck_recording_history_ui.py`
+- `dev/selfcheck_recording_names.py`
+- `dev/selfcheck_recording_segments.py`
+- `dev/selfcheck_recording_xml.py`
 - `dev/selfcheck_recording_service.py`
 - `dev/selfcheck_recording_schedule.py`
 - `dev/selfcheck_recording_plugin_settings.py`
@@ -407,6 +415,10 @@
 - `dev/selfcheck_room_status.py`
 - `dev/selfcheck_live_elapsed.py`
 - `dev/selfcheck_room_status_controller.py`
+- `dev/selfcheck_room_info_rail.py`
+- `dev/selfcheck_room_audience.py`
+- `dev/selfcheck_room_medals.py`
+- `dev/selfcheck_room_medal_ui.py`
 - `dev/selfcheck_room_images.py`
 - `dev/selfcheck_search.py`
 - `dev/selfcheck_settings_status.py`
@@ -688,6 +700,7 @@
 - `docs/releases/RELEASE-v1.1.5.md`
 - `docs/releases/RELEASE-v1.1.6.md`
 - `docs/releases/RELEASE-v1.1.7.md`
+- `docs/releases/RELEASE-v1.1.8.md`
 - `docs/releases/next-notes.md`
 - `docs/releases/next-review.md`
 
@@ -780,12 +793,36 @@
 - `docs/bug-cases.md`
 - `docs/features/customization-plan.md`
 - `docs/online-updates.md`
+- `docs/assets/screenshots/design-atlas-actions.png`
+- `docs/assets/screenshots/design-atlas-advanced.png`
+- `docs/assets/screenshots/design-atlas-feedback.png`
+- `docs/assets/screenshots/design-atlas-pages.png`
+- `docs/assets/screenshots/design-atlas-search.png`
+- `docs/assets/screenshots/design-atlas-select.png`
+- `docs/assets/screenshots/design-compare-header.png`
+- `docs/assets/screenshots/design-compare-identity.png`
+- `docs/assets/screenshots/design-compare-layout.png`
+- `docs/assets/screenshots/design-controls.png`
+- `docs/assets/screenshots/design-glass-settings.png`
+- `docs/assets/screenshots/design-media-card.png`
+- `docs/assets/screenshots/design-motion-buttons.gif`
+- `docs/assets/screenshots/design-motion-controls.gif`
+- `docs/assets/screenshots/design-motion-pages.gif`
+- `docs/assets/screenshots/design-radar-before.png`
+- `docs/assets/screenshots/design-radar-dark.png`
+- `docs/assets/screenshots/design-radar-light.png`
+- `docs/assets/screenshots/design-radar-narrow.png`
+- `docs/assets/screenshots/design-rec-controls.png`
+- `docs/assets/screenshots/design-rec-plate.png`
+- `docs/assets/screenshots/design-switch.png`
 - `docs/assets/screenshots/overview1_Landscape_mode.png`
 - `docs/assets/screenshots/overview1_Portrait_Mode.png`
 - `docs/assets/screenshots/overview2_Landscape_mode.png`
 - `docs/assets/screenshots/overview2_Portrait_Mode.png`
 - `docs/assets/screenshots/overview4_Landscape_mode.png`
 - `docs/assets/screenshots/overview5_Landscape_mode.png`
+- `docs/assets/screenshots/tile-reconnect-after.png`
+- `docs/assets/screenshots/tile-reconnect-before.png`
 - `docs/plugins.md`
 - `docs/repository-map.md`
 - `docs/features/resize-performance.md`
@@ -848,3 +885,5 @@
 原位添加：`room_add_panel.py` 管统一的展开式添加面板、焦点与定位，不替换搜索或关注区域，保持画面墙布局；`room_add_input.py` 管行号校验和去重；RoomCatalog 持有目标格、查询工厂与完成回调，复用原解析器。
 
 关注导入：`follow_import_ui.py` 负责紧凑平台入口、溢出菜单、圆角外壳和响应式单／双列绘制；`room_dialogs.py` 持有关注数据、排序／隐藏条件、勾选、文件夹归类、分批填充和头像请求，源顺序独立于显示顺序；`account_dialog.py` 保留唯一平台状态、页面缓存与任务生命周期。
+
+B 站批量查询受限时，`bili_follow_selection.py` 根据导入页当前勾选项串行识别并回填，复用 `bili.py` 的单人查询、共享冷却及 `bili_follow_cache.py` 的账号缓存。

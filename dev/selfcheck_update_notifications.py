@@ -202,15 +202,20 @@ def main():
             dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
             assert not dialog.nav.item(SettingsDialog.PAGE_INDEX['plugins']).data(Qt.UserRole + 1)
             assert dialog._plugin_update_dot.isHidden()
+            assert not dialog.plugin_page.store_page.buttons
+            with patch.object(dialog.plugin_page.store_page, 'open_catalog'):
+                dialog.show()
+                dialog.plugin_page.tabs.setCurrentIndex(1)
+                app.processEvents()
             assert dialog.plugin_page.store_page.buttons['fixture_update']._update_dot.isHidden()
             assert dialog.plugin_page.store_page.buttons['fixture_update'].property('storeEnabled')
             dialog.reject()
         plugins_window.close()
         closing = app_module.MainWindow([], [], state={'plugins_enabled': [], 'settings': {'auto_update': True, 'close_behavior': 'exit'}})
         started = threading.Event()
-        def pending(*args):
+        def pending(*args, cancelled):
             started.set()
-            while not closing._startup_update_task.isInterruptionRequested():
+            while not cancelled():
                 time.sleep(0.01)
             return offer
         with patch.object(online, 'app_release', side_effect=pending):

@@ -95,7 +95,8 @@ class SettingsProbe(Probe):
                         # Protocol names only; never record settings or input text.
                         kind = args[0].get('kind')
                         if kind in ('open', 'host-page', 'host-ready', 'host-attached',
-                                    'host-shown', 'host-state'):
+                                    'host-shown', 'host-state', 'host-cancel', 'host-flush',
+                                    'host-flushed', 'host-detached', 'result'):
                             fields['message'] = kind
                     self.write('settings-call', function=label, duration_ms=round(elapsed, 3),
                                functions=profile_functions(profile) if profile is not None else [],
@@ -159,6 +160,10 @@ def install(role):
                            (SettingsProcess, ('open', '_open_pending', '_read'))):
             for name in names:
                 probe.wrap(cls, name)
+        probe.wrap(SettingsHost, '_present_page', trace_each=True)
+        probe.wrap(SettingsDialog, 'stage_editor')
+        probe.wrap(SettingsHost, 'close', trace_each=True)
+        probe.wrap(SettingsProcess, 'dismiss', trace_each=True)
         probe.wrap(PluginSettingsPage, '_installed_selection_changed', trace_each=True)
         probe.wrap(PluginSettingsPage, '_filter_installed', trace_each=True)
         probe.wrap(PluginCardLayout, 'setGeometry')

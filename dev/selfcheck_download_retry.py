@@ -117,6 +117,25 @@ def app_mirror_checks():
             return [c.args[0] for c in client.get.call_args_list]
 
         assert fetch([Response([payload])]) == [offer['url']]
+        preferred = dict(offer, _prefer_mirror=True)
+        states = []
+        sample = DownloadSample(report=states.append)
+        assert fetch([redirect(), mirror(payload)], preferred, progress=sample) == [gateway + name, cdn]
+        assert states[0]['received'] == 0 and {state['source'] for state in states} == {'城通'}
+        assert '城通' in progress_text(states[0])
+        missing = Response([])
+        missing.status_code = 404
+        for replies, urls in (([missing], [gateway + name]),
+                              ([redirect(), mirror(b'x' * len(payload))], [gateway + name, cdn])):
+            states.clear()
+            assert fetch([*replies, online.requests.ConnectTimeout(), Response([payload])],
+                         preferred, progress=sample) == [*urls, offer['url'], offer['url']]
+            assert states[-1]['source'] == 'GitHub'
+        expect_error(InterruptedError, lambda: fetch([redirect()], preferred,
+                                                     cancelled=lambda: client.get.call_count == 1))
+        assert [call.args[0] for call in client.get.call_args_list] == [gateway + name]
+        assert target.read_bytes() == payload and not target.with_suffix('.zip.part').exists()
+
         for filename in (name, 'DDMonitorCE-v1.1.3-r0-to-v1.1.4-r0-delta.zip'):
             asset = dict(offer, url=github + filename, name=filename)
             for error in (online.requests.ConnectTimeout(), online.requests.HTTPError()):

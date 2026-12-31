@@ -3,6 +3,7 @@ from pathlib import Path
 import time
 
 from .recording import RecordingSession, ffmpeg_path
+from .recording_output import recording_directory
 from .recording_session import BackgroundRecordingSource
 
 
@@ -25,7 +26,7 @@ class RecordingService:
 
     def options(self):
         host = self._host()
-        return {'directory': str(host.settings.get('recording_dir') or ''),
+        return {'directory': recording_directory(host.settings),
                 'ffmpeg': ffmpeg_path(host.settings),
                 'pending_outputs': [str(result.resolve()) for _process, result, _parts, _full
                                     in host.recorder.exports]}

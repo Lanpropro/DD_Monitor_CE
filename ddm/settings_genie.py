@@ -1,7 +1,7 @@
 """设置窗口与侧栏设置按钮之间的轻量神灯动效。"""
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QEasingCurve, QTimeLine, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QEasingCurve, QTimeLine, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -203,6 +203,9 @@ def sheet_strips(t, origin, target, picture, scale, **shape):
 
 
 class SettingsGenie(QObject):
+    motionStarted = Signal(int)
+    restored = Signal()
+
     @staticmethod
     def after_close(callback):
         sheet = _Sheet.active
@@ -217,7 +220,9 @@ class SettingsGenie(QObject):
         if center and dialog.updatesEnabled() and dialog.property('settings_panel_motion') and motion.enabled():
             origin = QPoint(*center)
             if dialog.screen().geometry().contains(origin):
-                dialog.installEventFilter(cls(dialog, origin, started))
+                genie = cls(dialog, origin, started)
+                dialog.installEventFilter(genie)
+                return genie
 
     def __init__(self, dialog, origin, started):
         super().__init__(dialog)
@@ -273,6 +278,7 @@ class SettingsGenie(QObject):
                 duration = max(148, min(220, 332 - elapsed))
                 duration = max(1, round(duration * motion_profile.value('genie') / 220))
                 self.opening.play(0., 1., duration=duration)
+                self.motionStarted.emit(duration)
         finally:
             if self.opening is None:
                 self._restore()
@@ -287,6 +293,8 @@ class SettingsGenie(QObject):
         if self.opening is not None:
             self.opening.finish()
             self.opening = None
+        if dialog.isVisible():
+            self.restored.emit()
 
     def _close(self):
         # Capture while the controls are available. Start motion only on Hide.
@@ -307,15 +315,14 @@ class SettingsGenie(QObject):
                     self.closing = None
 
     def eventFilter(self, dialog, event):
-        if (self._input_filter_installed
-                and isinstance(dialog, QWidget)
-                and (dialog is self.parent() or self.parent().isAncestorOf(dialog))
-                and event.type() in (QEvent.Wheel, QEvent.MouseButtonPress,
-                                     QEvent.MouseButtonDblClick)):
+        kind = event.type()
+        if (kind in (QEvent.Wheel, QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
+                and self._input_filter_installed and isinstance(dialog, QWidget)
+                and (dialog is self.parent() or self.parent().isAncestorOf(dialog))):
             self._restore()
-        if dialog is not self.parent():
+        if kind not in (QEvent.Show, QEvent.Hide) or dialog is not self.parent():
             return False
-        if event.type() == QEvent.Show and not event.spontaneous():
+        if kind == QEvent.Show and not event.spontaneous():
             if _Sheet.active is not None:
                 _Sheet.active.finish()
             # grab() renders the controls itself. Avoid another full native paint
@@ -325,7 +332,7 @@ class SettingsGenie(QObject):
             # A first click can arrive before the queued snapshot is captured.
             self._watch_opening_input()
             QTimer.singleShot(0, self, self._open)
-        elif event.type() == QEvent.Hide and not event.spontaneous():
+        elif kind == QEvent.Hide and not event.spontaneous():
             self._unwatch_opening_input()
             dialog.aboutToFinish.disconnect(self._close)
             dialog.removeEventFilter(self)

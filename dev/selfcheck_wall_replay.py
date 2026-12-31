@@ -34,6 +34,75 @@ class WallReplayTests(unittest.TestCase):
             QTest.qWait(25)
         self.assertTrue(predicate(), detail())
 
+    def test_fast_replay_stalled_one_fragment_behind_live(self):
+        from ddm.wall_replay_view import TileReplayView
+
+        window = self.window_with_live_rooms()
+        tile = window.wall.tiles[0]
+        now = time.time()
+        snapshot = ReplayTimeline((ReplayClip('a', 20.82, now - 2), ReplayClip('b', 2, now)))
+        view = TileReplayView(tile, snapshot, [], 60, ffmpeg_path(), None, parent=window.wall_replay)
+        self.addCleanup(view.stop)
+        view.start()
+        view._media = snapshot
+        view._playlist = Mock(live=True, timeline=snapshot)
+        main = Mock(state='playing', paused=False, play_session='live')
+        main._prop.side_effect = range(50)
+        self.enterContext(patch.dict(window.players, {tile: main}))
+        timing = self.enterContext(patch.object(view.player, 'playback_timing', return_value=(20.568, 20.79)))
+        flags = {'paused-for-cache': True}
+        self.enterContext(patch.object(view.player, '_prop', side_effect=lambda key, default=None: flags.get(key, default)))
+
+        def stays_in_history():
+            view.update_position()
+            view.update_position()
+            self.assertTrue(view.in_history)
+
+        stays_in_history()  # Normal speed.
+        view._set_speed(2)
+        view.player.paused = True
+        stays_in_history()
+        view.player.paused = False
+        with patch.object(view.slider, 'isSliderDown', return_value=True):
+            stays_in_history()
+        with patch.object(view, '_playlist', None):
+            stays_in_history()  # Standalone recording parts must continue in order.
+        with patch.dict(tile.room, live=False):
+            stays_in_history()
+        with patch.object(main, 'state', 'loading'):
+            stays_in_history()
+        with patch.object(main, 'paused', True):
+            stays_in_history()
+        with patch.dict(flags, seeking=True):
+            stays_in_history()
+        with patch.dict(flags, {'paused-for-cache': False}):
+            stays_in_history()
+        timing.return_value = (18.568, 18.79)
+        stays_in_history()  # End of an older fragment.
+        timing.return_value = (20.568, 22.79)
+        stays_in_history()  # Still playable within the current fragment.
+        timing.return_value = (20.568, 18.79)
+        stays_in_history()  # Stale duration.
+        timing.return_value = (21.35, 21.57)
+        stays_in_history()  # A short read in the middle of a fragment.
+        # The playlist and mpv clocks can differ by a few tenths of a second.
+        for end in (snapshot.end, snapshot.offsets[-1]):
+            with self.subTest(end=end), patch.object(view, '_return_to_live') as go_live:
+                timing.return_value = (end - .534, end - .32)
+                view.update_position()
+                go_live.assert_not_called()
+                view.update_position()
+                go_live.assert_called_once_with()
+        timing.return_value = (20.568, 20.79)
+        main._prop.side_effect = [50, 50, 50.1, 50.2]
+        stays_in_history()  # Live player has stopped advancing too.
+        timing.return_value = (20.67, 20.79)
+        view.update_position()
+        self.assertTrue(view.in_history)  # Position is still advancing.
+        view.update_position()
+        self.assertFalse(view.in_history)
+        self.assertEqual(view.speed_button.text(), '1×')
+
     def test_replay_speed_is_local_and_returns_to_live_at_the_edge(self):
         from ddm.wall_replay_view import TileReplayView
 
@@ -523,6 +592,8 @@ class WallReplayTests(unittest.TestCase):
     def test_manual_clip_updates_scissors_and_history_without_popup(self):
         from ddm.recording_memory_capture import Capture
 
+        default_folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'recordings'
+        self.enterContext(patch('ddm.recording_output.default_recording_directory', return_value=default_folder))
         window = self.window([dict(room_id='1', live=True)], offscreen=True, layout_id='1x1')
         tile = window.wall.tiles[0]
         tile.stream_url = 'http://127.0.0.1/live.flv'
@@ -538,9 +609,9 @@ class WallReplayTests(unittest.TestCase):
             history = window.sidebar.notification_button.center.entries
             button.click()
             self.assertTrue(feedback.isVisible())
-            self.assertIn('录像目录', feedback.text)
+            self.assertIn('正在缓存', feedback.text)
             self.assertEqual(button.export_state, 'idle')
-            self.assertIn('录像目录', history[-1].message)
+            self.assertIn('正在缓存', history[-1].message)
             self.assertFalse(getattr(window, '_notices', []))
             self.assertFalse(memory.exports)
             window.settings['recording_dir'] = self.enterContext(tempfile.TemporaryDirectory())
@@ -619,14 +690,16 @@ class WallReplayTests(unittest.TestCase):
             labels = dict(first.plugin_actions)
             self.assertIn('开启即时回放缓存', labels)
             self.assertFalse(any(label.startswith('保存最近') for label in labels))
-            with patch.object(window, 'open_settings', return_value=False) as settings:
-                window._start_replay(first)
-                settings.assert_called_once_with('recording')
-                self.assertFalse(memory.manual)
-            window.settings['recording_dir'] = self.enterContext(tempfile.TemporaryDirectory())
             window.settings['recording_enabled'] = False
             window._sync_recording_switch()
-            first.recording_button.click()
+            default_folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'recordings'
+            with patch('ddm.recording_output.default_recording_directory', return_value=default_folder), \
+                    patch.object(window, 'open_settings', return_value=False) as settings:
+                first.recording_button.click()
+                settings.assert_not_called()
+            self.assertIn('1', memory.manual)
+            self.assertFalse(default_folder.exists())
+            window.settings['recording_dir'] = self.enterContext(tempfile.TemporaryDirectory())
             self.assertTrue(first.save_clip_button.isVisible())
             window._fill_plugin_menu(first)
             save_recent = dict(first.plugin_actions)['保存最近约 3 分钟']
@@ -754,8 +827,10 @@ class WallReplayTests(unittest.TestCase):
         self.addCleanup(stopped.set)
         if self.app.platformName() != 'windows':
             self.enterContext(patch.object(TilePlayer, 'bind', bind))
+        default_folder = folder / 'recordings'
+        self.enterContext(patch('ddm.recording_output.default_recording_directory', return_value=default_folder))
         window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True, layout_id='1x1')
-        window.settings.update(recording_dir=str(folder), recording_replay_minutes=1,
+        window.settings.update(recording_dir='', recording_replay_minutes=1,
                                streamer_defaults={'1': dict(monitor_live=True, auto_cache='both', instant_minutes=4)})
         tile = window.wall.tiles[0]
         wall = window.wall_replay
@@ -768,7 +843,10 @@ class WallReplayTests(unittest.TestCase):
         self.wait_for(lambda: '1' in wall.memory.caches, detail=lambda: (live.state, wall.memory.failed))
         capture = wall.memory.caches['1'].capture
         self.assertEqual(capture.buffer._duration, 240)
-        window._start_replay(tile)
+        with patch.object(window, 'open_settings', return_value=False) as settings:
+            window._start_replay(tile)
+            settings.assert_not_called()
+        self.assertFalse(default_folder.exists())
         window.settings['streamer_defaults'].clear()
         window._sync_replay_scope()
         wall.configure({'1': 4})
@@ -816,8 +894,8 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(wall.memory.save(tile))
         wall.configure({})
         self.assertFalse(wall.memory.caches)
-        self.wait_for(lambda: list((folder / 'replays').glob('*.mp4')))
-        saved, = (folder / 'replays').glob('*.mp4')
+        self.wait_for(lambda: list((default_folder / 'replays').glob('*.mp4')))
+        saved, = (default_folder / 'replays').glob('*.mp4')
         subprocess.run([executable, '-v', 'error', '-xerror', '-i', str(saved), '-f', 'null', '-'],
                        check=True, timeout=10)
         self.wait_for(lambda: capture.ended)

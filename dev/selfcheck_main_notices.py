@@ -17,8 +17,8 @@ sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 runpy.run_path(str(ROOT / 'main.py'), run_name='bootstrap')
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, Qt
-from PySide6.QtGui import QContextMenuEvent, QKeySequence, QPixmap, QColor
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QContextMenuEvent, QEnterEvent, QKeySequence, QPixmap, QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMenu, QPushButton, QWidget, QLineEdit
 from ddm import motion, theme
@@ -1276,8 +1276,14 @@ class MainNoticesTests(unittest.TestCase):
                         manager._poll()
                         self.assertEqual(messages, ['主播甲 开始录制'])
                         center = window.sidebar.notification_button.center
-                        self.assertEqual([entry.message for entry in center.entries], messages)
+                        folder = Path(directory).resolve()
+                        self.assertEqual([entry.message for entry in center.entries],
+                                         [f'主播甲 开始录制，保存到 {folder}'])
                         self.assertEqual(len(window._notices), 1)
+                        self.assertEqual(window._result_notice.action.text(), '打开文件夹')
+                        with patch('PySide6.QtGui.QDesktopServices.openUrl', return_value=True) as opened:
+                            center.entries[0].callback()
+                            self.assertEqual(Path(opened.call_args.args[0].toLocalFile()), folder)
                         session = manager.sessions[tile]
                         session.close_chunk()
                         session.retry_at = 0.001
@@ -1286,6 +1292,50 @@ class MainNoticesTests(unittest.TestCase):
                 finally:
                     manager.sessions.clear()
                     manager.timer.stop()
+
+    def test_interrupted_recordings_show_once_after_window_opens(self):
+        from ddm.recording_history import RecordingHistory
+        from ddm.recording_history_page import RecordingHistoryPage
+        from ddm.recording_session import _Session
+        from selfcheck_recording import FakeTile
+        folder = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        path = folder / 'history.json'
+        data = RecordingHistory(path)
+        for room_id in ('101', '102'):
+            session = _Session(FakeTile('主播', room_id, 'local'), {}, True, folder)
+            session.active_pattern = folder / '主播_1700000000000000000_1_%05d.mp4'
+            data.track(session)
+        data.start_failed({'room_id': '103'}, '未开始录制')
+        data.close()
+        with patch('ddm.recording.RecordingHistory', side_effect=lambda _: RecordingHistory(path)):
+            window = self.window([])
+        self.wait_for_events(100)
+        notice = window._result_notice
+        self.assertTrue(notice.isVisible())
+        self.assertEqual(notice.action.text(), '查看录制历史')
+        center = window.sidebar.notification_button.center
+        self.assertIn('2 条录制异常', center.entries[-1].message)
+        self.assertEqual(center.entries[-1].kind, 'warning')
+        dialog = window._create_settings_dialog()
+        dialog.show()
+        with patch.object(window, '_local_settings_dialog', dialog, create=True):
+            QTest.mouseClick(notice.action, Qt.LeftButton)
+            self.wait_for_events(100)
+            self.assertEqual(dialog.nav.currentRow(), dialog.PAGE_INDEX['recording'])
+            history = dialog.recording_page.history_page
+            self.assertIsInstance(history, RecordingHistoryPage)
+            self.assertTrue(history.isVisible() and not history.isWindow())
+            self.assertEqual(history._current()['room_id'], '102')
+            history.back_button.click()
+            self.assertFalse(history.isVisible())
+            center.entries[-1].callback()
+            self.assertTrue(history.isVisible())
+        dialog.reject()
+        window.hide()
+        window.show()
+        self.wait_for_events(100)
+        self.assertEqual(sum('录制异常' in entry.message for entry in center.entries), 1)
+        self.assertFalse(window.recorder.history.startup_ids)
 
     def test_recording_status_has_no_unrelated_browser_action(self):
         room = {'room_id': '1001', 'uname': '主播甲'}
@@ -2651,6 +2701,113 @@ class MainNoticesTests(unittest.TestCase):
         show_result(owner, '普通提示')
         self.assertTrue(owner._result_notice.action.isHidden())
         self.assertEqual(owner._result_notice.category.text(), '操作提示')
+
+    def test_banner_countdown_tracks_close_timer_and_reuse(self):
+        from ddm.online_ui import ResultNotice
+        owner = QWidget()
+        owner.resize(1000, 700)
+        owner.show()
+        self.addCleanup(owner.close)
+        notice = ResultNotice(owner)
+        notice.show_message('通知内容')
+        bar = notice._countdown
+        self.assertTrue(bar.isVisible())
+        self.assertTrue(bar.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertEqual(bar.maximum(), 3000)
+        self.assertGreater(bar.value(), 2500)
+        self.assertEqual(bar.y() + bar.height(), notice.height() - 5)
+        with patch.object(notice.timer, 'remainingTime', return_value=1500):
+            notice._countdown_tick.timeout.emit()
+            image = bar.grab().toImage()
+            y = image.height() // 2
+            accent = theme.qcolor(theme.ACCENT).name()
+            self.assertEqual(image.pixelColor(image.width() // 4, y).name(), accent)
+            self.assertNotEqual(image.pixelColor(3 * image.width() // 4, y).name(), accent)
+        size = notice.size()
+        notice.show_message('通知内容', persistent=True)
+        self.assertEqual(notice.size(), size)
+        self.assertTrue(bar.isHidden())
+        self.assertFalse(notice._countdown_tick.isActive())
+        notice.show_message('提醒', kind='warning')
+        self.assertEqual(bar.maximum(), 6000)
+        self.assertGreater(bar.value(), 5500)
+        notice.timer.timeout.emit()
+        self.assertTrue(bar.isHidden())
+        self.assertFalse(notice._countdown_tick.isActive())
+
+    def test_hover_freezes_countdown_and_resumes_only_remaining_time(self):
+        from ddm.online_ui import ResultNotice
+        owner = QWidget()
+        owner.move(-10000, -10000)
+        owner.show()
+        self.addCleanup(owner.close)
+        notice = ResultNotice(owner)
+        notice.show_message('文件', file_path='example.mp4')
+        bar = notice._countdown
+
+        def enter():
+            point = QPointF(notice.rect().center())
+            self.app.sendEvent(notice, QEnterEvent(point, point, notice.mapToGlobal(point)))
+
+        def leave():
+            self.app.sendEvent(notice, QEvent(QEvent.Leave))
+
+        for remaining in (1600, 700):
+            with patch.object(notice.timer, 'remainingTime', return_value=remaining):
+                enter()
+            self.assertFalse(notice.timer.isActive())
+            self.assertFalse(notice._countdown_tick.isActive())
+            self.assertTrue(bar.isVisible())
+            self.assertEqual(bar.value(), remaining)
+            menu = QMenu(notice)
+            with patch('ddm.online_ui.QMenu', return_value=menu), patch.object(menu, 'exec'):
+                self.app.sendEvent(notice, QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+            self.assertFalse(notice.timer.isActive())
+            self.assertEqual(bar.value(), remaining)
+            leave()
+            self.assertTrue(notice.timer.isActive())
+            self.assertEqual(notice.timer.interval(), remaining)
+            self.assertEqual(bar.maximum(), 3000)
+            self.assertTrue(notice._countdown_tick.isActive())
+
+        enter()
+        notice.show_message('新通知', kind='warning')
+        self.assertFalse(notice.timer.isActive())
+        self.assertEqual(bar.value(), 6000)
+        leave()
+        self.assertEqual(notice.timer.interval(), 6000)
+        enter()
+        notice.show_message('常驻通知', persistent=True)
+        leave()
+        self.assertFalse(notice.timer.isActive())
+        self.assertTrue(bar.isHidden())
+
+    def test_update_countdown_stops_for_details_and_transfer(self):
+        owner = QWidget()
+        owner.show()
+        self.addCleanup(owner.close)
+        notice = UpdateNotice(owner)
+        notice.set_updates([{'key': 'app', 'title': '本体'}])
+        notice.show_offer({'version': '1.0'})
+        self.assertEqual(notice._countdown.maximum(), 10000)
+        self.assertTrue(notice._countdown.isVisible())
+        point = QPointF(notice.rect().center())
+        with patch.object(notice.timer, 'remainingTime', return_value=4200):
+            self.app.sendEvent(notice, QEnterEvent(point, point, notice.mapToGlobal(point)))
+        notice._toggle_details()
+        self.assertTrue(notice._countdown.isHidden())
+        self.app.sendEvent(notice, QEvent(QEvent.Leave))
+        self.assertFalse(notice.timer.isActive())
+        notice._toggle_details()
+        self.assertTrue(notice._countdown.isVisible())
+        self.assertEqual(notice.timer.interval(), 4200)
+        self.app.sendEvent(notice, QEnterEvent(point, point, notice.mapToGlobal(point)))
+        notice.set_transfer('app', {'phase': 'downloading', 'percent': 25})
+        self.assertTrue(notice._countdown.isHidden())
+        self.assertFalse(notice._countdown_tick.isActive())
+        self.assertTrue(notice._update_rows['app'][1].bar.isVisible())
+        self.app.sendEvent(notice, QEvent(QEvent.Leave))
+        self.assertFalse(notice.timer.isActive())
 
     def test_cards_follow_theme_and_resize_without_clipping(self):
         owner = QWidget()

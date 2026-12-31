@@ -235,6 +235,43 @@ class RecordingScheduleTests(unittest.TestCase):
         self.auto.apply_status({'1001': dict(live, title='晚间 bO3 决赛')}, now=at(27, 20))
         self.assertEqual(len(self.recorder.started), 2)
 
+    def test_excluded_title_skips_broadcast_but_does_not_interrupt_recording(self):
+        self.host.settings['recording_skip_title'] = '挂机， RePlay；休息'
+        self.host.settings['streamer_defaults']['1001']['recording_title_keywords'] = ['决赛']
+        def broadcast(stamp, title):
+            self.auto.apply_status({'1001': dict(live=True, live_start_ts=stamp, title=title)}, now=at(27, 23))
+        broadcast(1, '决赛 replay')
+        broadcast(1, '决赛')
+        self.assertFalse(self.recorder.started)
+        broadcast(2, '今晚决赛')
+        source, = self.recorder.started
+        broadcast(2, '决赛 休息')
+        self.assertIn(source, self.recorder.sessions)
+        self.assertEqual(source.room['title'], '决赛 休息')
+        self.assertFalse(self.recorder.stopped)
+
+    def test_live_monitor_skips_excluded_title_until_offline(self):
+        self.host.settings['recording_skip_title'] = '重播、挂机'
+        self.host.settings['streamer_defaults']['1001'] = {'recording_policy': 'live', 'monitor_live': True}
+        tile = SimpleNamespace(room={'room_id': '1001'})
+        synced = []
+        self.host.wall = SimpleNamespace(tiles=[tile])
+        self.host.capture_control = SimpleNamespace(sync_tile_recording=synced.append)
+        self.assertTrue(self.auto.controls_room('1001'))
+        self.auto.apply_status({'1001': dict(live=True, title='挂机中')}, now=at(27, 18))
+        self.assertFalse(self.recorder.started)
+        self.assertFalse(self.auto.controls_room('1001'))
+        self.assertEqual(synced, [tile])
+        manual = object()
+        self.recorder.sessions[manual] = SimpleNamespace(room_id='1001', recording=True, stopping=False)
+        self.auto.settings_changed()
+        self.assertIn(manual, self.recorder.sessions)
+        del self.recorder.sessions[manual]
+        self.auto.apply_status({'1001': dict(live=False)}, now=at(27, 19))
+        self.assertTrue(self.auto.controls_room('1001'))
+        self.auto.apply_status({'1001': dict(live=True, title='晚间直播')}, now=at(27, 20))
+        self.assertEqual(len(self.recorder.started), 1)
+
     def test_time_and_title_together_require_both_conditions(self):
         self.host.settings['streamer_defaults']['1001']['recording_title_keywords'] = ['决赛']
         live = {'live': True, 'live_start_ts': 17}

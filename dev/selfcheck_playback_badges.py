@@ -109,13 +109,35 @@ class PlaybackBadgeTests(unittest.TestCase):
         self.assertTrue(badge.isVisible())
         QTest.qWait(25)
 
+        rail = tile.info_rail
+        handle = rail.internalWinId()
+        self.assertTrue(handle)
         backing_paints = []
         render = badge._render_badge
 
         def observe(painter):
-            if painter.paintEngine().paintDevice() is badge.backingStore().paintDevice():
+            if painter.paintEngine().paintDevice() is rail.backingStore().paintDevice():
                 backing_paints.append(type(badge).__name__)
             render(painter)
+
+        def check_upload(part):
+            rail._alpha_uploaded = False
+            with patch.object(rail, '_copy_layered_pixels', wraps=rail._copy_layered_pixels) as upload:
+                part.repaint()
+                QTest.qWait(20)
+            self.assertTrue(rail._alpha_uploaded, type(part).__name__)
+            self.assertEqual(rail.internalWinId(), handle)
+            self.assertEqual(rail._layered_hwnd, handle)
+            self.assertIs(part.parentWidget(), rail)
+            # Check the section in the actual shared bitmap as well as its own grab.
+            image = upload.call_args.args[0]
+            scale = image.devicePixelRatio()
+            left, right = round(part.x() * scale), round((part.x() + part.width()) * scale)
+            self.assertEqual(image.pixelColor((left + right) // 2, round((part.y() + 3) * scale)).alpha(),
+                             theme.VIDEO_CONTROL_BACKING[3])
+            y = round((part.y() + part.height() / 2) * scale)
+            self.assertTrue(any(image.pixelColor(x, y).alpha() > theme.VIDEO_CONTROL_BACKING[3]
+                                for x in range(left, right)))
 
         with patch.object(badge, '_render_badge', side_effect=observe):
             for active, name, new in ((False, '主播A', '未开播时更新标题'),
@@ -126,13 +148,10 @@ class PlaybackBadgeTests(unittest.TestCase):
                 self.assertEqual(tile.cover.isVisible(), not active)
                 tile.set_uname_title(name, new)
                 self.assertTrue(badge.isVisible())
-                badge._alpha_uploaded = False
-                badge.repaint()
-                QTest.qWait(20)
-                self.assertTrue(badge._alpha_uploaded, new)
+                check_upload(badge)
                 image = badge.grab().toImage()
                 self.assertTrue(image.hasAlphaChannel())
-                self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                self.assertEqual(image.pixelColor(image.width() - 1, 0).alpha(), 0)
                 self.assertTrue(any(image.pixelColor(x, image.height() // 2).alpha() > 118
                                     for x in range(image.width())))
         tile.room['live_start_ts'] = 3600
@@ -150,15 +169,16 @@ class PlaybackBadgeTests(unittest.TestCase):
                 for viewers, elapsed in (('294', '0:12:03'), ('272', '0:12:04')):
                     tile.stream_badge.set_state(True, viewers)
                     tile.time_badge.set_text(elapsed)
-                    badge._alpha_uploaded = False
-                    badge.repaint()
-                    QTest.qWait(20)
-                    self.assertTrue(badge._alpha_uploaded)
+                    check_upload(badge)
                     image = badge.grab().toImage()
-                    self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                    self.assertEqual(image.pixelColor(0, 0).alpha(),
+                                     0 if badge is tile.time_badge else theme.VIDEO_CONTROL_BACKING[3])
                     self.assertEqual(image.pixelColor(image.width() // 2, 3).alpha(),
                                      theme.VIDEO_CONTROL_BACKING[3])
         self.assertEqual(backing_paints, [])
+        for part in rail.sections:
+            self.assertFalse(part.testAttribute(Qt.WA_NativeWindow))
+            self.assertFalse(part.internalWinId())
 
     def test_loading_movie_and_text_only_keep_owner_and_stop(self):
         for icon in (True, False):

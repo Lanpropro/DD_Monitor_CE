@@ -97,8 +97,7 @@ class NativePopupFollower(QAbstractNativeEventFilter):
                         self.anchor_height,*self.upward_heights,self.gap)
                     flags=0x14  # allow the SC page to resize as space changes
                 else:
-                    y=anchor_top-ph-self.gap
-                    if y<work.top:y=anchor_top+self.anchor_height+self.gap
+                    y=self.popup._popup_y(work.top,work.bottom,anchor_top,self.anchor_height,ph,self.gap)
                 x=max(work.left,min(x,work.right-pw));y=max(work.top,min(y,work.bottom-ph))
             self.user32.SetWindowPos(self.popup_hwnd,None,x,y,pw,ph,flags)
         return False,0

@@ -1,5 +1,5 @@
 """Bilibili fan-medal intimacy tasks: task progress and likes."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 
 import requests
@@ -82,6 +82,22 @@ class IntimacyProgress:
     watch: IntimacyWatchTask | None = None
     danmaku: IntimacyDanmakuTask | None = None
     reach_free_intimacy_limit: bool = False
+    medal_stats: dict = field(default_factory=dict, compare=False)
+
+
+def _number(value):
+    if isinstance(value, int) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isdecimal() and len(value) < 20:
+        return int(value)
+    return None
+
+
+def _medal_stats(data):
+    return {key: number for key, field_name in (
+        ('current', 'intimacy'), ('next', 'next_intimacy'),
+        ('today', 'today_feed'), ('limit', 'day_limit'),
+    ) if (number := _number(data.get(field_name))) is not None}
 
 
 def _flag(value) -> bool:
@@ -167,7 +183,10 @@ def parse_medal_info(data: dict) -> IntimacyProgress:
             watch = _parse_watch(item)
         elif kind == 'sendDanmu' and danmaku is None:
             danmaku = _parse_danmaku(item, lighted)
-    return IntimacyProgress(is_lighted=lighted, like=like, watch=watch,
+    stats = _medal_stats(data)
+    if isinstance(data.get('medal_info'), dict):
+        stats.update(_medal_stats(data['medal_info']))
+    return IntimacyProgress(is_lighted=lighted, like=like, watch=watch, medal_stats=stats,
                             danmaku=danmaku,
                             reach_free_intimacy_limit=data.get('reach_free_intimacy_limit') is True)
 
@@ -200,6 +219,23 @@ class MedalIndex:
     """Only the host keeps anchor IDs. Settings receives local followed room IDs."""
     by_uid: dict[str, bool]
     by_room: dict[str, tuple[str, bool]]
+    records: dict = field(default_factory=dict, compare=False)
+    worn_id: int | None = field(default=0, compare=False)  # None if a wear request was inconclusive.
+
+    def remember(self, uid, rid, medal, uname):
+        name = medal.get('medal_name')
+        if not uid or not isinstance(name, str) or not name.strip():
+            return
+        guard = _number(medal.get('guard_level'))
+        item = dict(name=name.strip(), level=_number(medal.get('level')) or 0,
+                    id=_number(medal.get('medal_id')) or 0, uid=int(uid),
+                    room_id=rid, uname=str(uname or ''), lighted=self.by_uid[uid],
+                    color=_number(medal.get('medal_color_start')),
+                    guard=guard if type(guard) is int and guard in (1, 2, 3) else 0)
+        item.update(_medal_stats(medal))
+        self.records[uid] = item
+        if _flag(medal.get('status')):
+            self.worn_id = item['id']
 
     def lighted(self, room_id, uid):
         """False is an owned, unlit medal. None means no matching medal."""
@@ -234,6 +270,11 @@ def _read_medal_panel(cookies, cancelled):
         if isinstance(payload, dict) and payload.get('code') == 0 and not isinstance(payload.get('data'), dict):
             return None
         data = _checked_data(payload, '读取粉丝牌')
+        worn = data.get('wearing') or data.get('wear')
+        if isinstance(worn, dict):
+            worn = worn.get('medal') or worn
+            if isinstance(worn, dict):
+                index.worn_id = _number(worn.get('medal_id')) or index.worn_id
         info = data.get('page_info')
         regular, special = data.get('list'), data.get('special_list')
         if regular is None:
@@ -271,6 +312,8 @@ def _read_medal_panel(cookies, cancelled):
                 if rid in index.by_room and index.by_room[rid][0] != uid:
                     return None
                 index.by_room[rid] = uid, lit
+            anchor = item.get('anchor_info')
+            index.remember(uid, rid, medal, anchor.get('nick_name') if isinstance(anchor, dict) else '')
         # The final page can still have has_more=True. Special medals count towards the total.
         if len(index.by_uid) == expected:
             return index
@@ -332,6 +375,7 @@ def _read_medal_pages(cookies, cancelled):
                 index.by_uid[uid] = lit
             if valid_room:
                 index.by_room[rid] = uid, lit
+            index.remember(uid, rid, item, item.get('target_name') or item.get('uname'))
             received += 1
         if page >= last_page:
             return index if expected is None or received == expected else None
@@ -356,6 +400,27 @@ def fetch_progress(target_uid: int, cookies: dict | None = None, *,
         timeout=timeout,
     )
     return parse_medal_info(_checked_data(payload, '读取亲密度任务'))
+
+
+def wear_medal(medal_id: int, cookies: dict, *, before_post) -> None:
+    """Recheck the account and room after admission to the network request slot."""
+    csrf = cookies.get('bili_jct')
+    if not csrf or not cookies.get('SESSDATA'):
+        raise LoginRequired('B 站登录信息不足，请重新登录')
+    if type(medal_id) is not int or medal_id <= 0:
+        raise IntimacyError('粉丝牌编号无效')
+
+    def submit(url, **kwargs):
+        before_post()
+        return requests.post(url, **kwargs)
+
+    payload = request_json(
+        'intimacy-wear', submit,
+        'https://api.live.bilibili.com/xlive/web-room/v1/fansMedal/wear',
+        data={'medal_id': medal_id, 'csrf': csrf, 'csrf_token': csrf},
+        headers=_live_headers(), cookies=cookies, timeout=10, allow_redirects=False)
+    if not isinstance(payload, dict) or payload.get('code') != 0:
+        _checked_data(payload, '切换佩戴')
 
 
 def send_likes(room_id, anchor_uid, account_uid, csrf: str, amount: int,

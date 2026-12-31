@@ -129,7 +129,7 @@ class FullscreenCursor(QObject):
                     and not QApplication.mouseButtons()
                     and tile.video.rect().contains(tile.video.mapFromGlobal(position)))
         if eligible:
-            for widget in (tile.controls, tile.stream_badge, tile.title_badge,
+            for widget in (tile.controls, *tile.info_rail.sections,
                            tile.intimacy_bar, tile.bottom):
                 if widget.isVisible() and widget.rect().contains(widget.mapFromGlobal(position)):
                     eligible = False

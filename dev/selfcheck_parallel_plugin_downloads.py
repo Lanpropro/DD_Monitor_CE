@@ -89,6 +89,11 @@ def main():
                     for key, data in packages.items()]
                 broken = dict(offers[0], id="match_sync", name="failure", url=f"http://127.0.0.1:{server.server_port}/missing")
                 page._catalog_ready(offers + [broken])
+                with patch.object(page, "open_catalog"):
+                    dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX["plugins"])
+                    dialog.plugin_page.tabs.setCurrentIndex(1)
+                    dialog.show()
+                    wait(app, lambda: page.scroll.isVisible() and len(page.buttons) == len(offers) + 1)
                 ticks = []
                 timer = QTimer()
                 timer.setInterval(10)

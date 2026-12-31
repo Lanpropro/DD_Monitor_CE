@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -39,8 +40,11 @@ def check_bili_preview(window, call):
 
     assert state()['status'] == 'closed'
     assert call('bili_follow_open', uid=123)['reason'] == 'invalid-request'
+    assert call('bili_follow_switch', platform='other')['reason'] == 'invalid-request'
+    assert call('bili_follow_switch', platform='youtube', uid=123)['reason'] == 'invalid-request'
     with patch.object(bili, 'SESSION_DATA', ''):
         assert call('bili_follow_open')['reason'] == 'bili-login-required'
+        assert call('bili_follow_switch', platform='legacy_config')['reason'] == 'bili-login-required'
     with patch.object(bili, 'SESSION_DATA', 'fixture-private'), patch.object(bili, 'my_uid', return_value=42), \
             patch.object(bili.requests, 'get') as get, patch.object(bili.requests, 'post') as post, \
             patch.object(window, '_start_avatar_loader'), patch.object(window, '_import_selected_follows') as add:
@@ -49,6 +53,7 @@ def check_bili_preview(window, call):
         get.return_value.json.side_effect = [page, dict(code=1), dict(code=0, data={'5': dict(room_id=17)}),
                                              page, dict(code=-101)]
         assert call('bili_follow_open')['result']['accepted']
+        assert call('bili_follow_switch', platform='legacy_config')['reason'] == 'host-busy'
         failed = wait_for('failed')
         assert failed['follows'] == failed['pages'] == 1
         assert call('bili_follow_open')['reason'] == 'host-busy'
@@ -83,6 +88,48 @@ def check_bili_preview(window, call):
         assert call('bili_follow_retry')['reason'] == 'bili-retry-unavailable'
         assert call('bili_follow_cancel')['result']['accepted']
         wait_for('closed')
+        with patch.object(window, '_follow_platforms', return_value={}):
+            assert call('bili_follow_switch', platform='youtube')['reason'] == 'youtube-unavailable'
+            assert state()['status'] == 'closed'
+
+        release = threading.Event()
+
+        def load(*, read, **kwargs):
+            read.update('private-progress', 36)
+            assert release.wait(5)
+            return [dict(room_id=str(i), uname='private-name', live=False) for i in range(1, 161)]
+
+        youtube = SimpleNamespace(kind='youtube', label='YouTube', oauth_provider='youtube', follow_login_url='')
+        with patch.dict(window.plugins.platforms, youtube=youtube), patch.dict(window._accounts, youtube={'uid': 42}), \
+                patch.object(bili, 'follow_rooms', side_effect=load) as fetch:
+            try:
+                result = call('bili_follow_switch', platform='youtube')['result']
+                assert result['enabled'] and result['switched'] and result['selected'] == 'youtube', result
+                assert result['sync_ms'] >= 0 and result['bili']['status'] == 'loading'
+                assert 'private' not in json.dumps(result)
+                preview = window._bili_follow_preview
+                assert not preview._platform_pages and not preview.page.isEnabled()
+                with patch.object(bili, '_LOGIN_REVISION', bili._LOGIN_REVISION + 1):
+                    assert call('bili_follow_switch', platform='bilibili')['reason'] == 'bili-login-required'
+                assert preview.kind == 'youtube'
+                assert call('bili_follow_retry')['reason'] == 'bili-retry-unavailable'
+                assert call('bili_follow_switch', platform='bilibili')['result']['selected'] == 'bilibili'
+                assert preview.page.property('loading') and preview.import_bar.refresh.isHidden()
+                assert call('bili_follow_switch', platform='legacy_config')['result']['selected'] == 'legacy_config'
+                assert not preview.page.isEnabled()
+                assert call('bili_follow_switch', platform='youtube')['result']['switched']
+            finally:
+                release.set()
+            assert wait_for('ready')['percent'] == 36
+            assert preview.kind == 'youtube'
+            assert call('bili_follow_switch', platform='bilibili')['result']['switched']
+            assert preview.page.import_button.isHidden() and preview.page.folder_controls.isHidden()
+            assert preview.page._populating
+            hidden = call('bili_follow_switch', platform='youtube')['result']
+            assert hidden['bili']['status'] == 'ready' and preview.kind == 'youtube'
+            fetch.assert_called_once()
+            assert call('bili_follow_cancel')['result']['accepted']
+            wait_for('closed')
         assert not add.called
         with patch.object(AccountPlatformDialog, '_load_bili'):
             manual = AccountPlatformDialog(window, {}, import_follows=True)
@@ -90,6 +137,7 @@ def check_bili_preview(window, call):
             try:
                 assert QApplication.activeModalWidget() is manual
                 assert call('bili_follow_open')['reason'] == 'host-busy'
+                assert call('bili_follow_switch', platform='legacy_config')['reason'] == 'host-busy'
                 assert not call('bili_follow_cancel')['result']['accepted']
                 assert manual.isVisible()
             finally:
@@ -315,6 +363,49 @@ def check_wall_chat(window, call):
     assert call('set_layout', layout='2x2')['status'] == 'complete'
 
 
+def check_gift_probe(window, capture, response, directory):
+    from ddm.gift_panel_diagnostics import GiftPanelProbe
+    from ddm.bili_interaction.gift_api import GiftItem, GiftTab
+    from ddm.bili_interaction.gift_controller import GiftPanelState
+    from ddm.bili_interaction.gift_popup import GiftPopup, GiftCard
+
+    original = GiftPopup._select, GiftCard.__init__
+    popup = GiftPopup(window, cache_dir=directory)
+    anchor = QPushButton(window)
+    item = GiftItem('private-key', 'gold', 1, 'private-name', 100, '', '', (1,), 1, False, '')
+    try:
+        socket = capture('gift-panel')
+        assert response(socket)['status'] == 'armed'
+        popup.set_state(GiftPanelState((GiftTab('main', 'private-title', (item,)),)))
+        popup.open_at(anchor)
+        report = next(row for row in response(socket)['records'] if row['stage'] == 'gift-panel-summary')
+        selection, = report['selections']
+        assert selection['select_ms'] is None  # Catalog received while hidden.
+        assert selection['expected'] == selection['built'] == 1 and selection['outcome'] == 'complete'
+        assert selection['first_paint_ms'] is not None and selection['complete_ms'] is not None
+        assert report['phases_ms']['GiftCard.__init__']['count'] == 1
+        assert 'private-' not in json.dumps(report)
+        assert (GiftPopup._select, GiftCard.__init__) == original
+        with patch.object(GiftPanelProbe, 'MAX_SELECTIONS', 0), patch(
+                'ddm.bili_interaction.gift_popup._BUILD_BUDGET_SECONDS', 0):
+            socket = capture('gift-panel')
+            assert response(socket)['status'] == 'armed'
+            popup.set_state(GiftPanelState((GiftTab('main', 'private-title', (item, item)),)))
+            report = next(row for row in response(socket)['records'] if row['stage'] == 'gift-panel-summary')
+            assert not report['selections'] and report['skipped'] == 1
+            assert report['phases_ms']['_build_batch']['count'] == 2
+        socket = capture('gift-panel')
+        assert response(socket)['status'] == 'armed'
+        socket.abort()
+        deadline = time.monotonic() + 1
+        while GiftPopup._select is not original[0] and time.monotonic() < deadline:
+            QCoreApplication.processEvents()
+        assert (GiftPopup._select, GiftCard.__init__) == original
+    finally:
+        popup.shutdown()
+        anchor.deleteLater()
+
+
 def main():
     fixture = MainNoticesTests()
     fixture.setUpClass()
@@ -370,6 +461,7 @@ def main():
                 assert response(capture('douyu', 61))['reason'] == 'invalid-request'
                 assert response(capture('notices', True))['reason'] == 'invalid-request'
                 assert not any(Path(directory).iterdir())
+                check_gift_probe(window, capture, response, directory)
 
                 assert response(capture('main-window-drag', 1))['reason'] == 'invalid-request'
                 assert response(capture('main-window-drag', 24))['reason'] == 'invalid-request'
@@ -504,6 +596,23 @@ def main():
                 assert call('settings_state')['result'] == dict(window='closed', visible=False, page=None)
                 assert call('settings_open', page=[], entry='sidebar')['reason'] == 'unknown-settings-page'
                 assert call('settings_open', page='general', entry='monitor')['reason'] == 'invalid-settings-entry'
+                assert call('settings_open', page='general', entry='category')['reason'] == 'invalid-settings-entry'
+                with patch.object(window, '_open_sidebar_settings') as select:
+                    assert call('settings_open', page='plugins', entry='category')['result']['accepted']
+                    fixture.app.processEvents()
+                    select.assert_called_once_with('plugins_category')
+                assert call('settings_open', page='shortcuts', entry='gear')['reason'] == 'invalid-settings-entry'
+                with patch.object(window.settings_control, 'open_settings') as opened:
+                    assert call('settings_open', page='general', entry='gear')['result']['accepted']
+                    fixture.app.processEvents()
+                    opened.assert_called_once()
+                    assert opened.call_args.args == (None,) and opened.call_args.kwargs['prefer_process']
+                worker = SimpleNamespace(visible=True, current_page='general', opening_metrics={},
+                                         occlusion=window.rect())
+                with patch.object(window, '_settings_process', worker, create=True):
+                    assert 'opening' not in call('settings_state')['result']
+                    worker.opening_metrics.update(prepared='ready', ready_ms=47.5)
+                    assert call('settings_state')['result']['opening'] == worker.opening_metrics
                 assert call('settings_close')['result']['accepted']
                 assert 'portrait_main4' in call('layouts')['result']['builtin']
                 assert call('set_layout', layout='INVALID')['status'] == 'error'

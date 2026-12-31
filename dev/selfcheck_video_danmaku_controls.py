@@ -424,7 +424,8 @@ def check_overlay_mask(app):
                 image = layer.set_group_mask.call_args.args[1]
                 for widget in (tile.stream_badge, tile.title_badge, tile.reload_button):
                     assert widget.isVisible()
-                    corner = overlay.mapFromGlobal(widget.mapToGlobal(QPoint(widget.width() - 2, 1)))
+                    edge = 1 if widget is tile.stream_badge else widget.width() - 2
+                    corner = overlay.mapFromGlobal(widget.mapToGlobal(QPoint(edge, 1)))
                     center = overlay.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
                     assert alpha(image, center) == 0
                     assert alpha(image, corner) == 255, ("弹幕应能经过顶部浮标与按钮的透明圆角",
@@ -465,7 +466,7 @@ def check_overlay_mask(app):
         image = layer.set_group_mask.call_args.args[1]
         title = tile.title_badge
         title_origin = overlay.mapFromGlobal(title.mapToGlobal(QPoint()))
-        material = 255 - theme.VIDEO_TITLE_BACKING[-1]
+        material = 255 - theme.VIDEO_CONTROL_BACKING[-1]
         assert alpha(image, title_origin + QPoint(title.width() // 2, 3)) == material
         assert alpha(image, title_origin + QPoint(title.width() - 2, 1)) == 255
         # At least some of the opaque glyph strokes still cover the comments.

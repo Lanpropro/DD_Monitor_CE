@@ -274,14 +274,14 @@ class TileControls:
         moved = not host._normal_hover_active or position != host._control_pointer
         host._normal_hover_active = True
         host._control_pointer = position
-        hover_widgets = (host.controls, host.stream_badge, host.title_badge, host.bottom)
+        hover_widgets = (host.controls, *host.info_rail.sections, host.bottom)
         bar = getattr(host, 'intimacy_bar', None)
         if bar is not None:
             hover_widgets += (bar,)
         over_controls = any(widget.isVisible() and widget.rect().contains(widget.mapFromGlobal(position))
                             for widget in hover_widgets
                             if widget is not host.bottom or host.bottom.controls_exposed())
-        over_video = not over_controls and host.childAt(local) is host.video
+        over_video = not over_controls and host.childAt(local) in (host.video, host.info_rail)
         if moved or over_controls:
             self.restore_normal_cursor(native_cursor=native_cursor, moving=moved and over_video)
             host._control_last_move = now

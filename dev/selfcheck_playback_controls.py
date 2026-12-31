@@ -374,6 +374,7 @@ assert not any(name in sys.modules for name in (
         tile._layout_controls()
         bar = tile.controls
         buttons = (tile.quality_button, tile.reload_button, tile.close_button)
+        self.assertEqual(tile.reload_button.accessibleName(), '重新连接这一路')
         for fullscreen in (False, True):
             tile.setProperty('fullscreen', fullscreen)
             tile._layout_areas()
@@ -389,12 +390,12 @@ assert not any(name in sys.modules for name in (
                             button.setAttribute(Qt.WA_UnderMouse, False)
                             tile._set_control_hover(None)
                             base = backing.pixelColor(sample + QPoint(round(button.x() * scale), 0))
-                            self.assertGreater(base.alpha(), 90)
 
                             def paint(painter):
                                 button.render(painter, QPoint(), QRegion(), QWidget.DrawChildren)
 
                             idle = render(button, scale, paint)
+                            self.assertGreater(base.alpha(), 90)
                             self.assertEqual(idle.pixelColor(sample).alpha(), 0)
                             tile._sync_control_hover(button.mapToGlobal(button.rect().center()))
                             hovered = render(button, scale, paint)
@@ -915,6 +916,47 @@ assert not any(name in sys.modules for name in (
             self.assertTrue(tile.volume_feedback.isHidden())
             self.assertFalse(tile.volume_feedback.timer.isActive())
 
+    def test_video_masks_only_use_final_geometry_when_switching_presentation(self):
+        from ddm.picture_in_picture import _layout_after_transition
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'fixture'}, self.owner)
+        self.owner.settings = {}
+        self.owner.players = {tile: SimpleNamespace(video_fits_16_9=True)}
+        self.owner.layout().addWidget(tile)
+        self.owner.resize(720, 480)
+        self.owner.show()
+        tile.set_video_active(True)
+        QApplication.processEvents()
+        self.assertTrue(tile.property('videoAdapted'))
+        for pip in (True, False):
+            with self.subTest(pip=pip), patch.object(tile.video, 'setMask', wraps=tile.video.setMask) as apply:
+                tile.hide()
+                with _layout_after_transition([tile]):
+                    tile.setProperty('pictureInPicture', pip)
+                    tile.set_controls_visible(False)
+                    tile._layout_areas()
+                    tile.show()
+                    apply.assert_not_called()
+                self.assertFalse(tile._presentation_changing)
+                self.assertEqual(apply.call_count, 1)
+                self.assertEqual(tile.video.mask().boundingRect(), tile.video.rect())
+                self.assertEqual(tile.video_danmaku.geometry(), tile.video.geometry())
+                self.assertEqual(tile.property('videoAdapted'), not pip)
+                self.assertTrue(all(c.isHidden() == pip for c in tile.video_corners))
+
+        # Smooth switching installs the previous mask before invalidating the key.
+        tile._video_mask_key = None
+        with patch.object(tile.video, 'clearMask', wraps=tile.video.clearMask) as clear:
+            tile._layout_areas()
+            clear.assert_not_called()
+            with patch.object(tile.video, 'setMask', wraps=tile.video.setMask) as apply:
+                tile._refresh_overlay_masks()
+            clear.assert_called_once_with()
+            self.assertEqual(apply.call_count, 1)
+            self.assertEqual(tile.video.mask().boundingRect(), tile.video.rect())
+            self.assertEqual(tile.video_danmaku.mask().boundingRect(), tile.video.rect())
+
     def test_pip_hover_and_move_keep_windowed_bar_hidden_until_restore(self):
         from ddm.tile_widgets import Tile
 
@@ -1115,6 +1157,70 @@ assert not any(name in sys.modules for name in (
             QTest.mouseClick(tile.danmaku_settings_button, Qt.LeftButton)
         opened.assert_called_once()
 
+    def test_reconnect_tile_feedback_tracks_refresh_lifetime(self):
+        from ddm.stream_playback import StreamPlayback
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': '1000', 'live': True}, self.owner)
+        self.owner.setAttribute(Qt.WA_DontShowOnScreen)
+        self.owner.layout().addWidget(tile)
+        self.owner.resize(720, 320)
+        self.owner.show()
+        tile.set_controls_visible(True)
+        tile._control_hover_timer.stop()
+        button = tile.reload_button
+        original = button.geometry()
+        calls = []
+        tile.reloadRequested.connect(calls.append)
+        with patch.object(motion, 'enabled', return_value=True):
+            tile._set_control_hover(button)
+            QTest.mousePress(button, Qt.LeftButton)
+            animation = button._press_animation
+            self.assertIsNotNone(animation)
+            animation.setCurrentTime(animation.duration())
+            self.assertEqual(button._press_scale, .97)
+            QTest.mouseRelease(button, Qt.LeftButton)
+            animation.setCurrentTime(animation.duration())
+            self.assertEqual(button._press_scale, 1.)
+            self.assertEqual(calls, [tile.room])
+            spin = button._spin
+            self.assertEqual(spin.duration(), 600)
+            self.assertEqual(spin.loopCount(), 1)
+            StreamPlayback._refreshing(tile, True, keep_quality=True)
+            self.assertFalse(button.isEnabled())
+            for elapsed in (600, 750, 1350):
+                spin.setCurrentTime(elapsed)
+                self.assertEqual(spin.state(), QAbstractAnimation.Running)
+                self.assertAlmostEqual(spin.currentValue(), (elapsed % 600) * .6, delta=.1)
+            button.set_refreshing(True)
+            self.assertEqual(spin.currentTime(), 1350)
+            button.hide()
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            button.show()
+            self.assertEqual(spin.state(), QAbstractAnimation.Running)
+            spin.setCurrentTime(1450)
+            StreamPlayback._refreshing(tile, False, keep_quality=True)
+            self.assertTrue(button.isEnabled())
+            spin.setCurrentTime(1800)
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            self.assertEqual(button.geometry(), original)
+            button.click()
+            button.set_refreshing(True)
+            spin.setCurrentTime(50)
+            button.set_refreshing(False)
+            spin.setCurrentTime(600)
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            button.set_refreshing(True)
+            button.hide()
+            button.set_refreshing(False)
+            button.show()
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+        with patch.object(motion, 'enabled', return_value=False):
+            button.click()
+            button.set_refreshing(True)
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            self.assertEqual(len(calls), 3)
+
     def test_refresh_animation_hides_resumes_and_dies_with_owner(self):
         button = ui.RefreshButton(self.owner)
         self.owner.layout().addWidget(button)
@@ -1286,6 +1392,42 @@ assert not any(name in sys.modules for name in (
         self.assertTrue(seen[0][0])
         self.assertLess(seen[0][1], 255)
         self.assertEqual(tile.quality, expected)
+
+    def test_playback_submenu_uses_the_solid_context_menu_surface(self):
+        from ddm.playback_material import refresh_plugin_popups
+
+        self.addCleanup(theme.apply, theme.mode())
+        theme.apply('dark')
+        self.owner.settings = {'settings_glass_enabled': True, 'settings_glass_opacity': 35}
+        parent = QMenu(self.owner)
+        menu = ui.PlaybackSettingsMenu(parent, settings_owner=self.owner)
+        parent.addMenu(menu)
+        menu.setAttribute(Qt.WA_DontShowOnScreen)
+        menu.addAction('1.25×').setCheckable(True)
+        with patch('ddm.playback_material.apply_blur') as blur:
+            menu.popup(QPoint(80, 80))
+            refresh_plugin_popups(self.owner)
+            blur.assert_not_called()
+            self.assertFalse(menu.property('settings_glass_enabled'))
+            image = menu.grab().toImage()
+            self.assertEqual(image.pixelColor(image.width() // 2, round(4 * image.devicePixelRatio())).alpha(), 255)
+            menu.hide()
+
+    def test_playback_picker_only_uses_tint_outside_a_context_menu(self):
+        self.owner.settings = {'settings_glass_enabled': True, 'settings_glass_opacity': 35}
+        parent = QMenu(self.owner)
+        for anchor in (parent, self.owner):
+            with self.subTest(submenu=anchor is parent):
+                picker = QMenu(anchor)
+                image = QImage(100, 40, QImage.Format_ARGB32_Premultiplied)
+                image.fill(Qt.transparent)
+                with QPainter(image) as painter:
+                    ui.paint_playback_popup(picker, painter, image.rect().toRectF(), 8)
+                center = image.pixelColor(50, 20)
+                if anchor is parent:
+                    self.assertEqual(center, theme.qcolor(theme.ELEVATED))
+                else:
+                    self.assertLess(center.alpha(), 255)
 
     def test_playback_settings_menu_updates_native_material_in_place(self):
         from ddm.playback_material import refresh_plugin_popups

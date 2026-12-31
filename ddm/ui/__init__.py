@@ -4,7 +4,7 @@ from importlib import import_module
 from .basics import ActionButton, HintLabel, TitleLabel, page_header, step_button
 
 _MODULES = {
-    'ui.progress': ('SettingsProgressBar',),
+    'ui.progress': ('SettingsProgressBar', 'LoadingPlaceholder'),
     'ui.disclosure': ('DisclosureButton',),
     'ui.settings_surface': ('SettingsSurface', 'frosted_pixmap'),
     'settings_material': ('settings_color',),

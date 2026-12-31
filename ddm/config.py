@@ -154,7 +154,7 @@ DEFAULT_SETTINGS = {
     #:   3) 录制参数（保存目录 / 格式 / 编码 / 码率 / 帧率 / 警戒线 / 锁定原画）置灰。
     #: 即时回放是**另一个开关**（recording_replay_enabled），两者互不影响。
     "recording_enabled": True,
-    "recording_dir": "",         # 首次录制前必须由用户选择
+    "recording_dir": "",         # 留空时按程序位置选择默认目录
     "recording_format": "mp4",
     "recording_codec": "copy",    # 不重编码；选 h264 时才使用码率/帧率
     #: 重编码时用哪个编码器：auto 优先显卡、不可用回退 CPU；也可以手动指定。
@@ -162,6 +162,11 @@ DEFAULT_SETTINGS = {
     "recording_bitrate": 6000,    # kbps
     "recording_fps": 30,
     "recording_segment_enabled": True,
+    "recording_name_template": "",
+    "recording_segment_size_mb": 0,
+    "recording_segment_by_title": False,
+    "recording_skip_title": "",
+    "recording_danmaku_xml": False,
     "recording_segment_minutes": 60,  # 自动保存为独立文件的时长（分钟）
     "recording_replay_minutes": 3,
     "recording_replay_storage": "ram",
@@ -208,6 +213,7 @@ DEFAULT_SETTINGS = {
     "danmaku_retention_version": 1,  # 旧版默认 300 条的一次性升级标记
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
+    "bili_auto_wear_medal": False,
     "bili_danmaku_history_enabled": True,
     "bili_danmaku_history_count": 20,
     "bili_danmaku_history_divider": True,

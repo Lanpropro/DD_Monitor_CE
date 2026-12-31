@@ -8,6 +8,13 @@ from uuid import uuid4
 
 from PySide6.QtCore import QLockFile
 
+# The server can report a signed-in session before the homepage finishes loading.
+# This only gates reading browser data. The worker still verifies the account and UID.
+RESUME_READY = """location.origin === "https://www.youtube.com" && (
+    document.readyState === "complete" ||
+    (window.ytcfg && typeof window.ytcfg.get === "function" && window.ytcfg.get("LOGGED_IN") === true)
+)"""
+
 
 def profile_path(root, name):
     if not isinstance(name, str) or not re.fullmatch(r'youtube-(chrome|msedge)-[a-f0-9]{32}', name):

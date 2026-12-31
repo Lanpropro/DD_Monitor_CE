@@ -1,6 +1,6 @@
 # 文档中心
 
-> 类型：索引 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-16 ｜ 读者：用户、贡献者、维护者
+> 类型：索引 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-12-29 ｜ 读者：用户、贡献者、维护者
 
 这里是 DD监控室CE 的文档入口。根目录新增的文档只保留 README、贡献指南、许可证和 Agent 规则；
 专题文档、开发记录和历史资料都从本页进入。
@@ -11,6 +11,7 @@
 | --- | --- |
 | 下载、了解功能与插件 | [项目介绍](../README.md) |
 | 第一次参与开发 | [贡献指南](../CONTRIBUTING.md) → [开发指南](development/README.md) |
+| 设计本体或插件界面 | [风格和整页对照](features/interface-design.md) → [控件截图与动效](development/ui-gallery.md) → [接入与 PR 验收](development/ui-contribution.md) |
 | 知道代码怎么分层、该改哪里 | [架构总览](architecture/overview.md) |
 | 新增或整理文档 | [开发文档规范](standards/documentation.md) |
 | 改完代码跑哪些测试 | [插件公共接口验收清单](development/plugin-api-acceptance.md) | 五款社区插件的回归与人工验收范围 |

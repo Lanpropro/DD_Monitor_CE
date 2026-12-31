@@ -7,12 +7,16 @@ from PySide6.QtGui import QCursor,QLinearGradient,QPainter,QPainterPath,QPen
 from PySide6.QtWidgets import (QGridLayout,QHBoxLayout,QLabel,QLineEdit,
     QMessageBox,QPushButton,QScrollArea,QSizePolicy,QSpacerItem,QStackedWidget,QTabBar,QVBoxLayout,QWidget)
 from ddm import config,theme
+from ddm.continuous_corners import source_stylesheet
 from ddm.playback_controls import RefreshButton
 from .emoticons import _style_button
 from .gift_api import find_gift,format_battery
 from .gift_controller import GiftPanelState
 from .gift_media import GiftMediaLoader,GiftImageLabel
 from .popup import AnchoredPopup,picker_style
+
+_BUILD_BUDGET_SECONDS=.004
+_CARD_HEIGHT=90
 
 def _quantity_valid(item,count,wallet):
     return (type(count) is int and 0<count<=item.max_count and
@@ -76,7 +80,7 @@ class GiftCard(QPushButton):
     chosen=Signal(object)
     def __init__(self,item,parent=None):
         super().__init__(parent);self.item=item;self.setObjectName('GiftCard')
-        self.setMinimumWidth(56);self.setFixedHeight(90);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+        self.setMinimumWidth(56);self.setFixedHeight(_CARD_HEIGHT);self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.setAccessibleName(item.name);self.setCursor(Qt.PointingHandCursor)
         row=QVBoxLayout(self);row.setContentsMargins(2,2,2,2);row.setSpacing(1)
         self.image=GiftImageLabel();self.image.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -231,16 +235,21 @@ class GiftPopup(AnchoredPopup):
         self._pointer=QTimer(self);self._pointer.setInterval(30);self._pointer.timeout.connect(self._check_pointer)
         self._media_timer=QTimer(self);self._media_timer.setSingleShot(True)
         self._media_timer.timeout.connect(self._visible_media)
+        self._build_timer=QTimer(self);self._build_timer.setSingleShot(True)
+        self._build_timer.timeout.connect(self._build_batch)
         self.resize(400,340)
         self._theme()
     def _theme(self):
-        self.setStyleSheet(picker_style() + f'''
+        picker=picker_style()
+        style=picker + f'''
             QPushButton#SuperChatGiftButton {{
                 background: transparent; border: 1px solid transparent; border-radius: 8px;
             }}
             QPushButton#SuperChatGiftButton:focus {{border-color: {theme.ACCENT};}}
-        ''')
-        self.quantity_popup.setStyleSheet(picker_style())
+        '''
+        # Reapplying even identical QSS repolishes every loaded card and label.
+        if source_stylesheet(self.styleSheet())!=style:self.setStyleSheet(style)
+        if source_stylesheet(self.quantity_popup.styleSheet())!=picker:self.quantity_popup.setStyleSheet(picker)
     def set_state(self,state):
         if self._closed:return
         # Windows can retain a card as this tool window's remembered focus
@@ -271,9 +280,7 @@ class GiftPopup(AnchoredPopup):
             current=state.tabs[selected] if 0<=selected<len(state.tabs) else None
             if previous is None or current is None or (previous.key,previous.items)!=(current.key,current.items):
                 self._select(selected)
-        for card in self._cards:
-            valid=not card.item.disabled_reason and card.item.source in ('gold','bag')
-            card.setEnabled(valid and not state.sending and (card.item.source=='bag' or state.spendable_wallet is not None))
+        for card in self._cards:self._update_enabled(card)
         q=self.quantity_popup
         if q.item:
             q.wallet,q.sending=state.spendable_wallet,state.sending;q._validate()
@@ -283,21 +290,43 @@ class GiftPopup(AnchoredPopup):
     def _tab_changed(self,index):
         self._user_tab=True;self._select(index)
 
+    def _update_enabled(self,card):
+        item=card.item
+        card.setEnabled(not item.disabled_reason and not self.state.sending and
+            item.source in ('gold','bag') and (item.source=='bag' or self.state.spendable_wallet is not None))
+
+    def _current_items(self):
+        index=self.tabs.currentIndex()
+        return self._tabs[index].items if 0<=index<len(self._tabs) else ()
+
     def _select(self,index):
+        self._build_timer.stop();self._media_timer.stop()
         self.quantity_popup.hide();self.media.cancel();self._generation+=1;self._media_urls.clear()
         while self.grid.count():
             card=self.grid.takeAt(0).widget()
             if card:
                 card.image.set_file('');card.hide();card.deleteLater()
         self._cards=[]
-        if 0<=index<len(self._tabs):
-            tab=self._tabs[index];self._selected=tab.key
-            for item in tab.items:
-                card=GiftCard(item,self.body);card.chosen.connect(self._choose);card.inspected.connect(self._inspect)
-                card.setEnabled(not item.disabled_reason and not self.state.sending and
-                    item.source in ('gold','bag') and (item.source=='bag' or self.state.spendable_wallet is not None))
-                self._cards.append(card)
+        self._selected=self._tabs[index].key if 0<=index<len(self._tabs) else ''
         self._arrange();self.scroll.verticalScrollBar().setValue(0)
+
+    def _build_batch(self):
+        if self._closed or not self.isVisible() or self._sc_page is not None:return
+        deadline=time.perf_counter()+_BUILD_BUDGET_SECONDS
+        items=self._current_items()
+        start=len(self._cards)
+        for index in range(start,len(items)):
+            card=GiftCard(items[index],self.body)
+            card.chosen.connect(self._choose);card.inspected.connect(self._inspect)
+            self._update_enabled(card)
+            self._cards.append(card)
+            if index in self._slots:self.grid.removeItem(self._slots.pop(index))
+            self.grid.addWidget(card,index//self.columns,index%self.columns);card.show()
+            if time.perf_counter()>=deadline:break
+        if len(self._cards)<len(items):self._build_timer.start(0)
+        bottom=self.scroll.verticalScrollBar().value()+self.scroll.viewport().height()
+        if start//self.columns*(_CARD_HEIGHT+self.grid.spacing())<bottom:self._media_timer.start(0)
+
     def _arrange(self):
         self.columns=max(1,min(5,(self.scroll.viewport().width()+3)//70))
         while self.grid.count():self.grid.takeAt(0)
@@ -312,12 +341,21 @@ class GiftPopup(AnchoredPopup):
             self.grid.setRowStretch(row,0);self.grid.setRowMinimumHeight(row,0)
         for index,card in enumerate(self._cards):
             self.grid.addWidget(card,index//self.columns,index%self.columns);card.show()
-        if self._cards:
+        count=len(self._current_items())
+        rows=(count+self.columns-1)//self.columns
+        # Reserve the complete range immediately, including not-yet-built rows.
+        self.body.setMinimumHeight(rows*_CARD_HEIGHT+max(0,rows-1)*self.grid.spacing())
+        self._slots={}
+        if count:
             # Qt omits spacing around entirely empty columns. Zero-height
             # placeholders preserve the same slots as a complete first row.
             for column in range(len(self._cards),self.columns):
-                self.grid.addItem(_GiftSlot(56,0,QSizePolicy.Minimum,QSizePolicy.Fixed),0,column)
-        self._media_timer.start(0)
+                slot=_GiftSlot(56,0,QSizePolicy.Minimum,QSizePolicy.Fixed)
+                self._slots[column]=slot
+                self.grid.addItem(slot,0,column)
+        if self.isVisible() and self._sc_page is None:
+            if len(self._cards)<count and not self._build_timer.isActive():self._build_batch()
+            self._media_timer.start(0)
     def _choose(self,card):
         if not card.isEnabled():return
         item=card.item
@@ -376,14 +414,17 @@ class GiftPopup(AnchoredPopup):
                     gif=card.item.gif_url
                     self._set_card_media(card)
                     if gif and gif!=url:urls.setdefault(gif,[]).append(card)
-        if set(urls)!=set(self._media_urls):
-            self._media_urls=urls
+        previous=self._media_urls
+        self._media_urls=urls
+        if urls.keys()!=previous.keys():
             # Static thumbnails precede larger animations in the queue.
             static=tuple(dict.fromkeys(c.item.image_url or c.item.gif_url for c in self._cards
                 if c.item.image_url or c.item.gif_url))
             pending=tuple(u for u in static if u in urls and u not in self._loaded)
             animations=tuple(u for u in urls if u not in static and u not in self._loaded)
-            self.media.request(pending+animations,self._generation)
+            if previous and previous.keys()<=urls.keys():
+                self.media.enqueue(tuple(u for u in pending+animations if u not in previous),self._generation)
+            else:self.media.request(pending+animations,self._generation)
     def _set_card_media(self,card):
         static=self._loaded.get(card.item.image_url,'')
         animation=self._loaded.get(card.item.gif_url,'')
@@ -414,6 +455,7 @@ class GiftPopup(AnchoredPopup):
 
     def show_super_chat(self, page):
         self.quantity_popup.hide()
+        self._build_timer.stop()
         self._pointer.stop()
         self._media_timer.stop()
         self.media.cancel()
@@ -509,6 +551,7 @@ class GiftPopup(AnchoredPopup):
             self.quantity_popup.place_at(self._quantity_card)
         return handled
     def hideEvent(self,event):
+        self._build_timer.stop();self._media_timer.stop()
         self._discard_super_chat()
         self.quantity_popup.hide();self._pointer.stop();self.media.cancel()
         self._media_urls.clear()
@@ -521,6 +564,6 @@ class GiftPopup(AnchoredPopup):
     def shutdown(self):
         if self._closed:return
         if self._agreement is not None:self._agreement.reject()
-        self.hide();self._closed=True;self._media_timer.stop();self.media.shutdown()
+        self.hide();self._closed=True;self._build_timer.stop();self._media_timer.stop();self.media.shutdown()
         for card in self._cards:card.image.set_file('')
         self.quantity_popup.shutdown();super().shutdown()

@@ -22,6 +22,7 @@ from ddm.online_ui import OnlinePage, PluginStorePage
 from ddm.version import VERSION, VERSION_TAG
 from ddm.plugins import PluginManager, read_manifest
 from ddm.settings_plugins import PluginSettingsPage
+from ddm.ui import LoadingPlaceholder
 
 
 def check_plugin_segments(app):
@@ -94,7 +95,7 @@ def check_refresh_feedback(app, root):
 
     def catalog(*args, **kwargs):
         assert release.wait(5)
-        return []
+        return [dict(id='sample', name='示例插件', version='1.0', description='示例', available=True)]
 
     with patch.object(config, 'data_root', return_value=str(root)),             patch.object(online, 'session', return_value=nullcontext(None)),             patch.object(online, 'cached_plugin_catalog', side_effect=catalog) as fetch:
         store = PluginStorePage(None)
@@ -110,6 +111,8 @@ def check_refresh_feedback(app, root):
             QTest.mouseClick(button, Qt.LeftButton)
             QTest.mouseClick(button, Qt.LeftButton)
             assert button.text() == '刷新中…' and not button.isEnabled()
+            assert isinstance(store.loading, LoadingPlaceholder)
+            assert store.loading.isVisible() and not store.scroll.isVisible()
             before = button.grab().toImage()
             QTest.qWait(140)
             assert before != button.grab().toImage()
@@ -118,6 +121,9 @@ def check_refresh_feedback(app, root):
             settle(app, store)
             assert fetch.call_count == 1
             assert button.text() == '刷新插件商店' and button.isEnabled()
+            assert not store.loading.isVisible() and store.scroll.isVisible()
+            cached_button = store.buttons['sample']
+            assert cached_button.isVisible()
             assert (store.search.geometry(), button.geometry()) == normal
             assert store.status.text() == '插件商店已刷新'
             assert not button.is_refreshing()
@@ -131,7 +137,10 @@ def check_refresh_feedback(app, root):
 
             # The first deadline must not clear the second confirmation.
             QTest.qWait(1500)
+            release.clear()
             QTest.mouseClick(button, Qt.LeftButton)
+            assert not store.loading.isVisible() and store.scroll.isVisible() and cached_button.isVisible()
+            release.set()
             settle(app, store)
             QTest.qWait(1200)
             assert store.status.text() == '插件商店已刷新'
@@ -142,6 +151,7 @@ def check_refresh_feedback(app, root):
             QTest.mouseClick(button, Qt.LeftButton)
             settle(app, store)
             assert button.isEnabled() and '加载失败' in store.status.text()
+            assert not store.loading.isVisible() and store.scroll.isVisible() and cached_button.isVisible()
             assert not button.is_refreshing() and not store._success_timer.isActive()
             assert (store.search.geometry(), button.geometry()) == wide
             fetch.side_effect = catalog
@@ -156,6 +166,82 @@ def check_refresh_feedback(app, root):
             store.deleteLater()
             theme.configure_appearance({'appearance_font_size': original_size})
             app.setStyleSheet(theme.qss())
+
+        store = PluginStorePage(None)
+        store.setAttribute(Qt.WA_ShowWithoutActivating)
+        store.move(-10000, -10000)
+        store.show()
+        try:
+            fetch.side_effect = ValueError('offline')
+            store.open_catalog()
+            settle(app, store)
+            assert '加载失败' in store.status.text() and not store.loading.isVisible()
+            fetch.side_effect = catalog
+            release.clear()
+            store.refresh.click()
+            assert store.loading.isVisible()
+            store.stop()
+            assert not store.loading.isVisible()
+        finally:
+            release.set()
+            store.stop()
+            store.close()
+            store.deleteLater()
+
+
+def check_store_card_interruptions(app, root):
+    from types import SimpleNamespace
+
+    def wait_until(ready):
+        deadline = time.monotonic() + 8
+        while not ready() and time.monotonic() < deadline:
+            app.processEvents()
+        assert ready()
+
+    installed = []
+    manager = SimpleNamespace(catalog=lambda: installed, plugins_dir=str(root))
+    offers = [dict(id=f'card_{i}', name=f'插件 {i}', version='1.0', available=True) for i in range(6)]
+    with patch.object(config, 'data_root', return_value=str(root)), patch('ddm.online_ui.show_result'):
+        store = PluginStorePage(manager, defer_cards=True)
+        store.setAttribute(Qt.WA_ShowWithoutActivating)
+        store.move(-10000, -10000)
+        try:
+            store._catalog_ready(offers)
+            store.show()
+            wait_until(lambda: store.buttons)
+            assert store.loading.isVisible()
+            store.hide()
+            installed.append(offers[-1])
+            store._installed(('card_5', True))
+            store.show()
+            wait_until(lambda: not store.loading.isVisible())
+            assert store.buttons['card_5'].text() == '已安装' and not store.buttons['card_5'].isEnabled()
+        finally:
+            store.stop()
+            store.close()
+            store.deleteLater()
+
+        store = PluginStorePage(manager, defer_cards=True)
+        store.setAttribute(Qt.WA_ShowWithoutActivating)
+        store.move(-10000, -10000)
+        try:
+            store._catalog_ready(offers)
+            store.show()
+            wait_until(lambda: store.buttons)
+            replacement = [dict(item, id='new_' + item['id']) for item in offers]
+            store._catalog_ready(replacement)
+            assert not store.buttons
+            with patch.object(store, '_add_cards', side_effect=ValueError('invalid card')) as build:
+                wait_until(lambda: not store.loading.isVisible())
+                build.assert_called_once()
+            assert '加载失败' in store.status.text() and not store.buttons and store.refresh.isEnabled()
+            store._catalog_ready(replacement)
+            wait_until(lambda: not store.loading.isVisible())
+            assert set(store.buttons) == {item['id'] for item in replacement}
+        finally:
+            store.stop()
+            store.close()
+            store.deleteLater()
 
 
 def check_catalog_rate_limit(app, root):
@@ -177,6 +263,7 @@ def check_catalog_rate_limit(app, root):
             store.open_catalog()
             settle(app, store)
             assert '插件目录加载失败' in store.status.text() and 'GitHub' in store.status.text()
+            assert not store.loading.isVisible()
             assert store.empty.isHidden() and store.count.isHidden()
             assert store.open_release.isVisible() and store.refresh.isEnabled()
             store.open_release.click()
@@ -186,6 +273,7 @@ def check_catalog_rate_limit(app, root):
                 settle(app, store)
                 static.assert_called_once()
             assert len(client.calls) == 1 and store._retry_timer.isActive()
+            assert not store.loading.isVisible()
             clock.return_value = 1_090
             store._schedule_catalog_retry()
             QTest.qWait(30)
@@ -193,6 +281,7 @@ def check_catalog_rate_limit(app, root):
             assert len(client.calls) == 2
             assert store.refresh.isEnabled() and store.open_release.isHidden()
             assert store.status.text() == '插件商店已刷新' and store.empty.isVisible()
+            assert not store.loading.isVisible() and store.scroll.isVisible()
         finally:
             store.stop()
             store.close()
@@ -206,7 +295,7 @@ def check_store_scroll(app, root):
                'match_sync': ('比赛二路同步', '比赛画面对齐')}
     entries = [dict(id=key, name=name, description=description, version='1.0', enabled=True,
                     status='已加载', reason='') for key, (name, description) in plugins.items()]
-    manager = SimpleNamespace(catalog=lambda: [dict(entry) for entry in entries], enabled=None,
+    manager = SimpleNamespace(catalog=lambda *, include_icons=True: [dict(entry) for entry in entries], enabled=None,
                               plugins_dir=str(root / 'scroll-plugins'), _removed=set())
     offers = [dict(entry, version='1.1', available=True, notes='\n'.join(['更新说明，保留阅读位置'] * 18))
               for entry in entries]
@@ -421,7 +510,7 @@ def check_plugin_page_boundaries(app, root):
     entries = [dict(id=f'boundary_{index}', name=f'插件 {index}', version='1.0',
                     description='很长的插件说明 ' * 20, enabled=True, status='已加载', reason='')
                for index in range(12)]
-    manager = SimpleNamespace(catalog=lambda: entries, enabled=None,
+    manager = SimpleNamespace(catalog=lambda *, include_icons=True: entries, enabled=None,
                               plugins_dir=str(root / 'boundary-plugins'), _removed=set())
     with patch.object(PluginStorePage, 'open_catalog'):
         dialog = SettingsDialog({}, {}, plugin_manager=manager)
@@ -488,7 +577,9 @@ def check_installed_browser(app, root):
     entries[0].update(name='长名称' * 60, status='加载失败', reason='完整失败原因 ' * 80, icon_png=icon)
     offers = [dict(entry, version='1.1', author='Alice' if index % 2 else 'Bob' * 60,
                    available=True, notes='完整更新记录末尾') for index, entry in enumerate(entries[:3])]
-    manager = SimpleNamespace(catalog=lambda: [dict(entry) for entry in entries], enabled=None,
+    offers.extend(dict(id=f'extra_{index:02d}', name=f'商店插件 {index:02d}', version='1.0',
+                       description='未安装', available=True) for index in range(3, 16))
+    manager = SimpleNamespace(catalog=lambda *, include_icons=True: [dict(entry) for entry in entries], enabled=None,
                               plugins_dir=str(root / 'installed-browser'), _removed=set())
     for mode in ('dark', 'light'):
         theme.apply(mode)
@@ -498,12 +589,47 @@ def check_installed_browser(app, root):
             dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
             page = dialog.plugin_page
             store = page.store_page
-            store.offers = offers
-            store.show_offers(offers)
-            store.offersChanged.emit(offers)
+            store._catalog_ready(offers[:1])
+            details = page._show_installed_details('installed_00')
+            offers[0] = dict(offers[0], notes='更新后的完整更新记录末尾')
+            store._catalog_ready(offers)
+            assert '更新后的完整更新记录末尾' in details.document.text()
+            page._detail_buttons['installed_00'].setChecked(False)
+            assert not store._offer_cards, 'Installed tab must not build hidden store cards'
+            assert set(page.checks) == {entry['id'] for entry in entries}
+            assert set(page.enabled_plugins()) == {entry['id'] for entry in entries if entry['enabled']}
+            assert not page.update_buttons['installed_02'].isHidden(), 'Use latest metadata before opening store'
             browser = page.installed_browser
             dialog.show()
-            QTest.qWait(180)
+            app.processEvents()
+            assert not store._offer_cards
+            page.tabs.setCurrentIndex(1)
+            assert store.loading.isVisible() and not store.scroll.isVisible()
+            deadline = time.monotonic() + 8
+            while not store.buttons and time.monotonic() < deadline:
+                app.processEvents()
+            partial = set(store.buttons)
+            assert 0 < len(partial) < len(offers) and not store.scroll.isVisible()
+            page.tabs.setCurrentIndex(0)
+            app.processEvents()
+            assert not store.loading.isVisible() and set(store.buttons) == partial
+            page.tabs.setCurrentIndex(1)
+            assert store.loading.isVisible() and not store.scroll.isVisible()
+            store.search.setText('extra_15')
+            while store.loading.isVisible() and time.monotonic() < deadline:
+                assert not store.scroll.isVisible(), 'Do not expose a partly built catalog'
+                app.processEvents()
+            assert not store.loading.isVisible() and store.scroll.isVisible()
+            assert set(store.buttons) == {entry['id'] for entry in offers}
+            assert store.count.text() == '1 / 16 个插件' and store.buttons['extra_15'].isVisible()
+            store.search.clear()
+            assert store.count.text() == '16 / 16 个插件'
+            first = store._offer_cards['installed_00']
+            page.tabs.setCurrentIndex(0)
+            page.tabs.setCurrentIndex(1)
+            assert not store.loading.isVisible() and store.scroll.isVisible()
+            assert store._offer_cards['installed_00'] is first
+            page.tabs.setCurrentIndex(0)
             assert browser.count.text() == '16 / 16 个插件'
             logo = page._installed_cards['installed_00'].findChild(PluginStoreLogo)
             generic = page._installed_cards['installed_01'].findChild(PluginStoreLogo)
@@ -588,6 +714,121 @@ def check_installed_browser(app, root):
     theme.apply('dark')
     app.setStyleSheet(theme.qss())
     print('PASS: installed search, filters, selection retention, details, updates, rebuild, deletion and layout bounds')
+
+
+def check_hosted_installed_cards(app, root):
+    from types import SimpleNamespace
+
+    entries = [dict(id=f'hosted_{i}', name=f'插件 {i}', version='1.0', description='测试',
+                    enabled=i % 2 == 0, status='已加载' if i % 2 == 0 else '已禁用', reason='')
+               for i in range(8)]
+    enabled = [entry['id'] for entry in entries if entry['enabled']]
+    manager = SimpleNamespace(catalog=lambda *, include_icons=True: [dict(entry) for entry in entries],
+                              enabled=set(enabled), plugins_dir=str(root))
+    key = entries[-1]['id']
+    offer = dict(entries[-1], version='2.0', available=True, author='Example', notes='新版本说明')
+    index = SettingsDialog.PAGE_INDEX['plugins']
+
+    def check_selection(expected):
+        assert page.enabled_plugins() == expected
+        assert page.needs_restart() == (expected != enabled)
+        assert dialog.auto_save.snapshot()['enabled_plugins'] == expected
+
+    with patch.object(config, 'data_root', return_value=str(root)), patch.object(PluginStorePage, 'open_catalog'):
+        for interrupt in (True, False):
+            dialog = SettingsDialog({'seen_update_versions': {key: '2.0'}}, {}, plugin_manager=manager, hosted=True)
+            dialog.setAttribute(Qt.WA_DontShowOnScreen)
+            drafts = []
+            dialog.auto_save.requested.connect(drafts.append)
+            try:
+                dialog.show()
+                dialog.auto_save.start()
+                dialog.nav.setCurrentRow(index)
+                page = dialog.plugin_page
+                assert isinstance(page.installed_loading, LoadingPlaceholder)
+                assert page.installed_loading.isVisible() and not page.installed_scroll.isVisible()
+                assert not page._installed_cards
+                assert set(page._installed_entries) == set(page.checks) == {entry['id'] for entry in entries}
+                check_selection(enabled)
+                deadline = time.monotonic() + 8
+                while not page._installed_cards and time.monotonic() < deadline:
+                    app.processEvents()
+                partial = set(page._installed_cards)
+                assert partial and key not in partial and page.installed_loading.isVisible()
+                assert len(partial) <= 2, 'A single turn must yield before creating the remaining cards'
+                page.hide()
+                assert not page._card_timer.isActive()
+                page.show()
+                assert page._card_timer.isActive() and set(page._installed_cards) == partial
+                first = entries[0]['id']
+                assert page._installed_authors[first].label.text() == '作者未知'
+                page.store_page._catalog_ready([dict(entries[0], author='First')])
+                assert page._installed_authors[first].label.text() == '@First'
+                assert page.cards.count() == 0, 'Only lay out the filtered list when all cards are ready'
+                with patch.object(manager, 'catalog', side_effect=OSError('unavailable')):
+                    try:
+                        page._store_installed(key)
+                    except OSError:
+                        pass
+                    else:
+                        raise AssertionError('Expected catalog read failure')
+                assert set(page._installed_cards) == partial and page._card_timer.isActive()
+                check_selection(enabled)
+                assert dialog.auto_save.flush() and not drafts
+                if interrupt:
+                    dialog.close()
+                    app.processEvents()
+                    assert not dialog.isVisible() and not drafts
+                    assert set(page._installed_cards) <= partial
+                    continue
+
+                page.tabs.setCurrentIndex(1)
+                app.processEvents()
+                assert not page.installed_loading.isVisible() and set(page._installed_cards) == partial
+                page.tabs.setCurrentIndex(0)
+                dialog.nav.setCurrentRow(-1)
+                app.processEvents()
+                assert set(page._installed_cards) == partial
+                check = page.checks[key]
+                check.setChecked(True)
+                check_selection(enabled + [key])
+                dialog.auto_save.flush()
+                assert drafts == [{'enabled_plugins': enabled + [key]}]
+                dialog.auto_save.acknowledge()
+                page._store_installed(key)
+                assert not page._installed_cards and page.checks[key].isChecked()
+                check = page.checks[key]
+                page.store_page._catalog_ready([offer])
+                browser = page.installed_browser
+                browser.search.setText('example')
+                browser.filter.setCurrentIndex(3)
+                dialog.nav.setCurrentRow(index)
+                while page.installed_loading.isVisible() and time.monotonic() < deadline:
+                    assert not page.installed_scroll.isVisible()
+                    app.processEvents()
+                assert not page.installed_loading.isVisible() and page.installed_scroll.isVisible()
+                assert set(page._installed_cards) == set(page.checks) == set(page.update_buttons)
+                assert page.checks[key] is check and check.isChecked()
+                assert browser.count.text() == '1 / 8 个插件' and page.update_buttons[key].isVisible()
+                assert page._installed_authors[key].label.text() == '@Example'
+                assert '新版本说明' in page._show_installed_details(key).document.text()
+                browser.search.clear()
+                browser.filter.setCurrentIndex(0)
+                assert page.cards.count() == len(entries)
+                assert all(card.isAncestorOf(page.checks[name]) for name, card in page._installed_cards.items())
+                check_selection(enabled + [key])
+                assert dialog.auto_save.flush() and len(drafts) == 1
+                check.setChecked(False)
+                assert page.enabled_plugins() == enabled
+                assert dialog.auto_save.snapshot()['enabled_plugins'] == enabled
+                assert page.needs_restart(), 'Installation still requires restart after restoring selection'
+                dialog.auto_save.flush()
+                assert drafts == [{'enabled_plugins': enabled + [key]}, {'enabled_plugins': enabled}]
+                dialog.auto_save.acknowledge()
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def check_remove_prompt(app):
@@ -771,11 +1012,13 @@ def main():
             patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'host-plugins')):
         root = Path(temporary)
         check_refresh_feedback(app, root / 'refresh')
+        check_store_card_interruptions(app, root / 'interruptions')
         check_catalog_rate_limit(app, root / 'rate-limit')
         check_plugin_card_actions(app, root)
         check_store_browser(app, root)
         check_plugin_page_boundaries(app, root)
         check_installed_browser(app, root)
+        check_hosted_installed_cards(app, root / 'hosted-installed')
         check_download_reopen(app, root)
         check_store_scroll(app, root)
         (root / f'RELEASE-{VERSION_TAG}.md').write_text('# 当前版本说明\n\n- 已完成的功能', encoding='utf-8')

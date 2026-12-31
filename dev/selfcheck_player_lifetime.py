@@ -16,12 +16,134 @@ from PySide6.QtWidgets import QApplication, QWidget
 from shiboken6 import isValid
 from ddm.player import TilePlayer
 from ddm.playback_recovery import PlaybackRecovery
+from ddm.pip_geometry import video_aspect
+
+
+class ObservedCore:
+    def __init__(self):
+        self.handlers = {}
+        self.command = Mock()
+        self.terminate = Mock()
+
+    def observe_property(self, name, handler):
+        assert name not in self.handlers
+        self.handlers[name] = handler
+
+    def unobserve_property(self, name, handler):
+        assert self.handlers.pop(name) == handler
+
+    def publish(self, name, value):
+        self.handlers[name](name, value)
 
 
 class PlayerLifetimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def observed_player(self):
+        player = TilePlayer(Mock())
+        self.addCleanup(player.release)
+        player.video_widget.window().isMinimized.return_value = False
+        core = player.player = ObservedCore()
+        player.bind = Mock()
+        player._prop = Mock(side_effect=AssertionError('synchronous mpv read'))
+        player.play('https://cdn.test/live.flv', 'app')
+        return player, core
+
+    def test_polling_and_aspect_use_observations_even_before_first_frame(self):
+        player, core = self.observed_player()
+        self.assertIsNone(video_aspect(player))
+        player._check()
+        self.assertEqual(player.state, 'connecting')
+        player.sync_audio(player.volume, player.muted, player.audio_channel)
+        core.publish('video-params', {'w': 1920, 'h': 1080})
+        self.assertAlmostEqual(video_aspect(player), 16 / 9)
+        core.publish('video-out-params', {'dw': 1280, 'dh': 720, 'rotate': 90})
+        self.assertAlmostEqual(video_aspect(player), 9 / 16)
+        core.publish('video-out-params', None)
+        self.assertAlmostEqual(video_aspect(player), 16 / 9)
+        core.publish('time-pos', 10.)
+        core.publish('vo-configured', True)
+        core.publish('demuxer-cache-state', {'cache-end': 14.})
+        player._check()
+        self.assertEqual(player.state, 'playing')
+        player._check_picture_tick()
+        core.publish('mute', not player.muted)
+        core.mute = not player.muted
+        player.sync_audio(player.volume, player.muted, player.audio_channel)
+        self.assertEqual(core.mute, player.muted)
+        player._check_live_catchup()
+        self.assertEqual(core.speed, 1.3)
+        player._prop.assert_not_called()
+
+    def test_late_dimensions_notify_once_after_playback_starts(self):
+        player, core = self.observed_player()
+        resolutions = []
+        player.report_video_resolution = True
+        player.videoResolutionChanged.connect(resolutions.append)
+        core.publish('vo-configured', True)
+        core.publish('time-pos', 1.)
+        player._check()
+        self.assertEqual((player.state, resolutions), ('playing', []))
+        core.publish('video-params', {'w': 1080, 'h': 1920})
+        for position in (2., 3.):
+            core.publish('time-pos', position)
+            player._check()
+        self.assertEqual(resolutions, ['1080×1920'])
+        self.assertAlmostEqual(video_aspect(player), 9 / 16)
+
+    def test_failed_subscription_detaches_partial_callbacks_and_restores_polling(self):
+        player, core = self.observed_player()
+        register = core.observe_property
+
+        def fail_after_append(name, handler):
+            register(name, handler)
+            if name == 'time-pos':
+                raise RuntimeError('observation unavailable')
+
+        core.observe_property = fail_after_append
+        player.play('https://cdn.test/next.flv', 'app')
+        self.assertFalse(core.handlers)
+        values = {'time-pos': 1., 'vo-configured': True, 'video-params': {'aspect': 2.}}
+        player._prop.side_effect = values.get
+        player._check()
+        self.assertEqual(player.state, 'playing')
+        self.assertEqual(video_aspect(player), 2.)
+
+    def test_reused_core_rejects_old_events_but_honors_current_eof(self):
+        player, core = self.observed_player()
+        old = core.handlers.copy()
+        core.publish('video-params', {'aspect': 2.})
+        player.play('https://cdn.test/next.flv', 'douyu')
+        old['video-params']('video-params', {'aspect': 2.})
+        old['eof-reached']('eof-reached', True)
+        self.assertIsNone(video_aspect(player))
+        core.publish('vo-configured', True)
+        core.publish('time-pos', 1.)
+        player._check()
+        self.assertEqual(player.state, 'playing')
+        core.publish('eof-reached', True)
+        player._check()
+        self.assertEqual((player.state, player.source_failure), ('error', 'LIVE_EOF'))
+        player.stop(keep_core=True)
+        self.assertFalse(core.handlers)
+
+    def test_core_teardown_detaches_observers_before_retirement(self):
+        for replacement in (False, True):
+            with self.subTest(replacement=replacement), patch('ddm.player.QThreadPool') as pool:
+                player, core = self.observed_player()
+                late = core.handlers['video-params']
+                if replacement:
+                    player.release_for_replacement(Mock())
+                    self.assertFalse(core.handlers)
+                    pool.globalInstance.return_value.start.call_args.args[0]()
+                else:
+                    player._destroy_core()
+                    self.assertFalse(core.handlers)
+                late('video-params', {'aspect': 2.})
+                self.assertIsNone(video_aspect(player))
+                core.terminate.assert_called_once_with()
 
     def test_output_retirement_can_finish_after_qt_teardown(self):
         video = QWidget()

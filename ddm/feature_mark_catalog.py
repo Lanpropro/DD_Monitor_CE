@@ -1,36 +1,41 @@
 """Feature markers reviewed for this release. Keys also identify shared read receipts."""
 
-VERSION = '1.1.7'
+VERSION = '1.1.8'
 REVISION = 0
 
 PAGES = {
-    'playback': {'smooth_switch': 'new', 'replay_speeds': 'new'},
-    'danmaku': {'entry_history': 'new'},
-    'notifications': {'activity_alerts': 'new'},
-    'tray': {'tile_menu': 'changed'},
+    'recording': {'recording_dir': 'changed', 'recording_files': 'new',
+                  'recording_xml': 'new', 'recording_history': 'new'},
+    'danmaku': {'bili_auto_wear_medal': 'new'},
+    'notifications': {'notice_countdown': 'improved'},
+    'plugins': {'plugin_list': 'improved'},
+    'updates': {'update_source': 'changed'},
 }
-ENTRIES = {'import_follow': 'improved', 'announcement': 'improved'}
+ENTRIES = {'import_follow': 'improved'}
 
 LABELS = {
-    'smooth_switch': '播放与声音 · 无感切换',
-    'replay_speeds': '播放与声音 · 回放倍速档位',
-    'entry_history': '弹幕 · 进入直播间时加载历史弹幕',
-    'activity_alerts': '通知 · B 站天选与红包提醒',
-    'tile_menu': '菜单管理 · 画面右键菜单',
+    'recording_dir': '保存目录',
+    'recording_files': '录像文件与分段',
+    'recording_xml': '保存弹幕 XML',
+    'recording_history': '录制历史',
+    'bili_auto_wear_medal': '发送前自动佩戴本房粉丝牌',
+    'notice_countdown': '停留方式',
+    'plugin_list': '已安装',
+    'update_source': '检查更新',
     'import_follow': '关注 · 添加与导入',
-    'announcement': '通知 · 公告阅读',
 }
 
 REVIEW = {
-    ('更新内容', 'B 站直播无感切换'): ('smooth_switch',),
-    ('更新内容', '即时回放倍速'): ('replay_speeds',),
-    ('更新内容', '进房历史弹幕'): ('entry_history',),
-    ('更新内容', 'B 站活动与封禁提示'): ('activity_alerts',),
-    ('更新内容', '插件与本体协作'): (),
-    ('修复内容', '播放与画面墙'): (),
-    ('修复内容', '录制与回放'): (),
-    ('修复内容', '弹幕与设置窗口'): (),
-    ('优化内容', '添加主播与导入关注'): ('import_follow',),
-    ('优化内容', '通知与公告阅读'): ('announcement',),
-    ('优化内容', '画面右键菜单与设置'): ('tile_menu',),
+    ('更新内容', '录像保存位置'): ('recording_dir',),
+    ('更新内容', '录像命名、分段与弹幕文件'): ('recording_files', 'recording_xml'),
+    ('更新内容', '录制历史与异常恢复'): ('recording_history',),
+    ('更新内容', '直播信息与粉丝牌'): ('bili_auto_wear_medal',),
+    ('更新内容', '通知与播放控件'): ('notice_countdown',),
+    ('更新内容', '关注导入与账号恢复'): ('import_follow',),
+    ('更新内容', '设置与插件列表'): ('plugin_list',),
+    ('更新内容', '本体更新备线'): ('update_source',),
+    ('更新内容', '问题诊断'): (),
+    ('修复内容', '直播播放与即时回放'): (),
+    ('修复内容', '多画面与画中画'): (),
+    ('修复内容', '通知、菜单与窗口'): (),
 }

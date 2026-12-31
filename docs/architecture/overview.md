@@ -137,6 +137,14 @@ DD监控室CE 是 Windows 桌面应用，核心能力是同一面画面墙里播
 - **异步回调**：取流、图片、状态轮询都可能在窗口关闭后到达；回调进入界面前检查 `_closing` 或所属对象是否仍有效。
 - **播放器生命周期**：`TilePlayer` 由格子宿主创建和释放；换台、清格、布局变化时优先复用播放器核心，
   只有解码或宿主身份变化才重建。原生视频子窗口的几何由 `video_surface.py` 跟随 Qt 遮罩。
+- **播放状态读取**：`playback_properties.py` 为每次加载单独订阅 libmpv 属性，事件线程只更新快照。
+  播放检查、切换轮询和画中画比例查询从快照取值，首帧到达前不等待视频参数。
+  停播或换流时解除订阅。后端不支持订阅或注册失败时沿用原读取方式。
+- **多格画面适应**：主窗口按格子保存待适应的播放器，`stream_playback.py` 在每轮事件处理中取一格，
+  确认播放器仍属于该格后才更新。进入和还原画中画时，`picture_in_picture.py` 等最终尺寸确定后
+  再统一布局，`tile_presentation.py` 按该尺寸应用视频和弹幕遮罩。还原时，仅在隐藏的画面墙
+  挂回主布局期间合并其子控件的字体和调色板通知，挂载结束即同步送达。画面墙显示前确定视频、
+  遮罩和底栏的几何，显示后校正可见浮层顺序，移动后的文字刷新并入待绘制帧。
 - **配置写入**：正常保存走 `config.save`；独立设置进程只回传变化字段，取消不应用。退出时保存当前状态，
   不在多个模块各自写配置文件。
 
@@ -241,6 +249,16 @@ Sidebar卡片集合和显示同步由 `ddm/sidebar_items.py` 维护，指针命�
 
 播放格职责：`tile_widgets.py` 保留 Qt 宿主、组装与事件；`tile_state.py` 维护媒体状态/画质/音频展示，`tile_controls.py` 协调控制条交互，`tile_presentation.py` 排列浮层与原生遮罩，`tile_context_menu.py` 构建运行时菜单。状态、信号、定时器与子控件仍只由 Tile 持有。
 
+`info_rail.py` 按视频可用宽度排列顶部信息，给右上角控件、绘图手柄和下方亲密度任务行留出空间。Windows 下每格的 `InfoRail` 持有一个原生子窗口。时长、人数、标题和粉丝牌是普通 Qt 子控件，分别处理命中、面板定位和弹幕遮罩。收放时先完成布局，再把整条信息合成一张带透明度的位图提交，避免分段换位时出现新旧内容混排。
+
+`ui/optical_text.py` 为关注卡片的粉丝牌、直播状态和播放格顶栏测量字形。对字形透明度的水平、垂直投影分别做高斯近似平滑，降低密集笔画的权重，每轴最多补偿 1 个逻辑像素。按字体、文字和设备缩放缓存偏移量，时长和人数共用固定数字样本。只调整绘制位置，保留各段的命中和遮罩。卡片底部各项以平台图标纵向中心对齐。
+
+`medal_chip.py` 负责关注卡片、播放顶栏、详情和佩戴列表的小圆角粉丝牌。舰长等大航海标识放在牌外左侧，侧栏空间不足时优先保留牌面。弹幕内嵌图片继续由 `danmaku_format.py` 按弹幕字号绘制，保留平台配色和显示开关。
+
+用户启用自动佩戴后，`bili_interaction` 在发送时向 `room_medals.py` 请求当前账号的持牌名单，复用正在进行的读取。`bili_api.py` 解析房间后将实际房号和主播 UID 交给 `bili_medals.py`。后台线程串行处理名单刷新、手动佩戴和各播放格的换牌与发送，发送请求返回后才允许下一次换牌。佩戴结果独立于弹幕发送结果，切房或换号后取消尚未发出的弹幕。
+
+`room_info.py` 在主窗口管理画面和侧栏共用的面板及切房、换号和退出。`room_medals.py` 复用当前账号的持牌名单与任务服务，`medal_chip.py`、`medal_panel.py` 负责显示和确认操作。关注卡片按当前账号在对应主播的粉丝牌记录显示大航海身份。切换佩戴影响当前账号的所有直播间，点赞仍需启用观看上报。`bili_interaction/audience_api.py` 和 `audience_popup.py` 按需载入高能榜与大航海，在线人数和榜单共用 `bili.room_online_rank` 的短期缓存。
+
 主窗口协调：`app_accounts.py` 账号与关注导入；`app_shortcuts.py` 快捷键绑定和鼠标目标判断，Alt+M 仅在指针命中有画面的格子时调整各路静音状态；`fullscreen_control.py` 全屏业务；`app_notices.py` 用户通知。播放状态、房间管理、录制源刷新、弹幕消息和设置应用分别归并至原有 StreamPlayback、RoomPlacement、CaptureControl、DanmakuLifecycle、SettingsControl。MainWindow 保留组装、Qt 事件、状态快照与关闭收尾；旧方法继续薄委托，异步任务/Qt 父对象/共享映射仍归窗口。
 
 SC 职责：`super_chat_model.py` 为无 Qt/网络依赖的数据归一化、过期和排序；`super_chat_api.py` 为 B 站快照协议/工作线程；`super_chat_presentation.py` 为布局、预览、头像和绘制；`super_chat_widgets.py` 为弹幕面板卡片，`video_super_chat.py` 为画面 SC 浮层。`super_chat.py` 保留旧导出，滚动画面弹幕继续由 VideoDanmaku 负责。
@@ -262,6 +280,12 @@ B 站职责：`bili.py` 统一持有 HTTP 接口、凭据和协议参数；`bili
 画面墙职责：`wall_geometry.py` 自动列数计算；`wall_layout.py` 格子几何、预设/角点比例、边框比例应用与缩放收敛；`wall_presentation.py` 全屏/小窗/侧栏动画期间的原生呈现。WallGrid 保留容器、格子与弹幕分区接线、Qt 事件，所有比例/定时器状态仍归 WallGrid，拖边会话继续归 WallBorderInteraction。
 
 录制职责：`recording_process.py` 为 Windows 后台进程/Job Object；`recording_output.py` 为 FFmpeg 参数与容器/路径；`recording_session.py` 为每路会话数据与分段簿记；`recording_replay.py` 为租约、回放保留和导出。RecordingManager 保留编码器/取流/子进程轮询与关闭协调；会话、租约、导出和定时器仍只有一份。
+
+普通录像由 `recording_names.py` 预览模板、校验相对目录并预留导出路径。`recording_segments.py` 跟踪当前文件大小和稳定的标题变化，沿用 RecordingManager 的分段轮询。录制会话持有当前段的 `recording_xml.py` 写入器，复用宿主弹幕订阅。导出开始后由 SaveTask 接管，成片成功后才发布同名 XML。标题排除只在 AutoRecording 决定是否开录时检查。
+
+`RecordingManager` 持有 `recording_history.py` 的本体普通录制历史。以输出文件为单位，在应用数据目录的 `utils/recording-history.json` 原子写入状态、已封存的分段名和当前 FFmpeg 编号规则。仅记录房间标识和展示、命名、恢复所需字段，不保存取流地址、请求头或账号配置。每个数据目录只有一个实例写入。主窗口显示后，`AppNotices` 将上次异常停录、未收尾和待处理的导出失败合成一条通知，交给通知中心后清除本次提醒标记。「录制」设置页按需创建 `recording_history_page.py` 的历史子页，切换时保留原设置控件。通知携带记录 ID，沿用设置定位流程打开该子页，导航仍选中「录制」。
+
+`recording_recovery.py` 在后台校验本条任务的文件、合并视频并恢复完整弹幕。`recording_exit.py` 将恢复任务纳入退出等待。主线程轮询并提交结果，成功后通过 `recording_replay.py` 复核分段占用与文件身份再清理。历史仅保留最近 200 条已结束记录及活跃、可重试任务，不替代插件录像库，不清理成品。
 
 插件职责：`plugin_types.py` 为公开协议/平台数据/上下文；`plugin_manifest.py` 为目录身份和元数据验证；`plugin_packages.py` 为安装、移除和目录清单。PluginManager 继续管理装载、事件分发与注册，凭据、控件、工作区和通知仍复用既有独立模块。旧插件 API 导出和单例注册表不变。
 

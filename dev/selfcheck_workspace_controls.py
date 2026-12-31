@@ -1007,6 +1007,46 @@ class WorkspaceControlTests(unittest.TestCase):
         self.assertFalse(action.isChecked(), 'Second plugin click must retain its original wall-return toggle')
         self.assertTrue(active(nav.follow_button))
 
+    def test_sidebar_popup_toggles_do_not_replay_the_dismissing_press(self):
+        from ddm.wall_quick_settings import WallQuickSettings
+
+        self.host.wall = SimpleNamespace(picture_in_picture_tiles=None, visible_tiles=list,
+                                         pane_danmaku=SimpleNamespace(floating=[]))
+        wall = WallQuickSettings(self.host)
+        sidebar = self.sidebar
+        sidebar.wallSettingsRequested.connect(wall.open)
+        nav = sidebar.navigation
+        center = sidebar.workspace_controls
+        hidden = []
+
+        class PopupTrace(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Hide:
+                    hidden.append(watched.testAttribute(Qt.WA_NoMouseReplay))
+                return False
+
+        trace = PopupTrace(self.host)
+        for button, popup in ((sidebar.notification_button, lambda: sidebar.notification_button.center),
+                              (sidebar.wall_settings_button, lambda: wall.menu),
+                              (sidebar.layout_button, lambda: sidebar._picker),
+                              (nav.monitor_button, lambda: nav.monitor_menu),
+                              (sidebar.layout_button, lambda: sidebar._picker),
+                              (center.launcher, lambda: center.popup)):
+            with self.subTest(button=button.accessibleName()):
+                for _ in range(2):
+                    QTest.mouseClick(button, Qt.LeftButton)
+                    settle()
+                    panel = popup()
+                    self.assertTrue(panel.isVisible())
+                    panel.installEventFilter(trace)
+                    hidden.clear()
+                    point = panel.mapFromGlobal(button.mapToGlobal(button.rect().center()))
+                    QTest.mouseClick(panel, Qt.LeftButton, pos=point)
+                    settle()
+                    self.assertFalse(popup().isVisible())
+                    self.assertFalse(button.isChecked())
+                    self.assertEqual(hidden, [True])
+
     def test_function_center_toggle_does_not_replay_its_outside_press(self):
         panel = self.sidebar.workspace_controls
         nav = self.sidebar.navigation

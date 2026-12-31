@@ -53,6 +53,7 @@ class FunctionalModulesTests(unittest.TestCase):
         self.widgets += [sidebar, appearance]
         self.assertEqual(vars(sidebar.items_control), {
             'host': sidebar, '_monitored_rooms': set(), '_recording_rooms': set(), '_recording_states': {},
+            '_room_info': None,
         })
         self.assertEqual(vars(sidebar.interaction_control), {'host': sidebar})
         self.assertFalse(hasattr(appearance, 'items_control'))

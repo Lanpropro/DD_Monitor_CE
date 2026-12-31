@@ -70,6 +70,9 @@ class _ClosingList(QWidget):
 
 
 class SelectControl(QComboBox):
+    _size_signals = ('dataChanged', 'rowsInserted', 'rowsRemoved', 'columnsInserted',
+                     'columnsRemoved', 'modelReset', 'layoutChanged')
+
     def __init__(self, parent=None, *, settings_popup=False):
         super().__init__(parent)
         self._popup_prepared = False
@@ -81,7 +84,7 @@ class SelectControl(QComboBox):
         self.fade_popup = True
         self._hint_key = None
         self._hint_width = None
-        self._watch_size_model(self.model())
+        self._size_model = None
         self.setProperty('customControlSurface', True)
         self.setFixedHeight(theme.CONTROL_HEIGHT)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
@@ -129,25 +132,26 @@ class SelectControl(QComboBox):
         self._prepare_popup()
         super().setView(view)
 
-    def _watch_size_model(self, model):
-        self._size_model = model
-        for name in ('dataChanged', 'rowsInserted', 'rowsRemoved', 'columnsInserted',
-                     'columnsRemoved', 'modelReset', 'layoutChanged'):
-            getattr(model, name).connect(self._invalidate_size_hint)
-
     def _invalidate_size_hint(self, *_args):
         self._hint_width = None
         self.updateGeometry()
 
     def setModel(self, model):
-        for name in ('dataChanged', 'rowsInserted', 'rowsRemoved', 'columnsInserted',
-                     'columnsRemoved', 'modelReset', 'layoutChanged'):
-            getattr(self._size_model, name).disconnect(self._invalidate_size_hint)
+        if self._size_model is not None:
+            for name in self._size_signals:
+                getattr(self._size_model, name).disconnect(self._invalidate_size_hint)
+            self._size_model = None
         super().setModel(model)
-        self._watch_size_model(model)
         self._invalidate_size_hint()
 
     def sizeHint(self):
+        if self.minimumWidth() == self.maximumWidth():
+            return QSize(self.minimumWidth(), theme.CONTROL_HEIGHT)
+        # No content width to invalidate while filling a new or fixed-width field.
+        if self._size_model is None:
+            self._size_model = self.model()
+            for name in self._size_signals:
+                getattr(self._size_model, name).connect(self._invalidate_size_hint)
         key = (self.font().key(), self.logicalDpiX(), self.logicalDpiY(),
                self.modelColumn(), self.rootModelIndex())
         if self._hint_width is None or self._hint_key != key:

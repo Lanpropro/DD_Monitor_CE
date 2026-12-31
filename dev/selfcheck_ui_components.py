@@ -29,13 +29,47 @@ import sys
 from ddm.ui import (ActionButton, Avatar, AnimatedDialog, TileButton, VolumeButton,
                     RecordingButton, SidebarToggleButton, PauseButton, RefreshButton,
                     DanmakuToggleButton, ElidedLabel, BarIconButton, NavigationButton, ToggleSwitch,
-                    SegmentedControl, SelectControl, SettingsSurface, DisclosureButton, SettingsProgressBar)
+                    SegmentedControl, SelectControl, SettingsSurface, DisclosureButton, SettingsProgressBar,
+                    LoadingPlaceholder)
 assert not any(name in sys.modules for name in (
     'ddm.widgets', 'ddm.player', 'ddm.app', 'ddm.dialogs',
     'PySide6.QtWebEngineWidgets', 'mpv'))
 '''
         result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_loading_placeholder_is_centered_and_only_animates_while_visible(self):
+        from PySide6.QtCore import QTimeLine
+        from PySide6.QtWidgets import QStackedWidget
+
+        stack = QStackedWidget()
+        self.addCleanup(stack.close)
+        loading = ui.LoadingPlaceholder('正在加载外观…')
+        stack.addWidget(loading)
+        stack.addWidget(QWidget())
+        clock = loading.ring.timeline
+        self.assertEqual(clock.state(), QTimeLine.NotRunning)
+        with patch('ddm.motion.enabled', return_value=True):
+            stack.show()
+            for width in (640, 180):
+                stack.resize(width, 240)
+                self.app.processEvents()
+                self.assertTrue(loading.label.isVisible())
+                self.assertLessEqual(abs(loading.ring.geometry().center().x() - loading.rect().center().x()), 1)
+                bounds = loading.ring.geometry().united(loading.label.geometry())
+                self.assertLessEqual(abs(bounds.center().y() - loading.rect().center().y()), 1)
+            self.assertEqual(clock.state(), QTimeLine.Running)
+            before = loading.ring.grab().toImage()
+            clock.setCurrentTime(clock.duration() // 2)
+            self.assertNotEqual(before, loading.ring.grab().toImage())
+            stack.setCurrentIndex(1)
+            self.assertEqual(clock.state(), QTimeLine.NotRunning)
+        with patch('ddm.motion.enabled', return_value=False):
+            stack.setCurrentWidget(loading)
+            loading.setText('正在加载 <B>…')
+            self.assertEqual(loading.label.textFormat(), Qt.PlainText)
+            self.assertEqual(loading.accessibleName(), loading.label.text())
+            self.assertEqual(clock.state(), QTimeLine.NotRunning)
 
     def test_settings_base_colors_match_light_and_dark_video_reference(self):
         from PySide6.QtWidgets import QLineEdit, QSpinBox
@@ -809,7 +843,16 @@ for before, component, after in (
         self.addCleanup(theme.apply, theme.mode())
         theme.apply('dark')
         page = GeneralSettingsPage({})
-        self.addCleanup(page.close)
+
+        def dispose_page():
+            # Retire the window filters before the following theme change repaints switches.
+            from shiboken6 import isValid
+            page.close()
+            page.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertFalse(isValid(page))
+
+        self.addCleanup(dispose_page)
         page.show()
         page.activateWindow()
         self.app.processEvents()
@@ -843,6 +886,49 @@ for before, component, after in (
         finally:
             control.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_stepper_creates_one_animation_only_for_visible_animated_hover(self):
+        from PySide6.QtWidgets import QSpinBox
+
+        control = ui.StepperControl(QSpinBox())
+        self.addCleanup(control.deleteLater)
+        control.setAttribute(Qt.WA_DontShowOnScreen)
+        control._transition_hover(0.)
+        with patch('ddm.motion.enabled', return_value=False):
+            control.show()
+            control._transition_hover(1.)
+            self.assertEqual(control._hover, 1.)
+            self.assertIsNone(control._hover_animation)
+        with patch('ddm.motion.enabled', return_value=True):
+            control._transition_hover(0.)
+            animation = control._hover_animation
+            self.assertIsNotNone(animation)
+            control._transition_hover(1.)
+            self.assertIs(control._hover_animation, animation)
+            control.hide()
+            self.assertEqual(control._hover, 0.)
+            self.assertEqual(animation.state(), animation.State.Stopped)
+
+    def test_stepper_applies_local_style_before_attaching_children(self):
+        from PySide6.QtWidgets import QSpinBox
+
+        child_counts = []
+
+        class Stepper(ui.StepperControl):
+            def setStyleSheet(self, sheet):
+                if '#CompactStepper QSpinBox#StepperValue' in sheet:
+                    child_counts.append(len(self.findChildren(QWidget)))
+                super().setStyleSheet(sheet)
+
+        spin = QSpinBox()
+        control = Stepper(spin)
+        self.addCleanup(control.deleteLater)
+        self.assertTrue(child_counts)
+        self.assertFalse(any(child_counts), child_counts)
+        self.assertIs(control.spin, spin)
+        self.assertIs(spin.parentWidget(), control)
+        control.ensurePolished()
+        self.assertTrue(spin.lineEdit().font().bold())
 
     def test_stepper_keeps_native_numeric_input_limits_and_disabled_state(self):
         from PySide6.QtWidgets import QDoubleSpinBox, QSpinBox
@@ -1463,6 +1549,27 @@ for before, component, after in (
             parent.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.assertIsNone(QApplication.activePopupWidget())
+
+    def test_fixed_select_skips_measurement_until_width_is_unlocked(self):
+        from PySide6.QtGui import QStandardItem, QStandardItemModel
+
+        control = ui.SelectControl()
+        self.addCleanup(control.deleteLater)
+        control.setFixedWidth(180)
+        control.addItems(['default', 'a very long font family name'])
+        self.assertEqual(control.sizeHint().width(), 180)
+        self.assertIsNone(control._size_model)
+        model = QStandardItemModel(control)
+        model.appendRow(QStandardItem('short'))
+        control.setModel(model)
+        self.assertEqual(control.minimumSizeHint().width(), 180)
+        self.assertIsNone(control._size_model)
+        control.setMinimumWidth(0)
+        control.setMaximumWidth(16777215)
+        width = control.sizeHint().width()
+        self.assertLess(width, 180)
+        model.item(0).setText('longer than the previous model entry')
+        self.assertGreater(control.sizeHint().width(), width)
 
     def test_selectors_keep_content_width_in_wide_layouts(self):
         parent = QWidget()

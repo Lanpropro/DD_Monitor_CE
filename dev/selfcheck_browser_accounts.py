@@ -450,6 +450,51 @@ class BrowserAccountTests(unittest.TestCase):
         self.assertTrue(cookie.secure)
         self.assertEqual(cookie.value, 'fixture-only')
 
+    def test_youtube_resume_uses_explicit_login_signal_only_on_official_page(self):
+        from PySide6.QtQml import QJSEngine
+        url = 'https://www.youtube.com/'
+        operation = browser.AccountBrowser(url, ('youtube.com',), threading.Event(), background=True)
+        operation.socket_url = 'ws://127.0.0.1:12345/devtools/browser/fixture'
+        operation._command = AsyncMock(return_value={'result': {'value': True}})
+        with patch.object(browser.aiohttp, 'ClientSession') as session:
+            client = session.return_value.__aenter__.return_value
+            client.get = Mock(return_value=AsyncMock())
+            reply = client.get.return_value.__aenter__.return_value
+            reply.json = AsyncMock(return_value=[{'type': 'page', 'url': url, 'id': 'fixture'}])
+            browser.asyncio.run(operation._wait_for_page())
+        expression = operation._command.await_args.args[2]['expression']
+        engine = QJSEngine()
+
+        def ready(state, config, origin='https://www.youtube.com'):
+            script = (f'var location = {{origin:"{origin}", hostname:"{origin.split("//")[1]}"}};'
+                      f'var document = {{readyState:"{state}"}}; var window = {{ytcfg:{config}}};')
+            result = engine.evaluate(script + expression)
+            self.assertFalse(result.isError(), result.toString())
+            return result.toBool()
+
+        signed_in = '{get:function(key){return key === "LOGGED_IN";}}'
+        self.assertTrue(ready('loading', signed_in))
+        self.assertTrue(ready('interactive', signed_in))
+        for config in ('undefined', '{}', '{get:function(){return false;}}', '{get:function(){return "true";}}'):
+            self.assertFalse(ready('interactive', config))
+            self.assertTrue(ready('complete', config))
+        for origin in ('http://www.youtube.com', 'https://accounts.google.com', 'https://www.youtube.com.example'):
+            self.assertFalse(ready('complete', signed_in, origin))
+
+    def test_background_page_timeout_and_cancellation_do_not_read_cookies(self):
+        stop = threading.Event()
+        operation = browser.AccountBrowser('https://www.youtube.com/', ('youtube.com',), stop, background=True)
+        operation.socket_url = 'ws://127.0.0.1:12345/devtools/browser/fixture'
+        operation._command = AsyncMock()
+        with patch.object(browser, 'time') as clock:
+            clock.monotonic.side_effect = [0, 13, 14]
+            with self.assertRaisesRegex(RuntimeError, '后台未能确认网页状态'):
+                browser.asyncio.run(operation._wait_for_page())
+            stop.set()
+            browser.asyncio.run(operation._wait_for_page())
+            self.assertEqual(operation.cookies(), [])
+        operation._command.assert_not_awaited()
+
     def test_browser_uses_fresh_profile_proxy_and_closes_only_its_process(self):
         process = Mock()
         process.poll.side_effect = [0, None, None, None]

@@ -26,6 +26,7 @@ SCENES = {
     'close': ('播放格', '关闭这一路', '悬停时 · 右上角', 'tile_widgets.py', 'tile'),
     'cache-action': ('设置与工具', '刷新统计', '数据与存储 › 图片缓存', 'cache_settings.py', 'extra'),
     'update-progress': ('设置与工具', '下载进度', '软件更新 › 下载', 'update_progress_ui.py', 'extra'),
+    'loading-placeholder': ('图标与通用控件', '页面加载提示', '独立示例，尚未接入业务页', 'ui/progress.py', 'extra'),
     'plugin-disclosure': ('设置与工具', '插件详情展开条', '插件 › 插件商店', 'plugin_store_ui.py', 'extra'),
     'danmaku-font': ('设置与工具', '弹幕字体', '弹幕 › 弹幕字体与记录', 'settings_danmaku.py', 'extra'),
     'danmaku-color': ('设置与工具', '弹幕颜色', '播放格 › 弹幕观看设置', 'ui/color_dialog.py', 'extra'),
@@ -194,6 +195,7 @@ STYLES = {
     },
     '信息展示': {
         '进度条': ('update-progress',),
+        '页面加载提示': ('loading-placeholder',),
         '省略文本': ('elided-title',),
         '头像条': ('avatar-strip',),
         '状态徽标': ('stream-state',),
@@ -316,6 +318,7 @@ def review_pairs(content_tabs):
 
 
 STYLE_CLASSES = {
+    '页面加载提示': 'LoadingPlaceholder',
     '分段选择器': 'SegmentedControl', '播放格控制按钮': 'TileButton',
     '直播间输入面板': 'RoomAddPanel', '下拉选择器': 'SelectControl',
     '开关': 'ToggleSwitch', '字体选择器': 'FontSelectControl',

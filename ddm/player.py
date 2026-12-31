@@ -20,6 +20,7 @@ from .auto_quality import AutoQuality, OVERSEAS_PLATFORMS
 from .bili import APP_UA, BILI_PROFILES, UA, is_hls_profile
 from .config import DEFAULT_VOLUME, DECODE_HWDEC as HWDEC
 from .config import DECODE_MODES as DECODE_MODES  # noqa: PLC0414
+from .playback_properties import PlaybackProperties, poll_reader
 from .live_buffering import BUFFERED_PROFILES, RefillWatch, cache_options
 
 _runtime = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
@@ -143,6 +144,7 @@ class TilePlayer(QObject):
         self.source_failure = ""
         self.state_generation = 0
         self.player = None
+        self._poll_properties = None
         self.report_video_resolution = False
         self._track_video_fit = False
         self.video_fits_16_9 = False
@@ -386,6 +388,11 @@ class TilePlayer(QObject):
             with startup_timing.step('loadfile'):
                 self.player.command("loadfile", self._media, "replace", *file_options)
             self._set("pause", self.paused)
+            self._poll_properties = PlaybackProperties.observe(self.player)
+
+    def _stop_observing(self):
+        if self._poll_properties is not None:
+            self._poll_properties.close()
 
     def can_capture_replay(self, url, codec):
         return (not self._released and self.player is not None and self._play_request is not None
@@ -399,6 +406,7 @@ class TilePlayer(QObject):
             self._replay_capture = bool(destination)
 
     def _stop_media(self, next_url=None):
+        self._stop_observing()
         self._cancel_switch_fade()
         self._switch_gain = 1.0
         self.set_replay_capture('')
@@ -438,6 +446,7 @@ class TilePlayer(QObject):
         self._set_state("idle")
 
     def _destroy_core(self):
+        self._stop_observing()
         self._normalizer.timer.stop()
         if self.player is not None:
             # terminate() destroys the native output; avoid reconfiguring it first.
@@ -566,11 +575,12 @@ class TilePlayer(QObject):
     def sync_audio(self, volume: int, muted: bool, channel: int) -> None:
         if self._released or self.silent:
             return
+        read = poll_reader(self)
         expected = linear_volume(volume) * self._switch_gain
-        if self.volume != volume or abs(self._prop("volume", expected) - expected) > 0.1:
+        if self.volume != volume or abs(read("volume", expected) - expected) > 0.1:
             self.set_volume(volume)
         output_muted = muted or self._replay_muted
-        if self.muted != muted or self._prop("mute", output_muted) != output_muted:
+        if self.muted != muted or read("mute", output_muted) != output_muted:
             self.set_muted(muted)
         if self.audio_channel != channel:
             self.set_audio_channel(channel)
@@ -633,14 +643,15 @@ class TilePlayer(QObject):
             if self._catchup_speed == 1.0:
                 self._catchup_watch.stop()
             return
+        read = poll_reader(self)
         speed = 1.0
         if (self._media is not None and not self.paused and self.state == "playing"
-                and self._prop("vo-configured", False)
-                and not any(self._prop(flag, False) for flag in
+                and read("vo-configured", False)
+                and not any(read(flag, False) for flag in
                             ("paused-for-cache", "seeking", "eof-reached", "idle-active"))):
-            cache = self._prop("demuxer-cache-state", {})
+            cache = read("demuxer-cache-state", {})
             end = cache.get("cache-end") if isinstance(cache, dict) else None
-            position = self._prop("time-pos")
+            position = read("time-pos")
             if all(isinstance(value, (int, float)) and not isinstance(value, bool)
                    and math.isfinite(value) for value in (end, position)):
                 buffered = end - position
@@ -738,9 +749,10 @@ class TilePlayer(QObject):
             self.autoQualityRequested.emit(quality)
 
     def _picture_signature(self):
-        if self._media is None or not self._prop("vo-configured", False):
+        read = poll_reader(self)
+        if self._media is None or not read("vo-configured", False):
             return None
-        position = self._prop("time-pos")
+        position = read("time-pos")
         return None if position is None else (position, position)
 
     def _recover_decoder(self, *, frozen=False) -> bool:
@@ -750,12 +762,13 @@ class TilePlayer(QObject):
         if self._hls_proxy is not None and (self._hls_proxy.refresh_required.is_set()
                                             or self._hls_proxy.live_ended.is_set()):
             return False
-        cache_end = (self._prop("demuxer-cache-state", {}) or {}).get("cache-end", 0) or 0
-        pts = self._prop("time-pos")
+        read = poll_reader(self)
+        cache_end = (read("demuxer-cache-state", {}) or {}).get("cache-end", 0) or 0
+        pts = read("time-pos")
         previous = self._decode_snapshot
         blocked = (pts is not None and previous is not None and previous[1] is not None
                    and cache_end > previous[0] and pts == previous[1]
-                   and not self._prop("paused-for-cache", False))
+                   and not read("paused-for-cache", False))
         if not frozen:
             self._decode_snapshot = (cache_end, pts)
             self._decode_stall_ticks = self._decode_stall_ticks + 1 if blocked else 0
@@ -765,8 +778,8 @@ class TilePlayer(QObject):
         self._decoder_error = False
         self._decode_snapshot = None
         self._decode_stall_ticks = 0
-        if (self.source_failure or self._prop("hwdec-current") == "no"
-                or any(self._prop(flag, False) for flag in
+        if (self.source_failure or read("hwdec-current") == "no"
+                or any(read(flag, False) for flag in
                        ("eof-reached", "idle-active", "seeking", "paused-for-cache"))):
             return False
         # Switching the active decoder preserves the live connection, including
@@ -804,11 +817,12 @@ class TilePlayer(QObject):
         if not self.video_widget.isVisible() or self.video_widget.window().isMinimized():
             self._check_picture(False)
             return
+        read = poll_reader(self)
         playing = (self.state in ("playing", "frozen") and not self.paused
-                   and not self._prop("paused-for-cache", False))
+                   and not read("paused-for-cache", False))
         if (self.stream_profile == "douyu" and self.state == "buffering" and not self.paused
-                and not self._prop("paused-for-cache", False)):
-            video, audio = self._prop("time-pos"), self._prop("audio-pts")
+                and not read("paused-for-cache", False)):
+            video, audio = read("time-pos"), read("audio-pts")
             # Video stalls can mark the tile buffering while audio keeps advancing.
             playing = video is not None and audio is not None and audio - video > 0.5
         if self._check_picture(playing) and not self._recover_decoder(frozen=True):
@@ -847,17 +861,19 @@ class TilePlayer(QObject):
             return
         if self._recover_decoder():
             return
-        current = self._prop("time-pos")
+        read = poll_reader(self)
+        current = read("time-pos")
         advanced = current is not None and (self._last_time is None or current > self._last_time)
         self._last_time = current
-        ended = self._prop("eof-reached", False) or self._prop("idle-active", False)
-        if (self._prop("eof-reached", False) and current is not None
+        eof = read("eof-reached", False)
+        ended = eof or read("idle-active", False)
+        if (eof and current is not None
                 and getattr(self, "stream_profile", "") == "douyu"):
             if not self.source_failure:
                 self.source_failure = "LIVE_EOF"
             self._set_state("error")
             return
-        if advanced and not ended and self._prop("vo-configured", False):
+        if advanced and not ended and read("vo-configured", False):
             if self.stream_profile == "m3u_cctv_clear" and self._startup_buffering and self.source_failure.startswith("HTTP_"):
                 # FFmpeg may probe an unavailable alternative before successfully opening the selected rendition.
                 self.source_failure = ""
@@ -867,7 +883,7 @@ class TilePlayer(QObject):
             # A playing callback can queue a first-frame screenshot in mpv.
             # Read before that queue, but keep the resolution signal after playing.
             session = self.play_session if self.report_video_resolution else None
-            params = self._prop('video-params') if session is not None else None
+            params = read('video-params') if session is not None else None
             if self.state != "frozen":
                 self._set_state("playing")
             if self._track_video_fit:
@@ -895,19 +911,19 @@ class TilePlayer(QObject):
         if bili_refill and self._stall_ticks == 1:
             self._refill_watch.reset()
         if ((bili_refill or clear_refill or self.stream_profile in BUFFERED_PROFILES) and not ended
-                and self._prop("paused-for-cache", False) and not self.silent
+                and read("paused-for-cache", False) and not self.silent
                 and not self._source_read_error and not self.source_failure):
             if bili_refill:
                 # A stale cache-speed can outlive the last packet. Only count playable time.
-                end = self._prop("demuxer-cache-duration")
+                end = read("demuxer-cache-duration")
                 if end is None:
-                    end = (self._prop("demuxer-cache-state", {}) or {}).get("cache-end")
+                    end = (read("demuxer-cache-state", {}) or {}).get("cache-end")
                 limit = self._refill_watch.bili_wait_limit(limit, end)
             elif clear_refill:
                 # A single slow HLS segment can leave cache-end stationary until it arrives.
                 limit = RefillWatch.MAX_REFILL_TICKS
             else:
-                cache = self._prop("demuxer-cache-state", {}) or {}
+                cache = read("demuxer-cache-state", {}) or {}
                 limit = self._refill_watch.wait_limit(limit, cache.get("cache-end"))
         if self._stall_ticks >= limit:
             self._set_state("error")
