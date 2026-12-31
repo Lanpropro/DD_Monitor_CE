@@ -809,6 +809,8 @@
 - `docs/assets/screenshots/overview2_Portrait_Mode.png`
 - `docs/assets/screenshots/overview4_Landscape_mode.png`
 - `docs/assets/screenshots/overview5_Landscape_mode.png`
+- `docs/assets/screenshots/tile-reconnect-after.png`
+- `docs/assets/screenshots/tile-reconnect-before.png`
 - `docs/plugins.md`
 - `docs/repository-map.md`
 - `docs/features/resize-performance.md`

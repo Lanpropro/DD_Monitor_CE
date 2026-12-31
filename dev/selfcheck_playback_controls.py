@@ -374,6 +374,7 @@ assert not any(name in sys.modules for name in (
         tile._layout_controls()
         bar = tile.controls
         buttons = (tile.quality_button, tile.reload_button, tile.close_button)
+        self.assertEqual(tile.reload_button.accessibleName(), '重新连接这一路')
         for fullscreen in (False, True):
             tile.setProperty('fullscreen', fullscreen)
             tile._layout_areas()
@@ -389,12 +390,12 @@ assert not any(name in sys.modules for name in (
                             button.setAttribute(Qt.WA_UnderMouse, False)
                             tile._set_control_hover(None)
                             base = backing.pixelColor(sample + QPoint(round(button.x() * scale), 0))
-                            self.assertGreater(base.alpha(), 90)
 
                             def paint(painter):
                                 button.render(painter, QPoint(), QRegion(), QWidget.DrawChildren)
 
                             idle = render(button, scale, paint)
+                            self.assertGreater(base.alpha(), 90)
                             self.assertEqual(idle.pixelColor(sample).alpha(), 0)
                             tile._sync_control_hover(button.mapToGlobal(button.rect().center()))
                             hovered = render(button, scale, paint)
@@ -1114,6 +1115,70 @@ assert not any(name in sys.modules for name in (
         with patch.object(tile.danmaku_settings_menu, 'open_at') as opened:
             QTest.mouseClick(tile.danmaku_settings_button, Qt.LeftButton)
         opened.assert_called_once()
+
+    def test_reconnect_tile_feedback_tracks_refresh_lifetime(self):
+        from ddm.stream_playback import StreamPlayback
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': '1000', 'live': True}, self.owner)
+        self.owner.setAttribute(Qt.WA_DontShowOnScreen)
+        self.owner.layout().addWidget(tile)
+        self.owner.resize(720, 320)
+        self.owner.show()
+        tile.set_controls_visible(True)
+        tile._control_hover_timer.stop()
+        button = tile.reload_button
+        original = button.geometry()
+        calls = []
+        tile.reloadRequested.connect(calls.append)
+        with patch.object(motion, 'enabled', return_value=True):
+            tile._set_control_hover(button)
+            QTest.mousePress(button, Qt.LeftButton)
+            animation = button._press_animation
+            self.assertIsNotNone(animation)
+            animation.setCurrentTime(animation.duration())
+            self.assertEqual(button._press_scale, .97)
+            QTest.mouseRelease(button, Qt.LeftButton)
+            animation.setCurrentTime(animation.duration())
+            self.assertEqual(button._press_scale, 1.)
+            self.assertEqual(calls, [tile.room])
+            spin = button._spin
+            self.assertEqual(spin.duration(), 600)
+            self.assertEqual(spin.loopCount(), 1)
+            StreamPlayback._refreshing(tile, True, keep_quality=True)
+            self.assertFalse(button.isEnabled())
+            for elapsed in (600, 750, 1350):
+                spin.setCurrentTime(elapsed)
+                self.assertEqual(spin.state(), QAbstractAnimation.Running)
+                self.assertAlmostEqual(spin.currentValue(), (elapsed % 600) * .6, delta=.1)
+            button.set_refreshing(True)
+            self.assertEqual(spin.currentTime(), 1350)
+            button.hide()
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            button.show()
+            self.assertEqual(spin.state(), QAbstractAnimation.Running)
+            spin.setCurrentTime(1450)
+            StreamPlayback._refreshing(tile, False, keep_quality=True)
+            self.assertTrue(button.isEnabled())
+            spin.setCurrentTime(1800)
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            self.assertEqual(button.geometry(), original)
+            button.click()
+            button.set_refreshing(True)
+            spin.setCurrentTime(50)
+            button.set_refreshing(False)
+            spin.setCurrentTime(600)
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            button.set_refreshing(True)
+            button.hide()
+            button.set_refreshing(False)
+            button.show()
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+        with patch.object(motion, 'enabled', return_value=False):
+            button.click()
+            button.set_refreshing(True)
+            self.assertEqual(spin.state(), QAbstractAnimation.Stopped)
+            self.assertEqual(len(calls), 3)
 
     def test_refresh_animation_hides_resumes_and_dies_with_owner(self):
         button = ui.RefreshButton(self.owner)
