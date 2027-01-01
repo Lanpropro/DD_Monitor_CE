@@ -46,9 +46,8 @@ class AccountRow(QFrame):
         self._allow_logout = allow_logout
 
         layout = QHBoxLayout(self)
-        # 头像 26px：上下各留 4px 正好 34px 高，内容才能真的垂直居中
-        # （原来留 6px，26 的头像塞不进 22 的空间，整行看着是偏的）
-        layout.setContentsMargins(8, 4, 8, 4)
+        # QFrame 已扣除边框，固定尺寸的头像由布局在剩余高度中居中。
+        layout.setContentsMargins(8, 0, 8, 0)
         layout.setSpacing(8)
         self.avatar = Avatar("?", 3, 26)
         layout.addWidget(self.avatar)
@@ -76,7 +75,7 @@ class AccountRow(QFrame):
         self.account_id.hide()
         _allow_shrink(self.account_text)
         _ignore_mouse(self.account_text)
-        layout.addWidget(self.account_text, 1)
+        layout.addWidget(self.account_text, 1, Qt.AlignVCenter)
         layout.addWidget(self.platform_badge)
         self.arrow = QLabel("⋯")
         self.arrow.setObjectName("NavSub")
@@ -168,12 +167,9 @@ class AccountRow(QFrame):
             item = self._layout.takeAt(0)
             del item
             self._compact_spacer = False
-        if compact:
-            self._layout.setContentsMargins(0, margin, 0, margin)
-        else:
-            # 展开态：34 高的行里放 26 的头像，上下各 4 才真的居中
-            self._layout.setContentsMargins(8, 4, 8, 4)
-        self._layout.setSpacing(0 if compact else 8)
+        spacing = 0 if compact else 8
+        self._layout.setContentsMargins(spacing, 0, spacing, 0)
+        self._layout.setSpacing(spacing)
         self.setToolTip(self.uname + (" · ID: " + self.uid if self.uid else "") if self.uname else
                        "选择平台并登录账号")
 

@@ -633,6 +633,8 @@ print('30 native reparent cycles completed', flush=True)
         def filled_corner(widget=row):
             self.app.processEvents()
             image = widget.grab().toImage()
+            avatar = widget.avatar.geometry()
+            self.assertEqual(avatar.top(), widget.height() - 1 - avatar.bottom())
             self.assertLess(image.pixelColor(0, 0).alpha(), 60)
             offset = round(4 * image.devicePixelRatio())
             return image.pixelColor(offset, offset).alpha() > 200
