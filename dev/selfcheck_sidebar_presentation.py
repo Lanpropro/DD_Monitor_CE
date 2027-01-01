@@ -624,6 +624,32 @@ print('30 native reparent cycles completed', flush=True)
         self.assertEqual(vars(presenter.orientation), {'host': self.sidebar, 'portrait': portrait})
         self.assertEqual(vars(portrait), {'host': self.sidebar})
 
+    def test_account_row_small_corners_only_in_expanded_sidebar(self):
+        sidebar = self.sidebar
+        sidebar.setStyleSheet(theme.qss())
+        sidebar.show()
+        row = sidebar.account_row
+
+        def filled_corner():
+            self.app.processEvents()
+            image = row.grab().toImage()
+            offset = round(4 * image.devicePixelRatio())
+            return image.pixelColor(offset, offset).alpha() > 200
+
+        self.assertTrue(filled_corner())
+        self.assertEqual(row.avatar.size(), QSize(26, 26))
+        sidebar.set_account('Current', uid='100')
+        self.assertTrue(filled_corner())
+        sidebar.set_collapsed(True, animate=False)
+        self.assertFalse(filled_corner())
+        sidebar.set_collapsed(False, animate=False)
+        self.assertTrue(filled_corner())
+        sidebar.set_side('top')
+        self.assertFalse(filled_corner())
+        sidebar.set_side('left')
+        sidebar.clear_account()
+        self.assertTrue(filled_corner())
+
     def test_account_values_selection_visibility_and_clear_keep_same_row(self):
         row = self.sidebar.account_row
         self.sidebar.set_side('top')

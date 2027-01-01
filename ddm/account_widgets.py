@@ -150,6 +150,7 @@ class AccountRow(QFrame):
             return
         self._compact_state = state
         self._compact = compact
+        self.setStyleSheet("" if compact else f"#AccountRow {{border-radius: {theme.RADIUS_MD}px;}}")
         self.account_text.setVisible(not compact)
         # 未登录时这一格是「登录」按钮，不该带菜单那个 ⋯
         self.arrow.setVisible(not self._allow_logout and not compact and bool(self.uname))

@@ -15,6 +15,7 @@ class CloseWindowDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("关闭窗口后，你希望程序如何运行？")
         title_bar = install_window_chrome(self)
+        title_bar.close_button.flat = True
         title_bar.breadcrumb.setObjectName('SettingsTitle')
         title_bar.row.setContentsMargins(24, 4, 8, 4)
         self.choice = ""
