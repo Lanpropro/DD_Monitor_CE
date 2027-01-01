@@ -13,6 +13,7 @@ from .settings_material_paint import glass_control_tint
 class SettingsCloseButton(QAbstractButton):
     def __init__(self, parent):
         super().__init__(parent)
+        self.flat = False
         self.setFixedSize(34, 34)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName('关闭设置')
@@ -32,12 +33,19 @@ class SettingsCloseButton(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        painter.setBrush(theme.qcolor(theme.ACCENT if self.isDown() else
-                                      theme.CONTENT_HOVER if self.underMouse() else theme.CONTENT))
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT if self.hasFocus() else theme.BORDER_STRONG), 1))
-        if not self.isDown():
-            painter.setBrush(glass_control_tint(self, hovered=self.underMouse()) or painter.brush())
-        painter.drawEllipse(rect)
+        if self.flat:
+            focused = self.hasFocus() and self.window().testAttribute(Qt.WA_KeyboardFocusChange)
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1) if focused else Qt.NoPen)
+            if self.isDown() or self.underMouse():
+                painter.setBrush(theme.qcolor(theme.ACCENT_SOFT if self.isDown() else theme.CONTENT_HOVER))
+            painter.drawRoundedRect(rect, theme.RADIUS_MD, theme.RADIUS_MD)
+        else:
+            painter.setBrush(theme.qcolor(theme.ACCENT if self.isDown() else
+                                          theme.CONTENT_HOVER if self.underMouse() else theme.CONTENT))
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT if self.hasFocus() else theme.BORDER_STRONG), 1))
+            if not self.isDown():
+                painter.setBrush(glass_control_tint(self, hovered=self.underMouse()) or painter.brush())
+            painter.drawEllipse(rect)
         painter.setPen(QPen(theme.qcolor(theme.TEXT1), 1.6, Qt.SolidLine, Qt.RoundCap))
         painter.drawLine(12, 12, 22, 22)
         painter.drawLine(22, 12, 12, 22)

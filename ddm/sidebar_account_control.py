@@ -38,7 +38,7 @@ class SidebarAccountControl:
         menu.setStyleSheet(f"""
             QMenu#AccountPopup {{ background: transparent; border: none; padding: 0; }}
             QMenu#AccountPopup::item {{ background: {theme.CONTENT}; border: 1px solid {theme.BORDER};
-                           border-radius: 17px; padding: 8px 12px; margin: 3px 0; }}
+                           border-radius: {theme.RADIUS_MD}px; padding: 8px 12px; margin: 3px 0; }}
             QMenu#AccountPopup::item:selected {{ background: {theme.CONTENT_HOVER}; }}
             QMenu#AccountPopup::separator {{ height: 6px; margin: 0; background: transparent; }}
         """)
@@ -61,7 +61,7 @@ class SidebarAccountControl:
             button.setFixedSize(popup_width, host.account_row.height() if not host.collapsed else 34)
             button.setStyleSheet(f"""QPushButton {{ padding: 0; min-height: 32px; text-align: center;
                 background: {theme.CONTENT}; border: 1px solid {theme.BORDER};
-                border-radius: {theme.CONTROL_HEIGHT // 2}px; }}
+                border-radius: {theme.RADIUS_MD}px; }}
                 QPushButton:hover {{ background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT}; }}
                 QPushButton:pressed {{ background: {theme.ACCENT_SOFT}; }}""")
             def activate(_checked=False):
@@ -83,6 +83,7 @@ class SidebarAccountControl:
                 layout = QHBoxLayout(item)
                 layout.setContentsMargins(0, 3, 0, 3)
                 row = AccountRow(item, allow_logout=True)
+                row.set_compact(False)
                 item.setFixedSize(popup_width, host.account_row.height() + 6 if not host.collapsed else 40)
                 row.setFixedHeight(host.account_row.height() if not host.collapsed else 34)
                 row.set_account(account.get("uname") or str(account.get("uid") or "已登录"),

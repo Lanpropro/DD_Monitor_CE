@@ -366,6 +366,7 @@ class Sidebar(QFrame):
         self.account_row.clicked.connect(self._open_account_menu)
         # 未登录时它就是「登录」按钮，所以一开始就要露出来
         self.account_row.set_account("")
+        self._sync_account_row_shape()
         self.account_row.setVisible(self._account_row_should_show())
         layout.addWidget(self.account_row)
 
