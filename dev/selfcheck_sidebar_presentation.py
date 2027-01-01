@@ -624,24 +624,32 @@ print('30 native reparent cycles completed', flush=True)
         self.assertEqual(vars(presenter.orientation), {'host': self.sidebar, 'portrait': portrait})
         self.assertEqual(vars(portrait), {'host': self.sidebar})
 
-    def test_account_row_small_corners_only_in_expanded_sidebar(self):
+    def test_account_row_small_corners_in_sidebar_and_popup(self):
         sidebar = self.sidebar
         sidebar.setStyleSheet(theme.qss())
         sidebar.show()
         row = sidebar.account_row
 
-        def filled_corner():
+        def filled_corner(widget=row):
             self.app.processEvents()
-            image = row.grab().toImage()
+            image = widget.grab().toImage()
+            self.assertLess(image.pixelColor(0, 0).alpha(), 60)
             offset = round(4 * image.devicePixelRatio())
             return image.pixelColor(offset, offset).alpha() > 200
 
         self.assertTrue(filled_corner())
         self.assertEqual(row.avatar.size(), QSize(26, 26))
-        sidebar.set_account('Current', uid='100')
+        menu = self.logged_menu()
         self.assertTrue(filled_corner())
+        rows = menu.findChildren(AccountRow)
+        self.assertEqual(len(rows), 2)
+        for account in rows:
+            self.assertTrue(filled_corner(account))
+            self.assertEqual(account.avatar.size(), row.avatar.size())
         sidebar.set_collapsed(True, animate=False)
         self.assertFalse(filled_corner())
+        for account in sidebar.account_menu().findChildren(AccountRow):
+            self.assertTrue(filled_corner(account))
         sidebar.set_collapsed(False, animate=False)
         self.assertTrue(filled_corner())
         sidebar.set_side('top')
